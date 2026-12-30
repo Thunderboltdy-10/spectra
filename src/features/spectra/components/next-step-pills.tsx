@@ -19,6 +19,8 @@ const LOOKS: Record<NextStepKind, { glyph: IconName; ink: string; label?: string
   planner_task: lookOf("planner_task"),
   event: { glyph: "calendar", ink: "var(--type-timetable)", label: "Event" },
   mail: { glyph: "mail", ink: "var(--type-document)", label: "Email" },
+  // Opens the form for a schedule, filled in; nothing is asked in the thread.
+  schedule: { glyph: "clock", ink: "var(--brand-primary)", label: "Schedule" },
 };
 
 /** On in another work's chat. */
@@ -34,7 +36,8 @@ function lookOf(type: keyof typeof workTypeMeta) {
  * (next-steps.ts). Each one shows what it leads to before it is pressed: a
  * follow-up question turns onto the next line; a step that makes something
  * wears that thing's glyph and ink, and names it. Pressing one asks it in this
- * thread, the way typing it would.
+ * thread, the way typing it would; "Do this every Monday" opens the form for a
+ * schedule instead.
  */
 export function NextStepPills({ steps, onPick }: { steps: readonly NextStep[]; onPick: (step: NextStep) => void }) {
   const [picked, setPicked] = useState<string | null>(null);
@@ -54,7 +57,8 @@ export function NextStepPills({ steps, onPick }: { steps: readonly NextStep[]; o
               style={{ "--step-ink": look.ink } as CSSProperties}
               aria-label={look.label ? `${step.text} (${look.label})` : step.text}
               onClick={() => {
-                setPicked(step.text);
+                // The form may be closed without saving, so the pill can be pressed again.
+                if (step.kind !== "schedule") setPicked(step.text);
                 onPick(step);
               }}
             >

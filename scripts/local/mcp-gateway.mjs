@@ -92,7 +92,7 @@ const server = createServer((request, response) => {
     const headers = { host: `localhost:${web}`, "x-spectra-gateway-key": gatewayKey, "x-spectra-public-origin": origin };
     for (const name of ["authorization", "content-type", "accept", "mcp-protocol-version", "mcp-session-id", "mcp-method", "mcp-name", "last-event-id", "range", "if-none-match", "idempotency-key", "x-spectra-staged-body", "x-spectra-upload-receipt", "x-spectra-bytes"])
       if (request.headers[name]) headers[name] = request.headers[name];
-    if (route.liveData) for (const name of ["x-spectra-gateway-key", "x-spectra-public-origin", "authorization"]) delete headers[name];
+    if (route.liveData) for (const name of ["x-spectra-gateway-key", "x-spectra-public-origin", ...(route.signedIn ? [] : ["authorization"])]) delete headers[name];
     if (route.liveData && request.headers.origin) headers.origin = request.headers.origin;
     if (request.headers["access-control-request-method"]) headers["access-control-request-method"] = request.headers["access-control-request-method"];
     if (request.headers["access-control-request-headers"]) headers["access-control-request-headers"] = request.headers["access-control-request-headers"];

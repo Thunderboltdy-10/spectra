@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CollaborationPresenceIndicator,
   presenceColor,
 } from "../components/collaboration-presence";
-import {
-  PRESENCE_PALETTE,
-  presenceColor as actorPresenceColor,
-} from "../collaboration/interaction-model";
+import { presenceColor as actorPresenceColor } from "../collaboration/interaction-model";
+import { givenSignature, signatureInk } from "../collaboration/signature";
+import { __resetWorkDrafts, noteWorkDraft } from "../hand/drafts";
 import type { CollaborationPresence } from "../collaboration/types";
 
 afterEach(cleanup);
@@ -42,7 +41,7 @@ describe("collaborator identity", () => {
       name: "Nadia Park",
       accountId: "account-nadia",
     });
-    expect(PRESENCE_PALETTE).toContain(expected);
+    expect(expected).toBe(signatureInk(givenSignature("account-nadia")));
     // Before: no client publishes `color`, so an idle person fell back to grey
     // while the interaction layer drew them in their palette colour.
     expect(presenceColor(nadia)).toBe(expected);
@@ -66,5 +65,32 @@ describe("collaborator identity", () => {
       key: "Escape",
     });
     expect(screen.queryByText("People here")).toBeNull();
+  });
+});
+
+describe("the AIs at work in an artifact", () => {
+  const ai: CollaborationPresence = { clientId: "ai-1", accountId: "account-nadia", actorKind: "ai", name: "Nadia's AI", runId: "run-9", previewPhase: "streaming" };
+  const shown = (presence: CollaborationPresence[], artifactId?: string) => <CollaborationPresenceIndicator presence={presence} artifactId={artifactId} currentClientId="me" currentAccountId="account-nadia" regions={[]} />;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    __resetWorkDrafts();
+  });
+
+  it("stay between two edits, and go once they have been quiet for a while", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(shown([ai]));
+    rerender(shown([]));
+    act(() => void vi.advanceTimersByTime(6_000));
+    expect(screen.getByRole("button", { name: "1 collaborator present" })).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(8_000));
+    expect(screen.queryByRole("button", { name: "1 collaborator present" })).toBeNull();
+  });
+
+  it("are there from the first words of a new artifact", () => {
+    render(shown([], "doc-1"));
+    expect(screen.queryByRole("button")).toBeNull();
+    act(() => noteWorkDraft({ runId: "run-9", id: "call-1", workType: "document", workId: "doc-1", text: "{" }));
+    expect(screen.getByRole("button", { name: "1 collaborator present" })).toBeTruthy();
   });
 });

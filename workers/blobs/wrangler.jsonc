@@ -8,5 +8,6 @@
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
   "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "spectra-blobs" }],
-  "vars": { "ALLOWED_ORIGINS": "https://spectra.ink" }
+  // The site, and where Claude and ChatGPT show Spectra's view (docs/MCP.md).
+  "vars": { "ALLOWED_ORIGINS": "https://spectra.ink,https://*.claudemcpcontent.com,https://*.web-sandbox.oaiusercontent.com" }
 }

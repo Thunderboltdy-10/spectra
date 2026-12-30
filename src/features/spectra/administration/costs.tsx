@@ -70,7 +70,7 @@ const SERVICE_NAMES: Record<Service, string> = {
 /** What a bill can be entered for; the measured services first. */
 const BILLED = [
   { id: "convex", name: "Convex" },
-  { id: "ai", name: "AI (OpenRouter)" },
+  { id: "ai", name: "AI (Anthropic and OpenRouter)" },
   { id: "fly", name: "Fly" },
   { id: "workers", name: "Cloudflare" },
   { id: "vercel", name: "Vercel" },
@@ -223,7 +223,7 @@ function CostsByService({ report, showing }: { report: Report; showing: "dollars
                 {!amounts
                   ? "Not measured yet"
                   : service === "ai" && amounts.reportedMicros
-                    ? `OpenRouter reported ${formatDollarsFromMicros(amounts.reportedMicros)}`
+                    ? `OpenRouter reported ${formatDollarsFromMicros(amounts.reportedMicros)} for its part`
                     : showing === "dollars"
                       ? amountWords(service, amounts)
                       : formatDollarsFromMicros(amounts.micros)}

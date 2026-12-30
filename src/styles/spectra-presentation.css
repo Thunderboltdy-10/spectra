@@ -872,30 +872,6 @@
   }
 }
 
-/* The deck drawn out of sight, a slide to a page, to be printed or pictured. */
-.spectra-deck-pages {
-  position: fixed;
-  top: 0;
-  left: -12000px;
-  width: 1000px;
-  pointer-events: none;
-}
-.spectra-deck-page {
-  overflow: hidden;
-  break-after: page;
-  break-inside: avoid;
-}
-.spectra-deck-page:last-child {
-  break-after: auto;
-}
-.spectra-deck-page .presentation-canvas {
-  --card-paper: #ffffff;
-  height: 100%;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .presentation-rehearsal,
   .presentation-rehearsal-sheet,

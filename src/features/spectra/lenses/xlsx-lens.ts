@@ -19,6 +19,7 @@ import type {
   SpectraLens,
 } from "./types";
 import {
+  XLSX_READING,
   xlsxProjectionSchema,
   type XlsxProjection,
   type XlsxSemanticDelta,
@@ -384,6 +385,7 @@ async function projectWorkbook(workbook: Workbook, profile: LensCompatibilityPro
       semanticDigest,
       recognizedFormulaFunctions: [...XLSX_RECOGNIZED_FORMULAS].sort(),
       ...(workbook._date1904() ? { date1904: true } : {}),
+      reading: XLSX_READING,
     },
   });
   return { projection, fidelityMap };

@@ -8,14 +8,13 @@ import { toast } from "@/components/ui/toast";
 import type { MemoryChange, MemoryHead, MemoryTopicEntry } from "../../../../shared/memory-files";
 import { getSpectraMemoryFiles, getSpectraMemoryTopic, getSpectraProfile, updateSpectraMemoryFile, type SpectraProfile } from "../data/api";
 import { spectraBus } from "../events";
-import { PassportImport } from "./passport-import";
-import { PassportDraft } from "./passport-draft";
+import { PassportGuides, SetupGuide } from "./passport-guides";
 import { PassportSpread } from "./passport-spread";
 
 /*
- * Profile › Passport: the passport (who the person is and every note Spectra
- * keeps, drawn as one, each note opening in place), the draft of what Memory
- * read to check, and the steps that bring what another AI knows.
+ * Profile › Passport: the passport (who the person is, every note Spectra
+ * keeps and every work, drawn as one), and the steps for their other AIs: what
+ * one knows comes in, and Spectra opens there.
  */
 
 export function ProfileShell() {
@@ -125,6 +124,7 @@ export function ProfileShell() {
               />
             ) : (
               <>
+                <SetupGuide />
                 {head ? (
                   <PassportSpread
                     profile={profile}
@@ -141,8 +141,7 @@ export function ProfileShell() {
                     <Skeleton className="h-[340px] w-full rounded-[var(--radius-xl)]" />
                   </div>
                 )}
-                <PassportDraft />
-                <PassportImport />
+                <PassportGuides />
               </>
             )}
           </div>

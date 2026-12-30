@@ -504,7 +504,7 @@ async function mapConcurrent<T, TResult>(
 
 function modelAccess() {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) throw new Error("OpenRouter is not configured.");
+  if (!apiKey) throw new Error("Spectra AI isn't set up here.");
   return { apiKey, model: getSpectraModelId() };
 }
 

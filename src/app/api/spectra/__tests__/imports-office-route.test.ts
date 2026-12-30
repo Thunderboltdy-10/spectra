@@ -1,105 +1,88 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { strToU8, zipSync } from "fflate";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bindDocxProjectionSource } from "@/features/spectra/lenses/document-projection";
+import { docxLens, type DocxProjection } from "@/features/spectra/lenses/docx-lens";
+import { pptxArtifactContent, xlsxArtifactContent } from "@/features/spectra/lenses/office-content";
+import { openOfficeImport } from "@/features/spectra/lenses/office-import";
+import { pptxLens } from "@/features/spectra/lenses/pptx-lens";
+import { xlsxLens } from "@/features/spectra/lenses/xlsx-lens";
+import { encodeArtifactContentForStorage } from "../../../../../shared/sheet-cells";
 
-const actor = {
-  clerkId: "office-import-owner",
-  accountId: "account-office-import-owner",
-  email: "office-import@example.test",
-  emailVerified: true,
-  name: "Office import owner",
-  schoolId: "school-office-import",
-  schoolRole: "school_admin" as const,
-  membershipId: "membership-office-import",
-};
+const store = vi.hoisted(() => vi.fn(async (_id: string, content: unknown) => content));
+vi.mock("@/lib/auth-server", () => ({ requireActor: vi.fn(async () => ({ accountId: "a", clerkId: "c" })) }));
+vi.mock("@/lib/convex-server", () => ({ convexQuery: vi.fn(async () => ({ content: {} })), storeArtifactContent: store }));
 
-vi.mock("@/lib/auth-server", () => ({
-  requireActor: vi.fn(async () => actor),
-}));
-vi.mock("@/lib/convex-server", () => ({
-  convexQuery: vi.fn(async () => ({ content: {} })),
-  storeArtifactContent: vi.fn(async (_id: string, content: unknown) => content),
-}));
+const { POST } = await import("../imports/office/route");
 
-vi.mock("@/features/spectra/lenses/docx-lens", () => ({
-  docxLens: {
-    open: vi.fn(async () => ({
-      projection: { blocks: [{ id: "p1", text: "ok" }] },
-      fidelityMap: { entries: [] },
-      preservedCarry: {},
-    })),
+const FILES: Record<string, () => Promise<Uint8Array>> = {
+  docx: async () => new Uint8Array(readFileSync("src/features/spectra/__tests__/fixtures/extended-essay.docx")),
+  xlsx: async () => {
+    const { default: ExcelJS } = await import("exceljs");
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("Yeast");
+    sheet.addRows([["Temperature", "Rate"], [20, 1.4], [30, { formula: "B2*2", result: 2.8 }]]);
+    sheet.getCell("A1").font = { bold: true };
+    sheet.mergeCells("A5:B5");
+    return new Uint8Array(await book.xlsx.writeBuffer());
   },
-}));
+  pptx: async () => {
+    const { default: Deck } = await import("pptxgenjs");
+    const deck = new Deck();
+    const slide = deck.addSlide();
+    slide.addText("Yeast and heat", { x: 1, y: 1, w: 5, h: 1, bold: true });
+    slide.addTable([[{ text: "20" }, { text: "1.4" }]], { x: 1, y: 3, w: 4 });
+    slide.addNotes("Say it slowly");
+    return new Uint8Array((await deck.write({ outputType: "nodebuffer" })) as Buffer);
+  },
+};
+const post = (body: unknown) => POST(new Request("http://localhost/api/spectra/imports/office", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
-vi.mock("@/features/spectra/lenses/document-projection", () => ({
-  bindDocxProjectionSource: vi.fn((projection: unknown) => projection),
-}));
+beforeEach(() => store.mockClear());
 
-vi.mock("@/features/spectra/lenses/xlsx-lens", () => ({
-  xlsxLens: { open: vi.fn() },
-}));
-
-vi.mock("@/features/spectra/lenses/pptx-lens", () => ({
-  pptxLens: { open: vi.fn() },
-}));
-
-vi.mock("@/features/spectra/lenses/office-content", () => ({
-  xlsxArtifactContent: vi.fn(),
-  pptxArtifactContent: vi.fn(),
-  convexSafeFidelityMap: vi.fn((entries: unknown) => entries),
-}));
-
-describe("imports/office route legacy .doc refuse", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
-  });
-
-  async function postNamedFile(name: string, bytes: Uint8Array = new Uint8Array([1, 2, 3])) {
-    const { POST } = await import("../imports/office/route");
-    const body = new FormData();
-    body.set("file", new File([new Uint8Array(bytes)], name, { type: "application/octet-stream" }));
-    body.set("artifactId", "artifact-office-import");
-    return POST(new Request("http://localhost/api/spectra/imports/office", {
-      method: "POST",
-      body,
-    }));
-  }
-
-  it("fails closed on legacy .doc instead of pretending OOXML", async () => {
-    const response = await postNamedFile("essay.doc");
-    const payload = await response.json();
-    expect(response.status).toBe(400);
-    expect(payload).toMatchObject({ error: "IMPORT_OFFICE_FORMAT_UNSUPPORTED" });
-    const { docxLens } = await import("@/features/spectra/lenses/docx-lens");
-    expect(docxLens.open).not.toHaveBeenCalled();
-  });
-
-  it("still opens .docx through the Word lens", async () => {
-    const response = await postNamedFile("essay.docx");
-    const payload = await response.json();
+describe("an Office file opened on the device it came from", () => {
+  it.each(Object.keys(FILES))("keeps a %s exactly as the server used to make it", async (format) => {
+    const bytes = await FILES[format]!();
+    const sha256 = hash(bytes);
+    const opened = await openOfficeImport(format, bytes);
+    const response = await post({ artifactId: "work", typeKey: opened.blueprintKey, sha256, projection: opened.projection });
     expect(response.status).toBe(200);
-    expect(payload).toMatchObject({
-      ok: true,
-      blueprintKey: "document",
-      nativeFormat: "docx",
-    });
-    const { docxLens } = await import("@/features/spectra/lenses/docx-lens");
-    expect(docxLens.open).toHaveBeenCalledTimes(1);
+    const kept = ((await response.json()) as { content: unknown }).content;
+    if (format === "docx") {
+      expect(kept).toEqual(plain(bindDocxProjectionSource((await docxLens.open(bytes, "strict-native")).projection, "work", sha256)));
+      return;
+    }
+    const lens = await (format === "xlsx" ? xlsxLens : pptxLens).open(bytes, "strict-native");
+    lens.projection.nativeBinding.sourceArtifactId = "work";
+    lens.projection.nativeBinding.sourcePayloadHash = sha256;
+    const type = format === "xlsx" ? "sheets" : "presentation";
+    const before = format === "xlsx" ? xlsxArtifactContent(lens.projection as Parameters<typeof xlsxArtifactContent>[0]) : pptxArtifactContent(lens.projection as Parameters<typeof pptxArtifactContent>[0]);
+    expect(kept).toEqual(plain(encodeArtifactContentForStorage(type, before)));
+  }, 40_000);
+
+  it("is refused when what came out isn't an artifact's content", async () => {
+    for (const [typeKey, projection] of [["document", { blocks: "none" } as unknown as DocxProjection], ["sheets", { sheets: 5 }], ["code", {}]] as const)
+      expect((await post({ artifactId: "work", typeKey, sha256: "a".repeat(64), projection })).status).toBe(400);
+    expect(store).not.toHaveBeenCalled();
+  });
+});
+
+describe("a small Word file that opens to a great deal", () => {
+  const document = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${"<w:p><w:r><w:t>a</w:t></w:r></w:p>".repeat(90_000)}</w:body></w:document>`;
+  const bytes = zipSync({ "[Content_Types].xml": strToU8("<Types/>"), "word/document.xml": strToU8(document) });
+
+  it("is refused before any of it is built, on the server and on the way in", async () => {
+    expect(bytes.length).toBeLessThan(20_000);
+    const began = performance.now();
+    await expect(docxLens.open(bytes, "strict-native")).rejects.toThrow("too much in this file");
+    await expect(openOfficeImport("docx", bytes)).rejects.toThrow("too much in this file");
+    expect(performance.now() - began).toBeLessThan(5_000);
   });
 
-  it("stores every distant workbook cell and returns only the adopted handle", async () => {
-    const { xlsxLens } = await import("@/features/spectra/lenses/xlsx-lens");
-    const { xlsxArtifactContent } = await import("@/features/spectra/lenses/office-content");
-    const { storeArtifactContent } = await import("@/lib/convex-server");
-    const cells = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`T${i + 1}`, { input: `${i + 1}`, format: { bold: i === 9999 } }]));
-    vi.mocked(xlsxLens.open).mockResolvedValue({ projection: { nativeBinding: {} }, fidelityMap: { entries: [] } } as never);
-    vi.mocked(xlsxArtifactContent).mockReturnValue({ sheets: [{ id: "density", cells }] } as never);
-    vi.mocked(storeArtifactContent).mockResolvedValueOnce({ spectraContentRef: { payloadRef: "saved-complete-body" } });
-    const response = await postNamedFile("density.xlsx");
-    expect(await response.json()).toMatchObject({ activationStub: false, content: { spectraContentRef: { payloadRef: "saved-complete-body" } } });
-    const content = vi.mocked(storeArtifactContent).mock.calls.at(-1)![1];
-    const { sheetCellEntries } = await import("../../../../../shared/sheet-cells");
-    const entries = sheetCellEntries((content as { sheets: Array<{ cells: unknown }> }).sheets[0].cells);
-    expect(entries).toHaveLength(10_000);
-    expect(entries.at(-1)).toEqual(["T10000", { input: "10000", format: { bold: true } }]);
+  it("and old formats aren't tried at all", async () => {
+    await expect(openOfficeImport("doc", new Uint8Array([1, 2, 3]))).rejects.toThrow("IMPORT_OFFICE_FORMAT_UNSUPPORTED");
   });
 });

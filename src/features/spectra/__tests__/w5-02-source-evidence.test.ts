@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildResearchEvidence,
   fetchFullSource,
+  fetchPublicPicture,
   isPrivateAddress,
   SourceCache,
   SourceDeadlineError,
@@ -234,5 +235,25 @@ describe("W5-02 safe source transport and evidence", () => {
     await expect(fetchFullSource({ ...source("/file"), url: "file:///etc/passwd" }, undefined, { lookup, transport, cache: null })).rejects.toThrow("SOURCE_PROTOCOL_UNSUPPORTED");
     expect(lookup).not.toHaveBeenCalled();
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe("a picture copied from the web", () => {
+  const signal = new AbortController().signal;
+  const lookup = async (hostname: string) => (hostname === "inside.example.test" ? [{ address: "10.0.0.8", family: 4 as const }] : [publicAddress]);
+
+  it("comes through the same guarded request, which says it wants a picture", async () => {
+    const { transport, requests } = fixtureTransport(() => response("bytes", { "content-type": "image/png" }));
+    expect(new TextDecoder().decode(await fetchPublicPicture("https://source.example.test/a.png", signal, { transport, lookup }))).toBe("bytes");
+    expect(requests[0]).toMatchObject({ address: publicAddress.address, headers: { Accept: expect.stringContaining("image/"), "User-Agent": expect.any(String) } });
+  });
+
+  it("never follows a redirect into a private network, and takes no page for a picture", async () => {
+    const inside = fixtureTransport(() => response("", { location: "https://inside.example.test/a.png" }, 302));
+    await expect(fetchPublicPicture("https://source.example.test/a.png", signal, { transport: inside.transport, lookup })).rejects.toThrow("SOURCE_PRIVATE_NETWORK_BLOCKED");
+    expect(inside.requests).toHaveLength(1);
+    const page = response("<html>", { "content-type": "text/html; charset=utf-8" });
+    await expect(fetchPublicPicture("https://source.example.test/a", signal, { transport: fixtureTransport(() => page).transport, lookup })).rejects.toThrow("SOURCE_NOT_PICTURE");
+    expect(page.closed()).toBe(true);
   });
 });

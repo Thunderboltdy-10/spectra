@@ -31,11 +31,11 @@ beforeEach(() => {
 });
 
 const report = { type: "document", title: "Titration report", content: { markdown: "# Titration report\n\nThe mean titre is 21.40 cm³." } };
-const harness = (policy: LoopDeps["policy"] = (effect) => (effect === "read" || effect === "write" ? "allow" : "ask")) => {
+const harness = (decide: LoopDeps["decide"] = ({ effect }) => (effect === "read" || effect === "write" ? "allow" : "ask")) => {
   const backend = new ConvexHarnessBackend({ actorClerkId: "actor", runId: "run", executionId: "exec", timeZone: "UTC", prompt: "Write my report" });
   let turn = 0;
   const deps: LoopDeps = {
-    systemPrompt: "", runId: "run", signal: new AbortController().signal, policy,
+    systemPrompt: "", runId: "run", signal: new AbortController().signal, decide,
     tools: [createArtifactTool(createSession({ backend, prompt: "Write my report" }))] as LoopDeps["tools"],
     callModel: async () => (turn++ ? { text: "Done.", toolCalls: [] } : { text: "", toolCalls: [{ id: "c1", name: "create_artifact", arguments: JSON.stringify(report) }] }),
   };
@@ -79,7 +79,7 @@ describe("new work while the computer can't be reached", () => {
 
   it("doesn't take a yes to making it for a yes to putting it online", async () => {
     io.store.mockResolvedValue(null);
-    const deps = harness((effect) => (effect === "read" ? "allow" : "ask"));
+    const deps = harness(({ effect }) => (effect === "read" ? "allow" : "ask"));
     const asked = await runHarnessLoop(emptyLoopState([{ role: "user", content: "Write my report" }]), deps);
     expect(asked).toMatchObject({ status: "paused" });
     const done = await runHarnessLoop(asked.state, deps, { kind: "approval", allowed: true });

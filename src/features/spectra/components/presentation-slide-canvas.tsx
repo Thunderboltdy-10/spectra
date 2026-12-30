@@ -1,8 +1,10 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import type { ResizeHandle } from "../presentation/arrange";
 import { arrowHead, lineBody, lineCourse, lineLook, type LineLook } from "../presentation/lines";
 import {
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -27,7 +29,6 @@ import { pptxNativeMediaUrl } from "../lenses/office-content";
 import { slideChart } from "../lenses/pptx-authored";
 import type { PptxNativeLook, PptxTableLook } from "../lenses/pptx-lens";
 import { richContentFromSlideParagraphs } from "../rich-content";
-import { spectraBus } from "../events";
 import { targetAttrs } from "../collaboration/target-attributes";
 import type { SpectraArtifact, SpectraArtifactAsset } from "../data/api";
 import { aiRegionAttr, pathTouches } from "./ai-region-path";
@@ -37,6 +38,11 @@ import { SlideChart } from "./slide-chart";
 import type { Editor } from "@tiptap/react";
 import { SlideTextField } from "./slide-text-field";
 import { SlideDiagram } from "./presentation-slide-diagram";
+import { PaperEmbedSlot } from "../files/paper-stage";
+import { slideEmbedId } from "../files/slide-embeds";
+import type { EmbedLife } from "./embed-in-box";
+
+const EmbedInBox = dynamic(() => import("./embed-in-box"), { ssr: false });
 
 /**
  * One slide drawn at the deck's own scale. The studio writes on it; the rail,
@@ -71,6 +77,12 @@ function connectorImageAsset(source: Record<string, unknown>): SpectraArtifactAs
   const url = typeof source.remoteUrl === "string" ? source.remoteUrl : "";
   if (!url.startsWith("/api/spectra/connectors/")) return undefined;
   return { assetId: url, status: "active", downloadUrl: url };
+}
+
+/** A picture of the deck's own that isn't in the list this page has. */
+function keptImageAsset(source: Record<string, unknown>): SpectraArtifactAsset | undefined {
+  if (typeof source.assetId !== "string" || !source.assetId) return undefined;
+  return { assetId: source.assetId, status: "active", downloadUrl: `/api/spectra/assets/content?assetId=${encodeURIComponent(source.assetId)}`, ...(typeof source.mediaType === "string" ? { mediaType: source.mediaType } : {}) };
 }
 
 function objectStyle(
@@ -470,7 +482,8 @@ function PresentationObjectView({
   themeFonts,
   asset,
   linkedValues,
-  linkedArtifact,
+  artifacts,
+  embeds,
   animate,
   selected,
   readOnly,
@@ -493,7 +506,8 @@ function PresentationObjectView({
   themeFonts?: PresentationContent["theme"]["fonts"];
   asset?: SpectraArtifactAsset;
   linkedValues?: number[] | null;
-  linkedArtifact?: SpectraArtifact;
+  artifacts: SpectraArtifact[];
+  embeds: EmbedLife;
   animate: boolean;
   selected: boolean;
   readOnly: boolean;
@@ -523,6 +537,7 @@ function PresentationObjectView({
 }) {
   const textRef = useRef<HTMLDivElement>(null);
   const pressedRef = useRef<(TableCellAt & { x: number; y: number }) | undefined>(undefined);
+  const onPaper = useContext(PaperEmbedSlot);
   /** Whether it was already chosen when it was pressed. */
   const chosenRef = useRef(false);
   const [textOverflow, setTextOverflow] = useState(false);
@@ -861,36 +876,18 @@ function PresentationObjectView({
         <SlideDiagram code={(objectContent.diagram as { code: string }).code} alt={object.altText} compact={compact} />
       ) : object.type === "embed" && objectContent.nativeObject ? (
         <NativeObjectCard object={object} asset={asset} />
+      ) : object.type === "embed" && onPaper && slideEmbedId(object) ? (
+        onPaper(slideEmbedId(object)!, object)
       ) : object.type === "embed" ? (
-        <div
-          className="presentation-linked-artifact"
-          data-unavailable={!linkedArtifact || undefined}
-        >
-          <span>Linked artifact</span>
-          <strong>{linkedArtifact?.title ?? "Access unavailable"}</strong>
-          <small>
-            {linkedArtifact
-              ? linkedArtifact.blueprintKey.replaceAll("_", " ")
-              : "The source was removed or permission changed"}
-          </small>
-          {linkedArtifact ? (
-            <button
-              type="button"
-              className="presentation-linked-open"
-              aria-label={`Open ${linkedArtifact.title}`}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                void spectraBus.command("work.open", {
-                  workId: linkedArtifact._id,
-                  surface: "panel",
-                });
-              }}
-            >
-              Open linked artifact
-            </button>
-          ) : null}
-        </div>
+        <EmbedInBox
+          embedId={slideEmbedId(object) ?? ""}
+          artifacts={artifacts}
+          width={object.width}
+          height={object.height}
+          life={embeds}
+          selected={selected}
+          label={typeof objectContent.label === "string" ? objectContent.label : undefined}
+        />
       ) : object.type === "group" ? null : (
         <div className="presentation-media-missing">{object.type}</div>
       )}
@@ -945,6 +942,7 @@ export function SlideCanvas({
   readOnly,
   compact = false,
   animateObjects = false,
+  embeds = animateObjects ? "alive" : compact ? "still" : readOnly ? "alive" : "edit",
   showSlideNumber = false,
   showGrid = false,
   showGuides = false,
@@ -969,6 +967,8 @@ export function SlideCanvas({
   readOnly: boolean;
   compact?: boolean;
   animateObjects?: boolean;
+  /** What the artifacts embedded on it can do here: a thumbnail's stand still, a presented slide's are used. */
+  embeds?: EmbedLife;
   showSlideNumber?: boolean;
   /** Authoring aids. They are drawn over the slide and never saved into it. */
   showGrid?: boolean;
@@ -1138,17 +1138,13 @@ export function SlideCanvas({
               asset={
                 nativePptxImageAsset(source, deck.nativeBinding) ??
                 (typeof source.assetId === "string" ? assetById.get(source.assetId) : undefined) ??
-                connectorImageAsset(source)
+                connectorImageAsset(source) ??
+                // Put in by somebody else since this page read the list: shown from its own address.
+                keptImageAsset(source)
               }
               linkedValues={linkedChartValues(object, artifacts)}
-              linkedArtifact={
-                object.sourceBinding?.artifactId
-                  ? artifacts.find(
-                      (artifact) =>
-                        artifact._id === object.sourceBinding?.artifactId,
-                    )
-                  : undefined
-              }
+              artifacts={artifacts}
+              embeds={embeds}
               animate={animateObjects}
               selected={
                 selectedObjectId === object.id ||

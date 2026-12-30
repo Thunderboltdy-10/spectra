@@ -21,6 +21,11 @@ vi.mock("@tiptap/react", async (original) => {
   };
 });
 
+vi.mock("convex/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("convex/react")>()),
+  useMutation: () => vi.fn(async () => null),
+  useQuery: () => undefined,
+}));
 vi.mock("../settings/preference-store", () => ({
   useSpectraPreferences: () => ({
     preferences: { workbar: {}, writing: { smartCompletion: false } },

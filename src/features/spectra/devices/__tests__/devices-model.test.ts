@@ -10,7 +10,7 @@ import {
   type CloudOverview,
   type LocalBridge,
 } from "../devices-model";
-import type { StoredPermissionPreferences } from "../../settings/schema/ai-permissions";
+import { readPermissions } from "../../../../../shared/permissions";
 import { bridgeDownloadUrl, bridgePlatform, type BridgeMount, type BridgeStatus } from "../../bridge/client";
 
 const NOW = 1_800_000_000_000;
@@ -209,12 +209,12 @@ describe("devices model", () => {
 });
 
 describe("native writes", () => {
-  const prefs: StoredPermissionPreferences = { permissionAskFirst: [], permissionReadOff: [] };
+  const prefs = readPermissions(undefined);
   it("reads never unless files write back, then ask or always from the desktop files area", () => {
     expect(nativeWritesChoice("manual", prefs)).toBe("never");
-    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionAskFirst: ["desktop"] })).toBe("ask");
+    expect(nativeWritesChoice("bidirectional", readPermissions({ permissionAskFirst: ["desktop"] }))).toBe("ask");
     expect(nativeWritesChoice("bidirectional", prefs)).toBe("always");
-    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionAskFirst: ["library"] })).toBe("always");
+    expect(nativeWritesChoice("bidirectional", readPermissions({ permissionAskFirst: ["library"] }))).toBe("always");
   });
 
   it("plans the smallest change: the sync preset and the permission", () => {

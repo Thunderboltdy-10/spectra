@@ -328,6 +328,10 @@ describe("ordinary student and peer authority boundaries", () => {
       ),
     ).toEqual({ access: "email_unverified" });
 
+    // Another artifact standing in it isn't part of the link: not even its name.
+    await t.run((ctx) => ctx.db.patch(fixture.artifactId, { content: { nodes: [{ id: "n", type: "embed", semanticLabel: "Private diary", content: { embedId: "e", label: "Private diary" } }] } }));
+    expect((await t.withIdentity(fixture.peer).query(api.authority.publicProjection, { tokenHash }))?.artifact?.content).toEqual({ nodes: [{ id: "n", type: "embed", content: { embedId: "e" } }] });
+
     await t.withIdentity(fixture.owner).mutation(api.authority.revokePublicLink, {
       linkId: created.linkId,
     });
@@ -401,6 +405,40 @@ describe("ordinary student and peer authority boundaries", () => {
       await ctx.db.patch(membership!._id, { status: "ended" });
     });
     expect(await look(second!.tag)).toBeNull();
+  });
+
+  it("shows on a space's link only what its maker owns, or what its owner has public too", async () => {
+    const t = setupTest();
+    const fixture = await seedFixture(t);
+    const { workspaceId, theirs } = await t.run(async (ctx) => {
+      const now = Date.now();
+      const workspaceId = await ctx.db.insert("spectraWorkspaces", {
+        ownerAccountId: fixture.ownerAccountId, schoolId: fixture.schoolId, title: "Shared space", status: "active", defaultView: "cards", createdAt: now, updatedAt: now, lastActivityAt: now,
+      });
+      const { _id: _one, _creationTime: _two, ...mine } = (await ctx.db.get(fixture.artifactId))!;
+      const theirs = await ctx.db.insert("spectraArtifacts", { ...mine, ownerAccountId: fixture.peerAccountId, title: "A classmate's work" });
+      const inside = { accountId: fixture.ownerAccountId, parentId: null, orderKey: "a", createdAt: now, updatedAt: now };
+      await ctx.db.insert("orgNodes", { ...inside, kind: "workspace", sourceId: workspaceId, name: "Shared space" });
+      for (const sourceId of [fixture.artifactId, theirs])
+        await ctx.db.insert("orgNodes", { ...inside, kind: "work", sourceId, name: "work", workspaceContextId: workspaceId, accessProjection: true });
+      return { workspaceId, theirs };
+    });
+    const tokenHash = "s".repeat(64);
+    await t.withIdentity(fixture.owner).mutation(api.authority.createPublicLink, { resourceType: "workspace", resourceId: workspaceId, tokenHash });
+    const look = async (known = "") => {
+      const seen = (await t.query(api.authority.publicProjection, { tokenHash, known })) as { access?: string; tag: string; artifacts: Array<{ title: string }> };
+      return { ...seen, titles: seen.artifacts?.map((each) => each.title).sort() };
+    };
+    const first = await look();
+    expect(first.titles).toEqual(["Authority fixture"]);
+
+    // An open page notices when the classmate makes it public, and when they take that back.
+    const peer = t.withIdentity(fixture.peer);
+    const own = await peer.mutation(api.authority.createPublicLink, { resourceType: "artifact", resourceId: theirs, tokenHash: "u".repeat(64) });
+    const second = await look(first.tag);
+    expect(second.titles).toEqual(["A classmate's work", "Authority fixture"]);
+    await peer.mutation(api.authority.revokePublicLink, { linkId: own.linkId });
+    expect((await look(second.tag)).titles).toEqual(["Authority fixture"]);
   });
 
   it("closes anonymous public links when the creator leaves or the school is suspended", async () => {

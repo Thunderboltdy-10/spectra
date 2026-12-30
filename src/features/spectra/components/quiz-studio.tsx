@@ -68,8 +68,10 @@ import {
 } from "../quiz/interchange";
 
 import { SpectraStoredText } from "./spectra-rich-content";
-import { plainTextFromStored } from "../rich-content";
+import { nameFromStored } from "../rich-content";
+import { useTextWithOwnEmbeds } from "./use-copied-embeds";
 import { spectraBus } from "../events";
+import { isPhone } from "../shell/phone";
 import { itemForRegion, itemInPassage, plainOfMarkup, QUESTION_NOUNS, type WorkRegion } from "../anchors/locate";
 import { regionElement, useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
 
@@ -584,7 +586,8 @@ export function QuizStudio({
   const showQuestionRail = studio.surface === "full";
 
   useEffect(() => {
-    setQuestionNavigatorOpen(studio.surface === "full");
+    // On a phone the questions are a sheet, which comes up only when it is asked for.
+    setQuestionNavigatorOpen(studio.surface === "full" && !isPhone());
   }, [studio.surface]);
 
   useEffect(() => {
@@ -791,6 +794,9 @@ export function QuizStudio({
   // otherwise, so the untouched shell becomes one the first time it opens.
   const commitRef = useRef(commit);
   commitRef.current = commit;
+  const latestQuestionsRef = useRef(questions);
+  latestQuestionsRef.current = questions;
+  const withOwnEmbeds = useTextWithOwnEmbeds(artifactId);
   const shellChecked = useRef(false);
   useEffect(() => {
     if (shellChecked.current || !canEditQuiz) return;
@@ -1873,8 +1879,7 @@ export function QuizStudio({
               items={questions.map((question) => ({
                 value: question.id,
                 label:
-                  plainTextFromStored(question.prompt) ||
-                  "Untitled question",
+                  nameFromStored(question.prompt, "Untitled question"),
               }))}
             />
           ) : undefined
@@ -2046,7 +2051,7 @@ export function QuizStudio({
                         : "Answers save as you write them. Reconnect before submitting if that is interrupted."
                       : toTake && studentWords
                         ? "Your answers are saved as you go, and only you see them."
-                        : "Preview stays local. Attempt creates a private attempt pinned to this quiz version; preview does not, and does not spend one of yours."}
+                        : "This is how others will see it. Trying it here isn’t saved and doesn’t use up a try."}
                   </p>
                   <p className="mt-1 text-micro text-[var(--text-tertiary)]">
                     {describeQuizExperience(
@@ -2195,6 +2200,7 @@ export function QuizStudio({
                     practiceAttempt ? "Attempt questions" : "Preview questions"
                   }
                   className="mt-2.5 flex flex-wrap gap-1.5"
+                  data-quiz-pages=""
                 >
                   {displayedQuestions.map((question, index) => {
                     const graded = submitted
@@ -2224,8 +2230,7 @@ export function QuizStudio({
                                   : ", not answered yet"
                         }`}
                         title={
-                          plainTextFromStored(question.prompt) ||
-                          `Question ${index + 1}`
+                          nameFromStored(question.prompt, `Question ${index + 1}`)
                         }
                         onClick={() => setActiveQuestionId(question.id)}
                         className={`h-8 min-w-8 rounded-control border px-1.5 text-caption font-semibold tabular-nums ${
@@ -2252,6 +2257,7 @@ export function QuizStudio({
                 .map((question) => (
                   <div
                     key={question.id}
+                    data-question-card=""
                     className={`rounded-control border bg-transparent p-4 ${submitted || revealedPracticeResultByQuestion.has(question.id) ? ((practiceAttempt ? revealedPracticeResultByQuestion.get(question.id)?.correct === null : question.type === "long_response") ? "border-[color-mix(in_oklab,var(--accent-cyan)_28%,var(--border-default))]" : questionCorrect(question) ? "border-[color-mix(in_oklab,var(--success)_48%,var(--border-default))]" : "border-[color-mix(in_oklab,var(--danger)_38%,var(--border-default))]") : "border-[var(--border-default)]"}`}
                   >
                     <LifeVerdict
@@ -2645,8 +2651,7 @@ export function QuizStudio({
                   items={displayedQuestions.map((question) => ({
                     value: question.id,
                     label:
-                      plainTextFromStored(question.prompt) ||
-                      "Untitled question",
+                      nameFromStored(question.prompt, "Untitled question"),
                   }))}
                 />
                 )}
@@ -2959,7 +2964,7 @@ export function QuizStudio({
                             <span className="mr-2 text-micro tabular-nums text-[var(--text-tertiary)]">
                               {index + 1}
                             </span>
-                            {entry.prompt}
+                            {nameFromStored(entry.prompt, "Untitled question")}
                           </p>
                           <strong className="shrink-0 font-display text-editor tabular-nums text-[var(--text-primary)]">
                             {entry.answered ? `${share}%` : "No answers"}
@@ -3114,8 +3119,7 @@ export function QuizStudio({
                 items={questions.map((question) => ({
                   id: question.id,
                   title:
-                    plainTextFromStored(question.prompt) ||
-                    "Untitled question",
+                    nameFromStored(question.prompt, "Untitled question"),
                   subtitle: `${QUIZ_TYPE_LABELS[question.type]} · ${question.points ?? 1} point${(question.points ?? 1) === 1 ? "" : "s"}`,
                   active: activeQuestion?.id === question.id,
                   preview: <QuestionThumbnail question={question} />,
@@ -3162,10 +3166,10 @@ export function QuizStudio({
                   onDetailsOpenChange={setQuestionDetailsOpen}
                   onChange={(patch) => updateQuestion(activeQuestion.id, patch)}
                   onRemove={() => removeQuestion(activeQuestion.id)}
-                  onDuplicate={() => {
+                  onDuplicate={() => void withOwnEmbeds(activeQuestion).then((own) => {
                     const questionId = id("question");
                     const duplicate: QuizQuestion = {
-                      ...structuredClone(activeQuestion),
+                      ...structuredClone(own),
                       id: questionId,
                       optionIds: activeQuestion.options.map(
                         (_, optionIndex) =>
@@ -3174,11 +3178,11 @@ export function QuizStudio({
                     };
                     // A duplicate belongs beside its original, not at the end of
                     // a twelve-question set.
-                    const next = [...questions];
-                    next.splice(activeQuestionIndex + 1, 0, duplicate);
-                    commit(next);
+                    const next = [...latestQuestionsRef.current];
+                    next.splice(next.findIndex((question) => question.id === activeQuestion.id) + 1, 0, duplicate);
+                    commitRef.current(next);
                     setActiveQuestionId(questionId);
-                  }}
+                  })}
                   onMove={(toIndex) =>
                     moveQuestion(activeQuestionIndex, toIndex)
                   }

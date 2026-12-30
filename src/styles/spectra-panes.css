@@ -308,8 +308,18 @@
   z-index: calc(var(--z-chrome) + 1);
   animation: pane-reopen-in 260ms var(--ease-spring) both;
 }
-[data-tabbed]:has(.pane-side-toggle) .pane-row--main {
+/* Said on the page by SideToggle, never a `:has` on what holds the page: one of those restyles the whole app each time
+   anything anywhere is added to it, several times a second while Spectra writes. */
+html[data-side-toggle] [data-tabbed] .pane-row--main {
   padding-right: 36px;
+}
+/* A thread's own buttons end before it, on the same line; Home's one button too. */
+html[data-side-toggle="corner"] .chat-head {
+  padding-top: 0;
+  padding-right: 54px;
+}
+html[data-side-toggle="corner"] .home-edit-corner {
+  right: 56px;
 }
 /* A Side over the whole page leaves the island the page's middle. */
 html[data-spectra-side-over] {

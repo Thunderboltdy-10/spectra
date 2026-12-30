@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef } from "react";
 import { useSpectraRun } from "../ai/use-spectra-run";
@@ -13,8 +14,11 @@ import { useSideThread } from "./side-thread";
 import { HOME_PATH } from "../chat/home-routes";
 import { useSetupScene } from "../onboarding/setup-scene";
 
+const LetIn = dynamic(() => import("../code/projects/afar/let-in").then((part) => part.LetIn), { ssr: false });
+const ConfirmComputer = dynamic(() => import("../code/projects/github/confirm-computer").then((part) => part.ConfirmComputer), { ssr: false });
+
 /** Pages that lend the island their own run engine (they show the runs they start): Home's conversation among them. */
-const ROUTES_WITH_OWN_ENGINE = [HOME_PATH, "/workspace", "/library"];
+const ROUTES_WITH_OWN_ENGINE = [HOME_PATH, "/workspace", "/library", "/code"];
 /** The shelf lends one; an agent's own page does not, so the general engine stays there. */
 const EXACT_ROUTES_WITH_OWN_ENGINE = ["/agents"];
 
@@ -66,5 +70,11 @@ export function IslandHost() {
     ),
     { fallback: true },
   );
-  return <Island />;
+  return (
+    <>
+      <Island />
+      <LetIn />
+      <ConfirmComputer />
+    </>
+  );
 }

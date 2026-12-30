@@ -57,6 +57,39 @@ function performance(startAt: number, id = "op-1"): AiPerformance {
 afterEach(() => vi.useRealTimers());
 
 describe("AI performances", () => {
+  it("plays what a run did in the order it did it, whichever way each edit came", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const stage = new PerformanceStage(() => base, vi.fn());
+    const shown = () => stage.presence().get("ai-1")?.operationId;
+    // The second edit still has its own time; the first was kept while its artifact was being written.
+    stage.ingest([performance(99_000, "second"), { ...performance(100_000, "first"), madeAt: 92_000 }]);
+    vi.advanceTimersByTime(100);
+    expect(JSON.stringify(stage.presence().get("ai-1"))).toContain("first");
+    expect(shown()).not.toBe("second");
+    stage.destroy();
+  });
+
+  it("does not wait for a value something later has already gone over", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(50_000);
+    const board = (x: number, text: string) => ({ title: "Board", tags: [], content: { nodes: [{ id: "n1", x, text }] } }) as unknown as ArtifactLiveValue;
+    const [was, wrote, later] = [board(0, ""), board(400, "Dries its wings"), board(-300, "Dries its wings, then flies")];
+    const edit = (id: string) => ({ ...performance(50_000, id), typeKey: "whiteboard" as AiPerformance["typeKey"], ...performancePatches(was, wrote) });
+    const lasts = (live: ArtifactLiveValue) => {
+      const stage = new PerformanceStage(() => live, vi.fn(), undefined, () => "fast");
+      const from = Date.now();
+      stage.ingest([edit(`op-${from}`)]);
+      while (isRunPerforming("run") && Date.now() - from < 60_000) vi.advanceTimersByTime(50);
+      stage.destroy();
+      return Date.now() - from;
+    };
+    const usual = lasts(wrote);
+    expect(lasts(later)).toBeLessThan(usual + 500);
+    // One that has not come yet is still waited for.
+    expect(lasts(was)).toBeGreaterThan(usual + 3_000);
+  });
+
   it("tracks queued playback by run and releases it on completion or teardown", () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
@@ -342,12 +375,12 @@ describe("the pace of writing in a document", () => {
     return { ms: beatsDuration(beats), beats };
   };
 
-  it("is quick for a line, steady for a paragraph and never over six seconds", () => {
+  it("is quick for a line, steady for a paragraph and evenly quicker for a long one", () => {
     expect(paceOf(10).ms).toBeLessThan(450);
     expect(paceOf(100).ms).toBeGreaterThan(1_000);
-    expect(paceOf(100).ms).toBeLessThan(2_300);
-    expect(paceOf(2_000).ms).toBeLessThanOrEqual(6_100);
-    expect(paceOf(2_000).ms).toBeGreaterThan(5_000);
+    expect(paceOf(100).ms).toBeLessThan(3_200);
+    expect(paceOf(2_000).ms).toBeLessThan(25_000);
+    expect(paceOf(2_000).ms).toBeGreaterThan(12_000);
   });
 
   it("draws at most twenty times a second", () => {

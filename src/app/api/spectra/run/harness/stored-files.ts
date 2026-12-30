@@ -3,7 +3,7 @@ import type { Id } from "../../../../../../convex/_generated/dataModel";
 import type { ArtifactTypeKey } from "@/features/spectra/artifacts/types";
 import { readBundleEntry } from "@/features/spectra/bridge/away-copy-bundle";
 import { readLiveYjsDocument } from "@/features/spectra/ai/yjs-artifact-operation";
-import { imageMime } from "@/features/spectra/compute/files/image-kind";
+import { imageMime, isSvg } from "@/features/spectra/compute/files/image-kind";
 import type { HarnessContentPart } from "@/features/spectra/ai/harness/types";
 import { prepareAttachments, type AttachmentInput } from "@/features/spectra/compute/files/attachment-preprocessor";
 import { ensureImportedNativePayload, fetchVerifiedNativePayload } from "@/features/spectra/lenses/native-payload-server";
@@ -154,6 +154,12 @@ export async function readStoredFile(artifactId: string, title: string, nativeFo
   try {
     const parts = attachmentParts(await prepareAttachments([readable], { whole: true }), { whole: true })
       .map((part) => (part.type === "text" ? { ...part, text: part.text.replace(/^Attached (file|image)/, (_, kind: string) => (kind === "file" ? "File" : "Picture")) } : part));
+    // A drawing is seen as well as read; one that can't be drawn is still its words.
+    if (readable.handling === "text" && isSvg(bytes)) {
+      const { drawSvg } = await import("@/features/spectra/widgets/draw-svg-server");
+      const drawn = await drawSvg(bytes, { side: 1_500 }).catch(() => null);
+      if (drawn) parts.push({ type: "text", text: `"${name}" as it looks:` }, { type: "image_url", image_url: { url: `data:image/png;base64,${drawn.toString("base64")}` } });
+    }
     keepReading(hash, parts);
     return { title, parts };
   } catch {

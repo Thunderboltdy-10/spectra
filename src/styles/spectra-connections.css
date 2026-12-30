@@ -1300,6 +1300,26 @@ button.cx-sync-name:focus-visible {
   margin-left: 6px;
   font-size: var(--text-caption);
 }
+.cx-github-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-block: 10px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+}
+.cx-github-line small,
+.cx-github-note {
+  display: block;
+  max-width: 62ch;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.cx-github-line button,
+.cx-github-line a {
+  flex: none;
+}
 .cx-row-foot {
   display: flex;
   flex-wrap: wrap;
@@ -1320,6 +1340,9 @@ button.cx-sync-name:focus-visible {
 }
 .cx-row-disconnect {
   color: var(--danger);
+}
+.cx-github .cx-row-disconnect {
+  margin-left: -12px;
 }
 .cx-list-row[data-quiet] .cx-tile {
   opacity: 0.55;

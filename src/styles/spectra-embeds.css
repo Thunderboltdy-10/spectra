@@ -1,44 +1,91 @@
 /* --- Embedded work ----------------------------------------------------------
-   An embed is the shelf's index card set into a page (artifact-embed.tsx):
-   the kind's tab, the work's name, and a face that is the work itself and can
-   be used where it sits. It reuses the card's tab and face and adds only what
-   being on a page needs: quiet controls, a resizable face, and faces that
-   step, turn and run. */
+   An embed is one quiet frame around the work itself (artifact-embed.tsx): a
+   bar with the kind's icon, the work's name and its one menu, and under it the
+   work, used where it sits. The frame is the only border there is; what lies in
+   it (a card, a slide, a question) is told apart by its paper, not by a line. */
 
 .work-embed {
+  position: relative;
   display: flex;
   min-width: 0;
   max-width: 100%;
   flex-direction: column;
+  overflow: clip;
   margin: 6px 0;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card, 14px);
+  background: var(--card-paper);
   color: var(--text-primary);
+  transition: border-color var(--motion-fast) var(--ease-standard);
+}
+
+/* Cards, slides and questions lie on the kind's own ground. */
+.work-embed:is([data-work-card="flashcard_deck"], [data-work-card="quiz"], [data-work-card="presentation"], [data-work-card="whiteboard"]) {
+  background: color-mix(in oklab, var(--work-tint) 42%, var(--card-paper));
+}
+
+.work-embed:is(:hover, :focus-within),
+[data-spectra-reference][data-selected] .work-embed {
+  border-color: color-mix(in oklab, var(--work-hue) 34%, var(--card-border));
+}
+
+/* Among words it keeps its own type: a card's or a question's large, centred
+   serif is theirs, not that of what is shown in them. */
+.spectra-prose .work-embed {
+  --prose-size: min(1em, 16px);
+  --prose-leading: 1.65;
+  --prose-font: var(--font-sans);
+  font-family: var(--font-sans);
+  font-size: min(1em, 16px);
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: normal;
+  text-align: start;
+}
+
+/* Several shown at one point of a reply, and the air around them. */
+.reply-works {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+}
+.reply-works .work-embed {
+  margin: 0;
 }
 
 .work-embed-tab-note {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
-  margin-left: 6px;
-  font-weight: 500;
-  opacity: 0.8;
+  margin-left: 4px;
+  font-weight: 400;
+  color: var(--text-tertiary);
 }
 
 .work-embed-tab-note[data-warning] {
   color: var(--warning);
-  opacity: 1;
 }
 
-.work-embed-face {
-  background: color-mix(in oklab, var(--work-tint) 45%, var(--card-paper));
+.work-embed > .work-embed-face.work-card-face {
+  flex: none;
   gap: 12px;
-  min-width: 240px;
+  min-width: 0;
   max-width: 100%;
-  padding: 14px 18px 16px;
+  padding: 8px 16px 16px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* What lies on the kind's own ground keeps the same air on every side, under the bar's own. */
+.work-embed:is([data-work-card="flashcard_deck"], [data-work-card="quiz"], [data-work-card="presentation"], [data-work-card="whiteboard"], [data-work-card="resource"]) > .work-embed-face.work-card-face {
+  padding: 2px 12px 12px;
 }
 
 .work-embed[data-mode="expanded"] .work-embed-face {
   max-height: min(720px, 80vh);
-  min-height: 160px;
   overflow: auto;
 }
 
@@ -47,46 +94,216 @@
   max-height: none;
 }
 
-.work-embed:hover .work-embed-face,
-.work-embed:focus-within .work-embed-face,
-[data-spectra-reference][data-selected] .work-embed-face {
-  box-shadow:
-    inset 0 3px 0 var(--work-hue),
-    0 0 0 1px color-mix(in oklab, var(--work-hue) 26%, var(--card-border)),
-    0 2px 4px rgb(52 40 28 / 0.05),
-    0 16px 30px -20px rgb(52 40 28 / 0.3);
+/* One that was given a size (embed-resize) is exactly that size: the work fills
+   it, and what is longer scrolls in it. */
+.work-embed[data-sized] .work-embed-face.work-card-face {
+  max-height: none;
+}
+.work-embed[data-sized] .work-embed-face[style*="height"] {
+  overflow: auto;
+}
+.work-embed[data-sized] .work-embed-face[style*="height"] > .work-embed-body:has(> .work-embed-graph) {
+  height: 100%;
+}
+/* On a board its object is the frame: it fills that. */
+.work-embed[data-boxed] {
+  height: 100%;
+  margin: 0;
+}
+.work-embed[data-boxed] > .work-embed-face.work-card-face {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+.work-embed[data-boxed] .work-embed-body:has(> .work-embed-graph, > .work-embed-picture) {
+  height: 100%;
+}
+.work-embed[data-boxed] .work-embed-picture {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+/* A file's page is seen whole; the pages under it scroll. */
+.work-embed[data-boxed] > .work-embed-face:has(.work-embed-page) {
+  container-type: size;
+}
+.work-embed[data-boxed] > .work-embed-face .work-embed-page {
+  max-height: calc(100cqh - 36px);
+}
+.work-embed[data-boxed] > .work-embed-face .work-embed-stage:not(:has(.work-embed-stepper)) .work-embed-page {
+  max-height: 100cqh;
+}
+.work-embed[data-boxed] .work-embed-document {
+  max-height: none !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+.work-embed[data-dragged] {
+  user-select: none;
+}
+.work-embed[data-dragged] .work-embed-face {
+  pointer-events: none;
 }
 
-/* The tab and the card's one menu share a row; the menu sits astride the
-   face's top edge, part of the border rather than of the work. */
-/* The tab, and its menu just to its right, on the card's top edge. */
+.work-embed-resize {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  cursor: nwse-resize;
+  opacity: 0;
+  touch-action: none;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+.work-embed-resize svg {
+  width: 12px;
+  height: 12px;
+}
+.work-embed:is(:hover, :focus-within, [data-dragged]) > .work-embed-resize,
+[data-spectra-reference][data-selected] .work-embed > .work-embed-resize {
+  opacity: 1;
+}
+.work-embed-resize:is(:hover, :focus-visible) {
+  color: var(--text-primary);
+}
+.work-embed-resize:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+@media (hover: none) {
+  .work-embed-resize {
+    width: 36px;
+    height: 36px;
+    opacity: 1;
+  }
+}
+@media print {
+  .work-embed-resize {
+    display: none;
+  }
+}
+
+/* On a slide, and on a board inside something else (embed-in-box): drawn at the
+   box's own size and scaled with the page. */
+.embed-box {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--card-paper);
+  color: var(--text-primary);
+  text-align: left;
+}
+.embed-box[data-bare] {
+  border-radius: 0;
+  background: transparent;
+}
+.embed-box[data-using] {
+  outline: 2px solid color-mix(in oklab, var(--brand-primary) 55%, transparent);
+}
+.embed-box-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.embed-box-fitted {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+.embed-box:not([data-using]) .embed-box-page[inert] .embed-box-fitted {
+  overflow: hidden;
+}
+.embed-box-fitted[data-fill] > * {
+  flex: 1;
+  min-height: 0;
+}
+.embed-box:not([data-bare]) .embed-box-fitted:not([data-fill]) > div > div {
+  padding: 12px 14px;
+}
+.embed-box-fitted :is(.work-embed-picture, .work-embed-page) {
+  max-height: none;
+  border-radius: 0;
+}
+.embed-box-fitted[data-fill] .work-embed-picture {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.embed-box-said {
+  display: flex;
+  height: 100%;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--card-paper);
+  box-shadow: inset 0 0 0 1px var(--card-border);
+  font-size: 13px;
+  text-align: center;
+}
+.embed-box-said span {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+}
+
+/* The bar: what it is, its name, and at the other end the one menu. */
 .work-embed-top {
   position: relative;
   z-index: 1;
   display: flex;
   min-width: 0;
-  align-items: flex-end;
-  justify-content: flex-start;
-  gap: 2px;
+  height: 40px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 0 14px;
 }
 
-.work-embed-tab {
+.work-embed .work-embed-tab {
+  align-self: center;
   min-width: 0;
-  max-width: calc(100% - 64px);
-  height: 30px;
-  font-size: 12.5px;
+  max-width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  gap: 8px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  letter-spacing: 0;
 }
 
-/* A stacked card: a tab per work, spaced like the tabs above a page, and a
-   strip that scrolls sideways once there are more than fit. */
+.work-embed .work-embed-tab > :is(svg, .spectra-icon) {
+  flex: none;
+  color: color-mix(in oklab, var(--work-hue) 80%, var(--text-primary));
+}
+
+/* A stacked card: a tab per work in the same bar, and a strip that scrolls
+   sideways once there are more than fit. */
 .work-embed-stack-tabs {
   display: flex;
   min-width: 0;
-  height: 30px;
   flex: 1;
-  align-items: flex-end;
-  gap: 4px;
-  padding-left: 12px;
+  align-items: center;
+  gap: 2px;
+  margin-left: -8px;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -98,22 +315,24 @@
   display: none;
 }
 
-.work-embed-stack-tab {
+.work-embed .work-embed-stack-tab {
   flex: 0 0 auto;
   max-width: 13rem;
-  margin: 0;
+  padding: 0 10px 0 8px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: height 160ms ease, background-color 160ms ease;
 }
 
-.work-embed-stack-tab:not([aria-selected="true"]) {
-  height: 25px;
-  background: color-mix(in oklab, var(--work-tint) 58%, var(--bg-primary));
-  color: color-mix(in oklab, var(--work-hue) 55%, var(--text-secondary));
+.work-embed .work-embed-stack-tab[aria-selected="true"] {
+  background: color-mix(in oklab, var(--text-primary) 7%, transparent);
 }
 
-.work-embed-stack-tab:not([aria-selected="true"]):hover {
-  height: 28px;
+.work-embed .work-embed-stack-tab:not([aria-selected="true"]) {
+  color: var(--text-secondary);
+}
+
+.work-embed .work-embed-stack-tab:not([aria-selected="true"]):hover {
+  background: color-mix(in oklab, var(--text-primary) 4%, transparent);
 }
 
 .work-embed-stack-tab-name {
@@ -171,10 +390,7 @@ button.work-embed-title:hover {
 
 .work-embed-more .work-embed-more-trigger:hover,
 .work-embed-more .work-embed-more-trigger[data-state="open"] {
-  background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--work-hue) 45%, var(--card-border)),
-    0 2px 6px -3px rgb(52 40 28 / 0.25);
+  background: color-mix(in oklab, var(--text-primary) 7%, transparent);
   color: var(--text-primary);
 }
 
@@ -194,7 +410,7 @@ button.work-embed-title:hover {
   color: var(--card-paper);
 }
 
-.work-embed-status-actions button {
+.work-embed-status-actions :is(button, a) {
   display: inline-flex;
   height: 30px;
   align-items: center;
@@ -210,7 +426,7 @@ button.work-embed-title:hover {
     color var(--motion-fast) var(--ease-standard);
 }
 
-.work-embed-status-actions button:hover:not(:disabled) {
+.work-embed-status-actions :is(button, a):hover:not(:disabled) {
   background: color-mix(in oklab, var(--text-primary) 8%, transparent);
   color: var(--text-primary);
 }
@@ -237,25 +453,15 @@ button.work-embed-title:hover {
 }
 
 /* A work whose contents live on one computer: where it is, in place of a face. */
-.work-embed-kept {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 8px 0 4px;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  line-height: 1.5;
+.work-embed-status.work-embed-kept {
+  margin: 0;
+  padding: 6px 0 2px;
+  border: 0;
+  background: transparent;
 }
 
-.work-embed-kept svg {
+.work-embed-kept > :is(svg, .spectra-icon) {
   margin-top: 2px;
-  color: var(--text-tertiary);
-}
-
-.work-embed-kept strong {
-  display: block;
-  color: var(--text-primary);
-  font-weight: 500;
 }
 
 /* --- Faces --- */
@@ -322,15 +528,16 @@ button.work-embed-title:hover {
 
 .work-embed-flashcard,
 .work-embed-slide {
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 8px 18px -14px rgb(52 40 28 / 0.35);
+  box-shadow: 0 0 0 1px var(--card-border);
 }
 
 .work-embed-flashcard {
+  position: relative;
+  cursor: pointer;
   display: grid;
+  width: 100%;
   min-height: 170px;
   place-items: center;
   padding: 26px 30px;
@@ -338,8 +545,103 @@ button.work-embed-title:hover {
   transition: transform var(--motion-fast) var(--ease-standard);
 }
 
-.work-embed-flashcard:hover:not(:disabled) {
+.work-embed-flashcard:hover {
   transform: translateY(-1px);
+}
+
+/* The button that turns the card covers it whole, under its words. */
+.work-embed-card-turn {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.work-embed-card-turn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+.work-embed-flashcard > .work-embed-turn {
+  position: relative;
+  max-width: 100%;
+  pointer-events: none;
+}
+.work-embed-flashcard small {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.work-embed-card-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.work-embed-card-hint:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.work-embed-card-picture {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 10px;
+}
+.work-embed-card-picture:last-child {
+  margin-bottom: 0;
+}
+.work-embed-card-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
+}
+.work-embed-card-picture > span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--work-hue);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--card-paper);
+}
+.work-embed-card-picture > span[data-open] {
+  background: color-mix(in oklab, var(--card-paper) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--work-hue);
+  color: var(--text-primary);
+}
+
+/* A graph of a spreadsheet, on the sheet's own white, and some of its cells. */
+.work-embed-graph {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.work-embed-graph[data-tall] {
+  height: 100%;
+}
+/* On screen a graph lies on the page's own paper, dark when that is. */
+.work-embed :is(.work-embed-graph, .work-embed-cells) .paper-sheet-chart {
+  border-color: var(--card-border-soft);
+  background: var(--card-paper);
+}
+.work-embed-cells {
+  max-width: 100%;
+  overflow: auto;
+}
+.work-embed-cells:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.work-embed-cells-more {
+  padding: 8px 2px 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .work-embed-card-words {
@@ -378,18 +680,65 @@ button.work-embed-title:hover {
   contain-intrinsic-size: auto 240px;
 }
 
-/* A board's page, drawn as it is; a small embed shows its top. */
+/* A board's page, whole: a tall one is drawn smaller (board-view.tsx, `mostHeight`). */
 .work-embed .board-view {
-  border-radius: 12px;
+  border: 0;
+  border-radius: 10px;
   background: var(--card-paper);
-  box-shadow: 0 0 0 1px var(--card-border);
 }
 
-.work-embed[data-mode="compact"]:not([data-show="all"], [data-show="section"]) .board-view {
-  max-height: 360px;
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 86%, transparent);
-  mask-image: linear-gradient(to bottom, #000 86%, transparent);
+/* A file: a picture as it is, a PDF's page on white, an Office file's opening. */
+.work-embed-picture {
+  display: block;
+  max-width: 100%;
+  max-height: min(560px, 70vh);
+  margin-inline: auto;
+  border-radius: 10px;
+}
+
+.work-embed-page {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: min(620px, 74vh);
+  margin-inline: auto;
+  border-radius: 6px;
+  background: #fff;
+}
+
+/* The shape of a page while the file is read. */
+.work-embed-page:not([data-drawn]) {
+  width: min(440px, 100%);
+  aspect-ratio: 1 / 1.414;
+  opacity: 0.5;
+}
+
+.work-embed[data-mode="compact"] :is(.work-embed-picture, .work-embed-page) {
+  max-height: min(420px, 60vh);
+}
+.work-embed[data-sized] :is(.work-embed-picture, .work-embed-page) {
+  width: 100%;
+  max-height: none;
+}
+.work-embed[data-sized] .work-embed-document {
+  max-height: none !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+.work-embed-opening {
+  padding: 4px 4px 6px;
+}
+
+/* A code project in a folder: one line, and the way to it. */
+.work-embed-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  color: var(--text-secondary);
+  font-size: 14px;
 }
 
 .work-embed-slide .presentation-canvas {
@@ -442,6 +791,19 @@ button.work-embed-title:hover {
   overflow: hidden;
   border-radius: 10px;
   box-shadow: 0 0 0 1px var(--card-border);
+}
+
+/* Inside a frame, the frame is the border: what lies in it needs none, and a
+   sheet runs to the frame's own edges. */
+.work-embed :is(.work-embed-flashcard, .work-embed-slide, .work-embed-question, .work-embed-sheet) {
+  box-shadow: none;
+}
+.work-embed .work-embed-sheet {
+  margin: 0 -16px;
+  border-radius: 0;
+}
+.work-embed[data-work-card="sheets"] > .work-embed-face.work-card-face:not(:has(.work-embed-stepper)) {
+  padding-bottom: 0;
 }
 
 .work-embed-sheet-name {
@@ -501,36 +863,6 @@ button.work-embed-title:hover {
 
 .work-embed-sheet .work-embed-empty {
   padding: 14px 12px;
-}
-
-.work-embed-board {
-  position: relative;
-  min-height: 210px;
-  overflow: hidden;
-  border-radius: 12px;
-  background:
-    radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--work-hue) 22%, transparent) 1px, transparent 0) 0 0 / 18px 18px,
-    color-mix(in oklab, var(--work-tint) 55%, var(--card-paper));
-}
-
-.work-embed-board > span {
-  position: absolute;
-  max-width: 130px;
-  padding: 6px 9px;
-  border-radius: 9px;
-  background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 4px 10px -8px rgb(52 40 28 / 0.4);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.work-embed-board .work-embed-empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
 }
 
 .work-embed-events {
@@ -602,6 +934,11 @@ button.work-embed-title:hover {
   color: var(--text-tertiary);
 }
 
+/* The words keep a readable width: with less room, what to press goes below them. */
+.work-embed-status > div:not(.work-embed-status-actions) {
+  flex: 1 1 220px;
+}
+
 .work-embed-status strong {
   display: block;
   font-size: 14px;
@@ -629,7 +966,7 @@ button.work-embed-title:hover {
     animation: none;
   }
 
-  .work-embed-flashcard:hover:not(:disabled) {
+  .work-embed-flashcard:hover {
     transform: none;
   }
 }
@@ -638,11 +975,9 @@ button.work-embed-title:hover {
 
 .work-embed-question {
   padding: 18px 20px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 8px 18px -14px rgb(52 40 28 / 0.35);
+  box-shadow: 0 0 0 1px var(--card-border);
 }
 
 .work-embed-question-prompt {
@@ -768,7 +1103,9 @@ button.work-embed-title:hover {
 
 .inline-reference-picker {
   position: fixed;
-  z-index: var(--z-dropdown);
+  max-width: calc(100vw - 24px);
+  /* Over an artifact that covers the page beside it, under the lists opened from here. */
+  z-index: calc(var(--z-panel) + 1);
   overflow: hidden;
   border-radius: 14px;
   background: var(--card-paper);
@@ -804,7 +1141,16 @@ button.work-embed-title:hover {
   padding: 6px;
 }
 
-.inline-reference-results li[role="option"] {
+.inline-reference-results li > button {
+  width: 100%;
+  text-align: left;
+}
+
+.inline-reference-results li > button:hover {
+  background: var(--work-tint, var(--bg-hover));
+}
+
+.inline-reference-results :is(li[role="option"], li > button) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
@@ -826,9 +1172,6 @@ button.work-embed-title:hover {
   color: color-mix(in oklab, var(--work-hue) 80%, var(--text-primary));
 }
 
-.inline-reference-results li[data-active] .inline-reference-icon {
-}
-
 .inline-reference-name {
   overflow: hidden;
   font-size: 15px;
@@ -843,17 +1186,9 @@ button.work-embed-title:hover {
 }
 
 .inline-reference-parts {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  place-items: center;
-  border-radius: 8px;
+  width: 15px;
+  height: 15px;
   color: var(--text-tertiary);
-}
-
-.inline-reference-parts:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 /* Which of a work's parts a place shows: how they are shown, then which. */
@@ -861,6 +1196,7 @@ button.work-embed-title:hover {
   display: grid;
   gap: 10px;
   padding: 10px;
+  container: embed-show / inline-size;
 }
 
 .embed-show-head {
@@ -892,45 +1228,104 @@ button.work-embed-title:hover {
   white-space: nowrap;
 }
 
-.embed-show-ways {
+/* A live picture of what will stand there, and beside it what there is to choose. */
+.embed-show-body {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px;
+  min-height: 0;
 }
-
-.embed-show-ways button {
-  display: grid;
-  justify-items: center;
-  gap: 7px;
-  padding: 10px 4px 8px;
+.embed-show-picture {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  min-width: 0;
+  height: min(320px, 44vh);
+  overflow: hidden;
+  padding: 10px;
   border-radius: 10px;
+  background: color-mix(in oklab, var(--work-tint) 42%, var(--card-paper));
+}
+.embed-show-picture:is([data-work-card="document"], [data-work-card="sheets"], [data-work-card="code"]) {
+  justify-content: flex-start;
+  background: var(--card-paper);
   box-shadow: inset 0 0 0 1px var(--card-border-soft);
-  font-size: var(--text-caption);
-  color: var(--text-secondary);
 }
-
-.embed-show-ways button:hover {
-  background: var(--bg-hover);
+.embed-show-picture :is(.work-embed-picture, .work-embed-page) {
+  max-height: min(290px, 38vh);
 }
-
-.embed-show-ways button[aria-checked="true"] {
-  background: var(--work-tint, var(--bg-hover));
-  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--work-hue, var(--text-primary)) 60%, transparent);
-  color: var(--text-primary);
-}
-
-.embed-show-ways svg {
-  width: 40px;
-  height: 30px;
-}
-
-.embed-show-list {
+.embed-show-options {
   display: grid;
-  max-height: 220px;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  max-height: min(320px, 44vh);
   overflow-y: auto;
 }
+.embed-show-group {
+  display: grid;
+  min-width: 0;
+}
+.embed-show-group legend {
+  padding: 0 8px 4px;
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+}
+.embed-show-group small {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.embed-show-group > input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 9px;
+  background: transparent;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.embed-show-group > input::placeholder {
+  color: var(--text-placeholder);
+}
+.embed-show-dialog {
+  width: min(680px, calc(100vw - 24px));
+  max-width: none;
+  padding: 8px;
+}
+.embed-elsewhere-title {
+  padding: 8px 44px 2px 12px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.embed-elsewhere {
+  display: grid;
+  gap: 6px;
+  padding: 4px;
+}
+.slide-embed-shows {
+  display: grid;
+  gap: 2px;
+  font-size: 14px;
+}
+.slide-embed-shows > span {
+  color: var(--text-secondary);
+}
+@container embed-show (max-width: 520px) {
+  .embed-show-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .embed-show-picture {
+    height: min(220px, 30vh);
+  }
+  .embed-show-options {
+    max-height: 34vh;
+  }
+}
 
-.embed-show-list label {
+.embed-show-group label {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -941,17 +1336,17 @@ button.work-embed-title:hover {
   font-size: 14px;
 }
 
-.embed-show-list label:hover {
+.embed-show-group label:hover {
   background: var(--bg-hover);
 }
 
-.embed-show-list label span {
+.embed-show-group label span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.embed-show-list input {
+.embed-show-group input:is([type="radio"], [type="checkbox"]) {
   width: 16px;
   height: 16px;
   flex: none;
@@ -979,22 +1374,11 @@ button.work-embed-title:hover {
   color: var(--text-tertiary);
 }
 
-/* --- Code on a page ---------------------------------------------------------
-   A visualisation is made to sit in the text it illustrates: no card face of
-   its own, no tint, and as tall as it needs (up to the runtime's budget), so
-   it blends into the thread or document around it. The tab above still names
-   it and holds its menu. */
-.work-embed[data-work-card="code"] .work-embed-face {
-  min-width: 0;
-  padding: 4px 0 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.work-embed[data-work-card="code"]:hover .work-embed-face,
-.work-embed[data-work-card="code"]:focus-within .work-embed-face,
-[data-spectra-reference][data-selected] .work-embed[data-work-card="code"] .work-embed-face {
-  box-shadow: none;
+/* --- A Visual or a project on a page ------------------------------------------
+   It has no paper of its own, so it blends into the frame, and is as tall as it
+   needs (up to the runtime's budget). */
+.work-embed[data-work-card="code"] > .work-embed-face.work-card-face {
+  padding: 0 12px 12px;
 }
 
 .work-embed[data-work-card="code"][data-mode="expanded"] .work-embed-face {
@@ -1012,7 +1396,11 @@ button.work-embed-title:hover {
    no tab and no card, its name and menu over its top corner when near. */
 .work-embed[data-seamless] {
   position: relative;
+  overflow: visible;
   margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .work-embed[data-seamless] .work-embed-top {
@@ -1021,7 +1409,8 @@ button.work-embed-title:hover {
   top: 4px;
   right: 4px;
   max-width: calc(100% - 8px);
-  align-items: center;
+  height: auto;
+  padding: 0;
   border-radius: 999px;
   background: color-mix(in oklab, var(--bg-elevated) 92%, transparent);
   box-shadow: 0 0 0 1px var(--card-border), 0 4px 12px -6px rgb(52 40 28 / 0.3);
@@ -1058,9 +1447,11 @@ button.work-embed-title:hover {
   display: none;
 }
 
-.work-embed[data-work-card="code"][data-seamless] .work-embed-face {
+.work-embed[data-seamless] > .work-embed-face.work-card-face {
   padding: 0;
-  border-radius: 0;
+}
+.work-embed[data-seamless] .work-embed-picture {
+  margin-inline: 0;
 }
 
 .work-embed[data-seamless] .work-embed-stepper {

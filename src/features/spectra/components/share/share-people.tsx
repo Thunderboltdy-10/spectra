@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { useMutation } from "convex/react";
+import { AnswerPair } from "../../questions/answer-pair";
 import { api } from "../../../../../convex/_generated/api";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { describeFailure } from "@/components/ui/truthful-state";
-import { Check, ChevronRight, Loader2, X } from "@/components/icons/glyph-icons";
-import { Button } from "@/components/ui/button";
+import { ChevronRight, Loader2, X } from "@/components/icons/glyph-icons";
 import { LifeKey } from "@/components/ui/life-moments";
 import { SelectField } from "@/components/ui/select";
 import type { SpectraArtifactAccessRequest, SpectraInheritedAccessEntry } from "../../data/api";
@@ -54,13 +54,7 @@ function AccessRequest({ request, access }: { request: SpectraArtifactAccessRequ
       </div>
       <div className="share-person-actions">
         <SelectField layer="modal" ariaLabel={`What ${request.requester?.name ?? "they"} can do`} value={level} disabled={working} onChange={(next) => setLevel(next as ShareLevel)} options={SHARE_LEVEL_OPTIONS} size="sm" triggerClassName="share-quiet-select" />
-        <Button variant="ghost" size="sm" disabled={working} onClick={() => access.resolveRequest(request, "decline", level)}>
-          Decline
-        </Button>
-        <Button variant="primary" size="sm" disabled={working} onClick={() => access.resolveRequest(request, "approve", level)}>
-          {working ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-          Let in
-        </Button>
+        <AnswerPair busy={working} yes={{ label: "Let in", onPress: () => access.resolveRequest(request, "approve", level) }} no={{ label: "Decline", onPress: () => access.resolveRequest(request, "decline", level) }} />
       </div>
     </li>
   );

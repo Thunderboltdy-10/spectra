@@ -7,11 +7,6 @@ import {
   resolvePreferences,
 } from "@/features/spectra/settings/schema";
 import {
-  attachmentBundleForConsumer,
-  createModelAttachmentBundle,
-  type AttachmentConsumer,
-} from "@/features/spectra/compute/files";
-import {
   AUTOCOMPLETE_SURFACE_SUPPORT,
   autocompleteTier,
   createAutocompleteSession,
@@ -123,52 +118,6 @@ describe("Phase 8 settings, compute, files and autocomplete", () => {
     expect(app).toContain('aria-label="Settings sections"');
     const providers = readFileSync("src/components/providers.tsx", "utf8");
     expect(providers).not.toContain("GlobalSettingsDrawer");
-  });
-
-  it("preserves original, visual, structure, text, map, warnings and provenance for every consumer", () => {
-    const bundle = createModelAttachmentBundle({
-      id: "file-1",
-      name: "evidence.pdf",
-      mimeType: "application/pdf",
-      size: 200,
-      handling: "pdf",
-      data: "data:application/pdf;base64,AA==",
-      extractedText: "Page 1\nVerified evidence",
-      pageCount: 1,
-      structuredRepresentation: { kind: "pdf", value: { pages: 1 } },
-      sourceMap: [
-        { kind: "page", label: "Page 1", startOffset: 0, endOffset: 17 },
-      ],
-      warnings: [{ code: "partial_text", message: "One figure has no text." }],
-      provenance: {
-        source: "user_upload",
-        originalFileId: "file-1",
-        originalName: "evidence.pdf",
-        originalMimeType: "application/pdf",
-        originalBytes: 200,
-        preparedAt: "2026-08-03T00:00:00.000Z",
-        extractor: "spectra/pdfjs",
-      },
-    });
-    const consumers: AttachmentConsumer[] = [
-      "chat",
-      "agent_evidence",
-      "reference",
-      "import",
-      "research",
-    ];
-    for (const consumer of consumers) {
-      expect(attachmentBundleForConsumer(bundle, consumer)).toMatchObject({
-        consumer,
-        originalFile: { id: "file-1" },
-        visualRepresentation: { kind: "pdf" },
-        structuredRepresentation: { kind: "pdf" },
-        searchableText: expect.stringContaining("Verified"),
-        sourceMap: [{ kind: "page" }],
-        warnings: [{ code: "partial_text" }],
-        provenance: { originalFileId: "file-1" },
-      });
-    }
   });
 
   it("keeps autocomplete ghost state local until one explicit acceptance edit", () => {

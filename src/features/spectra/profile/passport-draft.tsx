@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { spectraBus } from "../events";
 import { reach } from "../onboarding/first-run";
 import { somethingNew } from "../proposals/look-ahead";
 
@@ -37,7 +38,7 @@ const changesSomething = (change: DraftChange) => change.add !== undefined || ch
 
 function groupName(change: DraftChange, titles: Record<string, string>) {
   if (change.file === "about") return "About you";
-  if (change.file === "preferences") return "How you like to work";
+  if (change.file === "preferences") return "How you like help";
   return change.title ?? (change.slug ? titles[change.slug] : undefined) ?? change.slug ?? "A topic";
 }
 
@@ -52,8 +53,11 @@ function groups(draft: Draft) {
   return out;
 }
 
+/** The notes waiting to be checked, if any. */
+export const usePassportDraft = () => useQuery(api.spectraMemory.draft, useAuthedArgs({}, "account")) as Draft | null | undefined;
+
 export function PassportDraft() {
-  const draft = useQuery(api.spectraMemory.draft, useAuthedArgs({}, "account")) as Draft | null | undefined;
+  const draft = usePassportDraft();
   const edit = useMutation(api.spectraMemory.editDraft);
   const save = useMutation(api.spectraMemory.saveDraft);
   const undo = useMutation(api.spectraMemory.undoDraft);
@@ -68,6 +72,8 @@ export function PassportDraft() {
     setBusy(true);
     try {
       const { saved, failed } = await save({ draftId: draft.draftId });
+      // The notes above are read again.
+      spectraBus.emit("memory.changed", {});
       setStamping(true);
       window.setTimeout(() => setStamping(false), 900);
       reach("passport_stamped");
@@ -77,7 +83,10 @@ export function PassportDraft() {
         duration: 10_000,
         action: {
           label: "Undo",
-          onClick: () => void undo({ draftId: draft.draftId }).then(() => toast("Passport notes taken back")).catch(() => toast.error("That save can't be undone now.")),
+          onClick: () => void undo({ draftId: draft.draftId }).then(() => {
+            spectraBus.emit("memory.changed", {});
+            toast("Passport notes taken back");
+          }).catch(() => toast.error("That save can't be undone now.")),
         },
       });
     } catch (error) {
@@ -95,11 +104,9 @@ export function PassportDraft() {
   return (
     <section className="passport-draft" data-stamping={stamping || undefined} aria-labelledby="passport-draft-title">
       <header className="passport-draft-head">
-        <span className="passport-draft-seal" aria-hidden>
-          <Icon name="memory" size={18} />
-        </span>
+        <Icon name="memory" size={20} className="passport-draft-seal" aria-hidden />
         <div className="min-w-0 flex-1">
-          <h2 id="passport-draft-title">From {draft.app}: read before saving</h2>
+          <h2 id="passport-draft-title">From {draft.app}, to check before saving</h2>
           <p>
             {notes} {notes === 1 ? "note" : "notes"}. Change or take out anything, then save them all at once.
           </p>
@@ -156,7 +163,7 @@ export function PassportDraft() {
           Don&apos;t save any
         </Button>
         <Button variant="primary" size="sm" disabled={busy || !draft.changes.length} onClick={() => void saveAll()}>
-          {busy ? "Saving…" : `Save ${notes} ${notes === 1 ? "note" : "notes"}`}
+          {busy ? "Saving" : `Save ${notes} ${notes === 1 ? "note" : "notes"}`}
         </Button>
       </footer>
       <span className="passport-draft-stamp" aria-hidden>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhiteboardStudio } from "../components/whiteboard-studio";
@@ -96,7 +96,7 @@ const texts = (content: unknown) =>
   normalizeWhiteboardContent(content).nodes.map((node) => whiteboardNodeText(node));
 
 describe("whiteboard clipboard", () => {
-  it("copies selected objects as text and pastes them back as objects", () => {
+  it("copies selected objects as text and pastes them back as objects", async () => {
     const harness: Harness = { content: null, setContent: () => {} };
     render(<Host harness={harness} />);
     fireEvent.keyDown(canvas(), { key: "a", ctrlKey: true });
@@ -105,7 +105,7 @@ describe("whiteboard clipboard", () => {
     expect(copied.store.get("text/plain")).toBe("Mine\nTheirs");
 
     fireEvent.paste(canvas(), { clipboardData: clipboardData("Mine\r\nTheirs") });
-    expect(texts(harness.content)).toEqual(["Mine", "Theirs", "Mine", "Theirs"]);
+    await waitFor(() => expect(texts(harness.content)).toEqual(["Mine", "Theirs", "Mine", "Theirs"]));
   });
 
   it("pastes text copied elsewhere as a new object", () => {

@@ -12,6 +12,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { usePathname } from "next/navigation";
 import { bridgeUnavailableHere, bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
+import { ChoiceCard } from "../components/choice-card";
 import { DEVICES_HREF } from "../bridge/client";
 import { backUpNow, restoreBackups } from "../bridge/device-backup";
 import { deviceStoreSummary, useDeviceState, type WorkStorage } from "../bridge/device-works";
@@ -139,52 +140,6 @@ function WorkHomePicture({ value }: { value: WorkStorage }) {
         </g>
       ) : null}
     </svg>
-  );
-}
-
-function ChoiceCard({
-  choice,
-  selected,
-  recommended,
-  unavailable,
-  backupEveryHours,
-  onChoose,
-}: {
-  choice: (typeof CHOICES)[number];
-  backupEveryHours?: number;
-  selected: boolean;
-  recommended: boolean;
-  unavailable: string | null;
-  onChoose: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      disabled={Boolean(unavailable)}
-      title={unavailable ?? undefined}
-      onClick={onChoose}
-      className="work-home-card"
-    >
-      <span className="flex items-start justify-between gap-3">
-        <span className="min-w-0">
-          <span className="block text-ui font-medium text-[var(--text-primary)]">{choice.label}</span>
-          <span className="work-home-note" data-recommended={recommended || undefined}>
-            {recommended ? `Recommended. ${choice.note}` : choice.note}
-          </span>
-        </span>
-        <WorkHomePicture value={choice.value} />
-      </span>
-      <span className="mt-2 block space-y-1">
-        {choice.impacts.map((impact) => (
-          <span key={impact.text} className="work-home-impact" data-good={impact.good}>
-            <span aria-hidden className="work-home-impact-mark" />
-            {impact.text === BACKUP_PROMISE ? backupPromise(backupEveryHours) : impact.text}
-          </span>
-        ))}
-      </span>
-    </button>
   );
 }
 
@@ -522,10 +477,12 @@ export function WorkHomeChoice({
         {CHOICES.map((choice) => (
           <ChoiceCard
             key={choice.value}
-            choice={choice}
+            label={choice.label}
+            note={choice.note}
+            picture={<WorkHomePicture value={choice.value} />}
+            impacts={choice.impacts.map((impact) => (impact.text === BACKUP_PROMISE ? { ...impact, text: backupPromise(settings?.backupEveryHours) } : impact))}
             selected={!asking && value === choice.value}
             recommended={recommended === choice.value}
-            backupEveryHours={settings?.backupEveryHours}
             unavailable={
               lockedUntil && value !== choice.value
                 ? lockWords

@@ -125,6 +125,8 @@ const LITERAL_ALLOWLIST: Record<string, string> = {
   "src/features/spectra/components/presentation-studio.tsx": "file picker accept list",
   "src/features/spectra/components/sheets-studio.tsx": "file picker accept list",
   "src/features/spectra/lenses/corpus-facts.ts": "fidelity corpus facts",
+  "src/app/api/spectra/run/harness/data-files.ts": "what Python's own Excel reader opens (xls, xlsb, ods too)",
+  "src/features/spectra/compute/python": "what Python's own Excel reader opens (xls, xlsb, ods too)",
   "scripts/office-corpus.mjs": "fidelity corpus",
   "scripts/fidelity-harness": "fidelity harness",
   "scripts/generate-native-formats.ts": "this check",

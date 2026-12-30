@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Icon } from "@/components/icons";
 import { SpectraMark } from "@/components/spectra-mark";
 import { toast } from "@/components/ui/toast";
+import { AnswerPair } from "../questions/answer-pair";
 import type { ProposalRead } from "../../../../convex/proposals";
 import { presentNode, presentWork, type PresentedWorkType } from "../artifacts/presentation";
 import { useWorkPreviews } from "../artifacts/use-work-previews";
@@ -165,20 +165,12 @@ export function SuggestionCard(props: Props) {
         </p>
       </div>
       <div className="unit-card-foot">
-        {many ? (
-          <Button variant="primary" onClick={() => suggestion.setOpen(true)}>
-            <Icon name="openFull" size={16} />
-            See all of it
-          </Button>
-        ) : (
-          <Button variant="primary" className="proposal-accept" disabled={suggestion.busy} onClick={() => suggestion.respond(true)}>
-            <Icon name="check" size={16} />
-            Accept
-          </Button>
-        )}
-        <Button variant="ghost" disabled={suggestion.busy} onClick={() => suggestion.respond(false)}>
-          {many ? "Not now" : "Decline"}
-        </Button>
+        <AnswerPair
+          wide
+          busy={suggestion.busy}
+          yes={many ? { label: "See all of it", onPress: () => suggestion.setOpen(true) } : { label: "Accept", className: "proposal-accept", onPress: () => suggestion.respond(true) }}
+          no={{ label: many ? "Not now" : "Decline", onPress: () => suggestion.respond(false) }}
+        />
       </div>
       <Whole proposal={proposal} suggestion={suggestion} />
     </article>
@@ -198,12 +190,7 @@ export function SuggestionLine({ does, ...props }: Props & { does: string }) {
         {proposal.why ? <span>{proposal.why}</span> : null}
       </p>
       <div>
-        <button type="button" className="suggestion-press proposal-accept" disabled={suggestion.busy} onClick={() => suggestion.respond(true)}>
-          Accept
-        </button>
-        <button type="button" className="suggestion-press" disabled={suggestion.busy} onClick={() => suggestion.respond(false)}>
-          Decline
-        </button>
+        <AnswerPair busy={suggestion.busy} yes={{ label: "Accept", className: "proposal-accept", onPress: () => suggestion.respond(true) }} no={{ label: "Decline", onPress: () => suggestion.respond(false) }} />
         {others > 0 ? (
           <button type="button" className="suggestion-press" onClick={() => suggestion.setOpen(true)}>
             See all of it
@@ -228,12 +215,12 @@ export function SuggestedPlace(props: Props) {
   const sheets = (items.length ? items : proposal.renames.map((each) => ({ ...each, title: each.from }))).slice(0, 2);
   const foot = (
     <>
-      <button type="button" className="suggestion-press proposal-accept" disabled={suggestion.busy} aria-label={`Accept ${title}`} onClick={() => suggestion.respond(true)}>
-        Accept
-      </button>
-      <button type="button" className="suggestion-press" disabled={suggestion.busy} aria-label={`Decline ${title}`} onClick={() => suggestion.respond(false)}>
-        Decline
-      </button>
+      <AnswerPair
+        onCover
+        busy={suggestion.busy}
+        yes={{ label: "Accept", name: `Accept ${title}`, className: "proposal-accept", onPress: () => suggestion.respond(true) }}
+        no={{ label: "Decline", name: `Decline ${title}`, onPress: () => suggestion.respond(false) }}
+      />
       {made && items.length ? <span className="suggestion-count">{itemsWords(items.length)}</span> : null}
     </>
   );
@@ -242,7 +229,7 @@ export function SuggestedPlace(props: Props) {
     <>
       {cover ? (
         <div className="suggested-cover">
-        <div className="space-cover suggestion" data-proposed role="group" aria-label={`Suggested space: ${title}`} style={coverInk(workspaceInk(made!.color))}>
+        <div className="workspace-cover suggestion" data-proposed role="group" aria-label={`Suggested space: ${title}`} style={coverInk(workspaceInk(made!.color))}>
           <Engraving key={motif} motif={motif} seed={made!.id} />
           {press}
           <span className="workspace-cover-name">{title}</span>

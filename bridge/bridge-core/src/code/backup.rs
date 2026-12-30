@@ -23,22 +23,42 @@ const HEADER: usize = 32 * 1024 * 1024;
 
 const DAMAGED: &str = "This backup is damaged.";
 
-/// Passwords and keys. The same names as `isKeyFile` in the page's code/model.ts.
+/// Passwords and keys. The same names as `isKeyFile` in the page's code/model.ts: `shared/key-files.json` holds both to it.
 pub fn is_key(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    let env = name == ".env" || name.strip_prefix(".env.").is_some_and(|rest| !matches!(rest, "example" | "sample" | "template"));
-    let kind = name.rsplit_once('.').filter(|(before, _)| !before.is_empty()).map(|(_, kind)| kind);
+    let whole = format!("/{}", path.replace('\\', "/").to_ascii_lowercase());
+    let name = whole.rsplit('/').next().unwrap_or_default();
+    // An example of one holds nothing.
+    let example = |rest: &str| matches!(rest, "example" | "sample" | "template" | "dist" | "defaults" | "schema");
+    let variables = |start: &str| name.strip_prefix(start).is_some_and(|rest| rest.is_empty() || rest.strip_prefix('.').is_some_and(|rest| !example(rest)));
+    let kind = name.rsplit_once('.').filter(|(before, _)| !before.is_empty());
     // `credentials.ts` is code about them, not the credentials.
     let code = matches!(
         kind,
-        Some(
+        Some((
+            _,
             "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "py" | "rb" | "go" | "rs" | "java" | "kt" | "cs" | "php" | "swift" | "c" | "h" | "cpp" | "html"
                 | "css" | "vue" | "svelte" | "sql" | "md"
-        )
+        ))
     );
-    env || matches!(name.as_str(), ".envrc" | ".npmrc" | ".pypirc" | ".netrc" | ".git-credentials" | "credential" | "credentials" | "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519")
-        || (!code && (name.starts_with("credentials.") || name.starts_with("credential.")))
-        || matches!(kind, Some("pem" | "p12" | "pfx" | "key" | "keystore" | "jks" | "ppk"))
+    let json = |starts: &[&str]| kind.is_some_and(|(before, kind)| kind == "json" && starts.iter().any(|start| before.starts_with(start)));
+    variables(".env")
+        || variables(".dev.vars")
+        || matches!(
+            name,
+            ".envrc" | ".npmrc" | ".pypirc" | ".netrc" | "_netrc" | ".pgpass" | ".my.cnf" | ".htpasswd" | ".git-credentials" | ".dockercfg" | ".credentials.json" | ".vault-token" | "credential"
+                | "credentials" | "kubeconfig" | "local.settings.json"
+        )
+        || (!code && ["credentials.", "credential.", "secrets.", "secret."].iter().any(|start| name.starts_with(start)))
+        || (!name.ends_with(".pub") && ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|start| name.starts_with(start)))
+        || match kind {
+            Some((before, "env")) => !example(before),
+            Some((_, "pem" | "p12" | "pfx" | "p8" | "key" | "keystore" | "jks" | "ppk" | "kdbx" | "ovpn" | "tfvars" | "tfstate")) => true,
+            _ => name.ends_with(".tfvars.json") || name.ends_with(".tfstate.backup"),
+        }
+        || json(&["service-account", "service_account", "serviceaccount", "client_secret"])
+        || (name.ends_with(".json") && name.contains("firebase-adminsdk"))
+        || ["/.ssh/", "/.aws/", "/.gnupg/"].iter().any(|folder| whole.contains(folder))
+        || ["/.kube/config", "/.docker/config.json", "/.codex/auth.json"].iter().any(|end| whole.ends_with(end))
 }
 
 /// Folders a tool fills by itself, by a name nothing else has.
@@ -246,7 +266,8 @@ impl Bringing {
     /// Every file is there and has a place in the folder before the first is written.
     pub fn finish(&self) -> Result<PathBuf, String> {
         let files = self.files.as_ref().ok_or("This backup isn't complete.")?;
-        if !files.iter().all(|(path, hash)| self.here.contains(hash) && files::fits(path) && !is_key(path)) {
+        // One made before a name counted as a key may hold it: it is the person's own, and comes back too.
+        if !files.iter().all(|(path, hash)| self.here.contains(hash) && files::fits(path)) {
             return Err("This backup isn't complete.".into());
         }
         std::fs::create_dir(&self.into).map_err(|error| error.to_string())?;
@@ -273,6 +294,17 @@ impl Drop for Bringing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_with_passwords_are_told_from_code_about_them() {
+        let names: HashMap<String, Vec<String>> = serde_json::from_str(include_str!("../../../../shared/key-files.json")).unwrap();
+        for path in &names["keys"] {
+            assert!(is_key(path), "{path}");
+        }
+        for path in &names["others"] {
+            assert!(!is_key(path), "{path}");
+        }
+    }
 
     fn write(root: &Path, path: &str, text: &str) {
         let at = root.join(path);
@@ -365,7 +397,7 @@ mod tests {
     fn a_backup_never_writes_outside_its_folder() {
         let folder = tempfile::tempdir().unwrap();
         let hash = hex::encode(Sha256::digest(b"x"));
-        for path in ["../x", "/x", "a/../../x", ".git/hooks/pre-commit", ".env", "a//b", ""] {
+        for path in ["../x", "/x", "a/../../x", ".git/hooks/pre-commit", "a//b", ""] {
             let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
             out.write_all(MAGIC).unwrap();
             entry(&mut out, &json!({}), b"x").unwrap();

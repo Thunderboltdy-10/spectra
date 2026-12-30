@@ -6,11 +6,6 @@ import { readConvexError } from "../../../../shared/convex-error.mjs";
 
 const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> = [
   {
-    test: /AUTHORITY_PROHIBITED/i,
-    message: () =>
-      "That action is not something Spectra can do on your behalf.",
-  },
-  {
     test: /NATIVE_PROMOTION_CONFLICT/i,
     message: () => "Both copies changed. Nothing overwritten.",
   },

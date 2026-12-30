@@ -1,11 +1,12 @@
 /*
- * What goes out from the seal when a work is finished: a flash of the prism's
- * rays, two rings, sparks, and slips of paper that flutter down. It is a plain
- * function of the seconds since the seal landed, so it can be drawn at any
- * moment, forwards or backwards, and needs nothing kept between frames.
+ * What goes out from the seal when a work is finished: a glow in the work's
+ * colours, one fine ring of the spectrum, and a few slips of paper that rise
+ * and drift down. It is a plain function of the seconds since the seal was
+ * set, so it can be drawn at any moment, forwards or backwards, and needs
+ * nothing kept between frames.
  */
 
-export const BURST_SECONDS = 3.1;
+export const BURST_SECONDS = 3.6;
 const SPECTRUM = ["#ff6b6b", "#ff9f4a", "#ffd34d", "#4cc38a", "#4f9fe6", "#9176e8"];
 
 export type Burst = {
@@ -27,89 +28,72 @@ const chance = (index: number, salt: number) => {
   return n - Math.floor(n);
 };
 
-export function drawBurst(ctx: CanvasRenderingContext2D, { x, y, size, colours, slips = 84 }: Burst, seconds: number) {
+/** The same colour with nothing of it left. "transparent" is black, and would leave a grey edge. */
+function clearOf(ctx: CanvasRenderingContext2D, colour: string) {
+  ctx.fillStyle = colour;
+  const said = String(ctx.fillStyle);
+  if (said.startsWith("#")) return `${said}00`;
+  return said.startsWith("rgba") ? said.replace(/[\d.]+\)$/, "0)") : said.replace(/( \/ [\d.%]+)?\)$/, " / 0)");
+}
+
+export function drawBurst(ctx: CanvasRenderingContext2D, { x, y, size, colours, slips = 24 }: Burst, seconds: number) {
   if (seconds <= 0 || seconds >= BURST_SECONDS) return;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(size, size);
 
-  // The rays: short, bright, turning a little as they go.
-  const flash = seconds / 0.95;
-  if (flash < 1) {
-    const reach = 120 + 420 * out(flash);
-    ctx.globalCompositeOperation = "lighter";
-    for (let index = 0; index < 18; index += 1) {
-      const angle = (index / 18) * Math.PI * 2 + flash * 0.5 + chance(index, 1) * 0.16;
-      const wide = 0.05 + chance(index, 2) * 0.07;
-      const far = reach * (0.62 + chance(index, 3) * 0.5);
-      const light = ctx.createRadialGradient(0, 0, 20, 0, 0, far);
-      const colour = SPECTRUM[index % SPECTRUM.length]!;
-      light.addColorStop(0, `${colour}00`);
-      light.addColorStop(0.24, `${colour}66`);
-      light.addColorStop(1, `${colour}00`);
-      ctx.globalAlpha = Math.sin(Math.PI * Math.pow(flash, 0.55)) * 0.8;
-      ctx.fillStyle = light;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, far, angle - wide, angle + wide);
-      ctx.fill();
-    }
-    ctx.globalCompositeOperation = "source-over";
+  // The glow comes up and goes, it never flashes.
+  const glow = seconds / 1.7;
+  if (glow < 1) {
+    const reach = 90 + 150 * out(glow);
+    const light = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
+    ctx.globalAlpha = Math.sin(Math.PI * glow) * 0.34;
+    light.addColorStop(0, colours[0]!);
+    light.addColorStop(1, clearOf(ctx, colours[0]!));
+    ctx.fillStyle = light;
+    ctx.beginPath();
+    ctx.arc(0, 0, reach, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  for (const [late, far, thick] of [[0, 330, 9], [0.09, 230, 5]] as const) {
-    const k = (seconds - late) / 0.8;
-    if (k <= 0 || k >= 1) continue;
-    ctx.globalAlpha = 0.65 * (1 - k);
-    ctx.strokeStyle = colours[late ? 1 % colours.length : 0]!;
-    ctx.lineWidth = thick * (1 - k) + 0.4;
+  const ring = seconds / 1.5;
+  if (ring < 1) {
+    const round = ctx.createConicGradient(-Math.PI / 2, 0, 0);
+    [...SPECTRUM, SPECTRUM[0]!].forEach((colour, index) => round.addColorStop(index / SPECTRUM.length, colour));
+    ctx.globalAlpha = 0.6 * Math.pow(1 - ring, 1.4) * clamp(ring * 8);
+    ctx.strokeStyle = round;
+    ctx.lineWidth = 2.6 * (1 - ring) + 0.5;
     ctx.beginPath();
-    ctx.arc(0, 0, 26 + far * out(k), 0, Math.PI * 2);
+    ctx.arc(0, 0, 24 + 190 * out(ring), 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  ctx.lineCap = "round";
-  for (let index = 0; index < 26; index += 1) {
-    const k = seconds / (0.5 + chance(index, 4) * 0.35);
-    if (k >= 1) continue;
-    const angle = (index / 26) * Math.PI * 2 + chance(index, 5) * 0.2;
-    const far = 40 + (150 + 190 * chance(index, 6)) * out(k);
-    const long = 26 * (1 - k);
-    ctx.globalAlpha = 1 - k * k;
-    ctx.strokeStyle = SPECTRUM[index % SPECTRUM.length]!;
-    ctx.lineWidth = 3.4 * (1 - k * 0.6);
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(angle) * far, Math.sin(angle) * far);
-    ctx.lineTo(Math.cos(angle) * (far + long), Math.sin(angle) * (far + long));
-    ctx.stroke();
-  }
-
-  // The slips are thrown up and out, slow in the air, then rock as they fall.
-  const drag = 2.7;
-  const slowed = (1 - Math.exp(-drag * seconds)) / drag;
+  // The slips leave one after another, slow in the air at once, then rock as they come down.
+  const drag = 2.4;
   for (let index = 0; index < slips; index += 1) {
-    const angle = -Math.PI / 2 + (chance(index, 7) - 0.5) * Math.PI * 1.5;
-    const speed = 420 + chance(index, 8) * 980;
-    const fall = 150 + chance(index, 9) * 110;
-    const rock = Math.sin(seconds * (2.4 + chance(index, 10) * 2.6) + index) * 16 * clamp(seconds);
-    const across = Math.cos(angle) * speed * slowed + rock;
-    const down = Math.sin(angle) * speed * slowed + fall * (seconds - slowed);
-    const turn = chance(index, 11) * 6 + seconds * (chance(index, 12) - 0.5) * 7;
-    const face = Math.cos(seconds * (4 + chance(index, 13) * 6) + index);
-    const wide = 7 + chance(index, 14) * 8;
+    const since = seconds - 0.05 - (index / slips) * 0.75;
+    if (since <= 0) continue;
+    const slowed = (1 - Math.exp(-drag * since)) / drag;
+    const angle = -Math.PI / 2 + (chance(index, 7) - 0.5) * Math.PI * 1.05;
+    const speed = 210 + chance(index, 8) * 330;
+    const fall = 52 + chance(index, 9) * 44;
+    const across = Math.cos(angle) * speed * slowed + Math.sin(since * (1.4 + chance(index, 10) * 1.2) + index) * 12 * clamp(since);
+    const down = Math.sin(angle) * speed * slowed + fall * (since - slowed);
+    const face = Math.cos(since * (2 + chance(index, 13) * 2.4) + index);
+    const wide = 6 + chance(index, 14) * 5;
     const pick = index % 5;
     ctx.save();
     ctx.translate(across, down);
-    ctx.rotate(turn);
-    ctx.scale(1, Math.abs(face) * 0.92 + 0.08);
-    ctx.globalAlpha = 1 - clamp((seconds - 1.9 - chance(index, 15) * 0.6) / 0.55);
+    ctx.rotate(chance(index, 11) * 6 + since * (chance(index, 12) - 0.5) * 3);
+    ctx.scale(1, Math.abs(face) * 0.9 + 0.1);
+    ctx.globalAlpha = clamp(since * 5) * (1 - clamp((seconds - 2.3 - chance(index, 15) * 0.6) / 0.7));
     ctx.fillStyle = pick === 4 ? "#fffdf8" : pick === 3 ? SPECTRUM[index % SPECTRUM.length]! : colours[pick % colours.length]!;
     ctx.beginPath();
     ctx.roundRect(-wide / 2, -wide * 0.68, wide, wide * 1.36, 1.6);
     ctx.fill();
     // Its far side is in the shade.
     if (face < 0) {
-      ctx.fillStyle = "rgb(29 27 33 / 0.16)";
+      ctx.fillStyle = "rgb(29 27 33 / 0.14)";
       ctx.fill();
     } else if (pick === 4) {
       ctx.strokeStyle = "rgb(52 40 28 / 0.2)";

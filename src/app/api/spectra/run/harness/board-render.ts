@@ -1,5 +1,7 @@
 /* eslint-disable spectra/no-raw-hex-in-styles -- A server-side canvas picture for the model: no CSS, so the board's own colours are written out. */
+import { withoutTags } from "../../../../../../shared/markup";
 import { createCanvas, GlobalFonts, loadImage, Path2D, type SKRSContext2D } from "@napi-rs/canvas";
+import { isSvg } from "@/features/spectra/compute/files/image-kind";
 import { packageFolder } from "@/lib/package-folder";
 import { inkContent, inkScale, pressureOutline, strokePath, strokePoints } from "@/features/spectra/whiteboard/ink";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardContent, type WhiteboardNode } from "@/features/spectra/whiteboard/model";
@@ -87,10 +89,9 @@ function record(value: unknown): Record<string, unknown> {
 
 /** Text for the picture: markup and math fences reduced to the words. */
 function plain(text: string) {
-  return text
-    .replace(/<[^>]+>/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+  return withoutTags(text, " ")
+    .replace(/!\[[^[\]]*\]\([^)]{0,2000}\)/g, "")
+    .replace(/\[([^[\]]+)\]\([^)]{0,2000}\)/g, "$1")
     .replace(/[*_`#>]+/g, "")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
@@ -186,11 +187,25 @@ function drawInk(ctx: SKRSContext2D, node: WhiteboardNode) {
   ctx.restore();
 }
 
+/** Pixels a picture may open to as it is: a file of a few hundred KB can hold a picture of several GB. */
+const MOST_OPENED = 12_000_000;
+
+/** The picture, made smaller first when it is a large one. A drawing (SVG) is drawn in a process of its own; anything else that isn't a picture is refused. */
+async function smallEnough(bytes: Uint8Array) {
+  if (isSvg(bytes)) return (await import("@/features/spectra/widgets/draw-svg-server")).drawSvg(bytes, { side: MOST_PX, clear: true });
+  const { default: sharp } = await import("sharp");
+  const picture = sharp(bytes);
+  const { format, width = 0, height = 0 } = await picture.metadata();
+  if (!["png", "jpeg", "gif", "webp", "heif", "avif"].includes(format ?? "")) throw new Error("PICTURE_KIND_UNKNOWN");
+  if (width * height <= MOST_OPENED) return Buffer.from(bytes);
+  return picture.resize({ width: MOST_PX * 2, height: MOST_PX * 2, fit: "inside", withoutEnlargement: true }).png().toBuffer();
+}
+
 async function drawPicture(ctx: SKRSContext2D, node: WhiteboardNode, pictureBytes: PictureBytes | undefined) {
   const bytes = await pictureBytes?.(node).catch(() => undefined);
   if (bytes) {
     try {
-      const image = await loadImage(Buffer.from(bytes));
+      const image = await loadImage(await smallEnough(bytes));
       ctx.drawImage(image, node.x, node.y, node.width, node.height);
       return;
     } catch {
@@ -350,6 +365,12 @@ function rulerStep(span: number) {
   return [1, 2, 5, 10].map((factor) => factor * power).find((step) => step >= raw) ?? power * 10;
 }
 
+/** Counted, not added up: far enough out, adding a step to a number leaves it the same. */
+function marks(from: number, span: number, step: number) {
+  const first = Math.ceil(from / step);
+  return Array.from({ length: Math.min(40, Math.max(0, Math.floor((from + span) / step) - first + 1)) }, (_, index) => (first + index) * step);
+}
+
 function drawRulers(ctx: SKRSContext2D, frame: BoardRegion, scale: number, width: number, height: number) {
   ctx.save();
   ctx.fillStyle = "#f1efea";
@@ -360,7 +381,7 @@ function drawRulers(ctx: SKRSContext2D, frame: BoardRegion, scale: number, width
   ctx.lineWidth = 1;
   ctx.font = `11px "${FONT}", sans-serif`;
   const step = rulerStep(Math.max(frame.width, frame.height));
-  for (let value = Math.ceil(frame.x / step) * step; value <= frame.x + frame.width; value += step) {
+  for (const value of marks(frame.x, frame.width, step)) {
     const at = RULER + (value - frame.x) * scale;
     ctx.beginPath();
     ctx.moveTo(at, RULER - 7);
@@ -370,7 +391,7 @@ function drawRulers(ctx: SKRSContext2D, frame: BoardRegion, scale: number, width
     ctx.textBaseline = "top";
     ctx.fillText(String(Math.round(value)), at, 3);
   }
-  for (let value = Math.ceil(frame.y / step) * step; value <= frame.y + frame.height; value += step) {
+  for (const value of marks(frame.y, frame.height, step)) {
     const at = RULER + (value - frame.y) * scale;
     ctx.beginPath();
     ctx.moveTo(RULER - 7, at);

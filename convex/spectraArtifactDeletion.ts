@@ -1,3 +1,5 @@
+import { buildIsPinned, releaseBuildFile } from "./runtimeBuildFiles";
+import { dropCodeProject } from "./codeProjects";
 import { query } from "./functions";
 import { dropAttachmentBytes } from "./runAttachmentBytes";
 import { internalMutation, mutation } from "./orgNodeMutation";
@@ -104,7 +106,10 @@ export async function scheduleDeletion(ctx: MutationCtx, artifactId: Id<"spectra
   }
   const generation = Math.max(existing?.generation ?? 0, artifact.deletionGeneration ?? 0) + 1;
   await ctx.db.patch(artifactId, { status: "deleted", deletionGeneration: generation, deletionRequestedAt: artifact.deletionRequestedAt ?? now, updatedAt: now });
-  if (artifact.blueprintKey === "code") await ctx.scheduler.runAfter(0, internal.codeBackups.drop, { artifactId });
+  if (artifact.blueprintKey === "code") {
+    await ctx.scheduler.runAfter(0, internal.codeBackups.drop, { artifactId });
+    await dropCodeProject(ctx, ownerAccountId, artifactId);
+  }
   await tombstoneArtifactEmbeds(ctx, artifactId, ownerAccountId, now);
   const initial = stateFor({ artifactId, generation }, "embeds", null, { embedScope: "source" });
   const initialCursor = encode(initial);
@@ -197,17 +202,10 @@ async function processRuntimePage(ctx: MutationCtx, job: Job, state: State): Pro
   const rows = await ctx.db.query("spectraRuntimeBuilds").withIndex("by_artifact_status", (q) => q.eq("artifactId", job.artifactId)).paginate({ numItems: PAGE, cursor: state.cursor ?? null });
   let released = 0; let changed = 0; let retained = 0;
   for (const row of rows.page) {
-    const pinned = await ctx.db.query("artifactEmbeds").withIndex("by_pinned_version", (q) => q.eq("pinnedVersionId", row.artifactVersionId)).filter((q) => q.eq(q.field("removedAt"), undefined)).first();
-    if (pinned && isSurvivingPinnedEmbed(pinned)) { retained++; continue; }
-    if (row.storageId) {
-      const metadata = await ctx.db.system.get("_storage", row.storageId);
-      const safe = metadata !== null && row.payloadBytes !== undefined && row.payloadHash !== undefined && metadata.size === row.payloadBytes && normalizeSha256(metadata.sha256) === normalizeSha256(row.payloadHash);
-      if (!safe) { retained++; continue; }
-      const deleted = await deleteStorageIfNoOtherBinding(ctx, row.storageId, { table: "spectraRuntimeBuilds", id: String(row._id) });
-      const bytes = deleted ? metadata.size : 0;
-      released += bytes;
-      if (job.schoolId && deleted) await recordMeterEvent(ctx, { schoolId: job.schoolId, accountId: job.ownerAccountId, category: "storage_bytes", quantity: -bytes, sourceType: "runtime_build_release", sourceId: String(row._id), idempotencyKey: `runtime-release:${String(row._id)}`, dimensions: { runtime: row.runtime }, occurredAt: Date.now() });
-    }
+    if (await buildIsPinned(ctx, row)) { retained++; continue; }
+    const bytes = await releaseBuildFile(ctx, row, { schoolId: job.schoolId, accountId: job.ownerAccountId });
+    if (bytes === null) { retained++; continue; }
+    released += bytes;
     await ctx.db.delete(row._id);
     changed++;
   }

@@ -41,6 +41,17 @@ describe("reference durable acknowledgement", () => {
     expect(placements[0]).toEqual(placements[1]);
   });
 
+  it("keeps the source's name out of the host, which people who can't open it may read", async () => {
+    let written: unknown;
+    seams.apply.mockImplementationOnce(async (params: { resolveDesired: (current: unknown) => unknown }) => {
+      written = params.resolveDesired({ content: { blocks: [] } });
+      saved = true;
+    });
+    await executeReferenceInsertion(input);
+    expect(JSON.stringify(written)).toContain("embed");
+    expect(JSON.stringify(written)).not.toContain("Source\"");
+  });
+
   it("does not start or commit an insertion after an explicit Stop", async () => {
     const controller = new AbortController();
     controller.abort(new Error("Stopped"));

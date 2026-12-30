@@ -78,7 +78,7 @@ export function mergeShellArtifactContent(
   // than grafting older list permissions onto the freshly fetched body.
   // Explicit revocation from fresh reads is applied before this merge through
   // createShellArtifactAccess; absence and cached metadata are not authority.
-  return listed.content !== undefined && listed.updatedAt > hydrated.updatedAt
-    ? listed
-    : hydrated;
+  if (listed.content === undefined || listed.updatedAt <= hydrated.updatedAt) return hydrated;
+  // For work kept on a computer a list holds an empty page in the work's place.
+  return listed.storageHome === "device" ? { ...listed, content: hydrated.content, bodyUnread: hydrated.bodyUnread } : listed;
 }

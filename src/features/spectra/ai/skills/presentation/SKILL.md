@@ -66,6 +66,10 @@ later edits, and a slide the readback flags is left alone until its problem is f
   units in the names) or a table, with values checked against the source. Never draw data as
   labelled shapes. Say what the chart shows without claiming causes the data does not
   establish.
+- A picture that exists (a photo from a search, one the user attached, one in their Library, Drive,
+  an email or another artifact) goes on a slide with `add_picture`, once the deck is made: it finds
+  free room, so leave some on that slide. To show their own graph, table, cards or a slide from
+  another deck, live, use `insert_reference` with `graph`, `cells` or `sections`.
 - Speaker notes are two to five sentences of what the presenter adds: the story, the example,
   the transition to the next slide. Never repeat the slide text.
 - Name sources on the slide or in its notes when claims rest on them. Never invent citations;

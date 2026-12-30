@@ -72,6 +72,8 @@ export function offerDesktopSetup() {
   desktopPart = "on";
   for (const listener of listeners) listener();
 }
+/** Begun on this computer and not finished: a folder picked or a place chosen on the way doesn't end it. */
+export const desktopSetupBegun = () => readSetupProgress("desktop") !== null;
 export function finishDesktopSetup() {
   desktopPart = "done";
   window.localStorage.removeItem(PROGRESS_KEY);

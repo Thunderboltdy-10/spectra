@@ -133,3 +133,6 @@ HANDOFF.md
 
 # Spelling lists live in R2 (scripts/spelling/build.mjs, upload.mjs)
 /public/spelling/
+
+# Left by a test that was stopped halfway
+/.sealed-test-*/

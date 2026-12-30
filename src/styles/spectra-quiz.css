@@ -16,20 +16,23 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 18px;
+  gap: 8px 18px;
 }
-
+/* The tools stand beside the kind of question; the question itself, and what is embedded in it, has the whole width. */
 .quiz-sheet-head-main {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  display: contents;
+}
+.quiz-sheet-head-main > :first-child {
+  justify-self: start;
+}
+.quiz-sheet-head > .sheet-tools {
+  grid-area: 1 / 2;
 }
 
 /* The question: the line the whole sheet is about. */
 .quiz-prompt {
-  width: 100%;
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 .quiz-prompt .ProseMirror {
   min-height: 1.3em;
@@ -292,11 +295,6 @@ button.quiz-option-key:active {
 }
 
 /* In the side panel the stamp shrinks and the image lines up with the text. */
-[data-studio-mode="split"] .quiz-sheet-head {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 14px;
-}
-
 /* The question's formatting floats over the head only while it is being written. */
 .quiz-prompt .spectra-rich-text-editor:not(:focus-within) .spectra-rich-text-format-bar {
   display: none;

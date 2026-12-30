@@ -18,6 +18,7 @@ vi.mock("sonner", () => ({ toast }));
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useQuery: () => undefined,
+  useQueries: () => ({}),
   usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: () => {}, isLoading: false }),
   useMutation: () => tree.mutation,
   useAction: () => vi.fn(),
@@ -41,6 +42,8 @@ const tree = vi.hoisted(() => ({
   mutation: vi.fn(),
   children: vi.fn(),
   folder: [] as TreeNode[],
+  /** What the search box last asked for. */
+  understood: null as unknown,
   search: [] as TreeNode[],
   searchStatus: "Exhausted" as "Exhausted" | "CanLoadMore" | "LoadingFirstPage",
   trash: [] as TreeNode[],
@@ -80,8 +83,12 @@ vi.mock("../organization/tree-client", async (importOriginal) => {
     useShelfFolders: () => page([]),
     useTreeContainers: () => page([]),
     useTreeSearch: () => ({ ...page(tree.search), status: tree.searchStatus }),
+    useLibrarySearch: (understood: unknown) => {
+      tree.understood = understood;
+      return { ...page(tree.search), status: tree.searchStatus };
+    },
     useTreeQuickView: () => page([]),
-    useTreeTrash: (enabled: boolean) => (enabled ? tree.trash : null),
+    useTreeTrash: (enabled: boolean) => ({ ...page(enabled ? tree.trash : []), nodes: enabled ? tree.trash : null }),
     useTreePath: () => null,
   };
 });
@@ -319,10 +326,50 @@ describe("LibraryOrganizer", () => {
     render(<LibraryOrganizer onOpenWork={onOpenWork} onOpenThread={vi.fn()} />);
     const input = screen.getByRole("searchbox", { name: "Search Library" });
     fireEvent.change(input, { target: { value: "Photosynthesis lecture draft" } });
-    expect(screen.getByText("Searching titles…")).toBeTruthy();
+    expect(screen.getByText("Searching…")).toBeTruthy();
     expect(screen.queryByText(/Enter in search opens/)).toBeNull();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onOpenWork).not.toHaveBeenCalled();
+  });
+
+  it("turns what it understood into labels, each taken out with a press and given back with Backspace", () => {
+    tree.search = [node("s1", "Waves")];
+    renderOrganizer();
+    const input = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search Library" });
+    fireEvent.change(input, { target: { value: "slides last week waves" } });
+    const labels = screen.getByRole("group", { name: "Looking for" });
+    expect(within(labels).getAllByRole("button").map((label) => label.textContent)).toEqual(["Slides", "Last week"]);
+    expect(input.value).toBe("waves");
+    expect(tree.understood).toMatchObject({ words: "waves", narrow: { types: ["slides"], literal: "slides last week waves" } });
+
+    fireEvent.click(within(labels).getByRole("button", { name: /^Slides/ }));
+    expect(tree.understood).toMatchObject({ words: "waves", narrow: { literal: "last week waves" } });
+    input.setSelectionRange(0, 0);
+    fireEvent.keyDown(input, { key: "Backspace" });
+    expect(input.value).toBe("last week waves");
+    expect(tree.understood).toMatchObject({ words: "last week waves", narrow: null });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(input.value).toBe("");
+  });
+
+  it("keeps a filter that is on out in the bar, and one press takes it off", () => {
+    localStorage.setItem("spectra.library.hidden-types", JSON.stringify(["quiz"]));
+    renderOrganizer();
+    expect(screen.getByRole("group", { name: "Filter: Quizzes hidden" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Take this filter off" }));
+    expect(screen.queryByRole("group", { name: /^Filter/ })).toBeNull();
+  });
+
+  it("beside the open Trash, gives what is still in the Library its own menu", async () => {
+    tree.trash = [node("t1", "Old notes", { trashedAt: 1 }), node("n1", "Essay draft")];
+    renderOrganizer();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Quick access" })).getByRole("button", { name: "Trash" }));
+    fireEvent.contextMenu(await screen.findByText("Old notes"));
+    expect(await screen.findByRole("menuitem", { name: "Delete forever" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.contextMenu(screen.getByText("Essay draft"));
+    expect(await screen.findByRole("menuitem", { name: /Move to Trash/ })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Delete forever" })).toBeNull();
   });
 
   it("asks before deleting forever when Delete is pressed in the Trash", async () => {

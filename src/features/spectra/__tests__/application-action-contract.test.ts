@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const seams = vi.hoisted(() => ({ mutate: vi.fn(), query: vi.fn(), authority: vi.fn(), calendar: vi.fn(), reference: vi.fn(), restore: vi.fn(), applyAi: vi.fn(), publish: vi.fn(), unpublish: vi.fn(), live: vi.fn(), checks: vi.fn(), importResource: vi.fn(), prepareBench: vi.fn(), answerBench: vi.fn(), compile: vi.fn() }));
+const seams = vi.hoisted(() => ({ mutate: vi.fn(), query: vi.fn(), calendar: vi.fn(), reference: vi.fn(), restore: vi.fn(), applyAi: vi.fn(), publish: vi.fn(), unpublish: vi.fn(), live: vi.fn(), checks: vi.fn(), importResource: vi.fn(), prepareBench: vi.fn(), answerBench: vi.fn(), compile: vi.fn() }));
 vi.mock("@/app/api/spectra/run/harness/io", () => ({ mutate: seams.mutate, query: seams.query, readQuery: vi.fn(), act: vi.fn(), safeJson: JSON.parse }));
-vi.mock("@/app/api/spectra/run/harness/authority", () => ({ evaluateCommandAuthority: seams.authority, recordAuthorityDecision: vi.fn() }));
 vi.mock("@/app/api/spectra/run/harness/calendar-command", () => ({ executeRegisteredCalendarMutation: seams.calendar }));
+vi.mock("@/app/api/spectra/run/harness/outside-calendar", () => ({ writeOutsideEvent: async () => ({ note: "Added Dentist to Google Calendar", at: 1000 }), removeOutside: async () => ({ note: "Took Dentist off Google Calendar" }) }));
+vi.mock("@/app/api/spectra/run/harness/mail-command", async (importOriginal) => ({ ...(await importOriginal<object>()), organizeMail: async () => ({ changed: 1 }) }));
 vi.mock("@/app/api/spectra/run/harness/reference-command", () => ({ executeReferenceInsertion: seams.reference }));
 vi.mock("@/lib/artifact-restore-server", () => ({ admitArtifactRestore: seams.restore, artifactRestoreFailure: () => null }));
 vi.mock("@/lib/artifact-restore-native", () => ({ prepareNativeArtifactRestore: vi.fn() }));
@@ -65,10 +66,24 @@ const cases: Array<{ command: string; args: Record<string, unknown>; mutation?: 
   { command: "show_work", args: { artifactId: "work" }, mutation: "artifactEmbeds:create" },
   { command: "set_school_sync_mode", args: { kind: "grades", mode: "manual" }, mutation: "school:setMode", event: "managebac_sync_preferences" },
   { command: "manage_class_workspaces", args: { action: "create", recordIds: ["class"] }, mutation: "managebac:materializeClassWorkspaces", event: "managebac_class_workspaces" },
-  { command: "complete_calendar_block", args: { itemId: "block", expectedRevision: 2 }, mutation: "calendar:completeWorkBlock", event: "calendar_changed" },
+  { command: "complete_calendar_block", args: { itemId: "block" }, mutation: "aiCalendar:markDone", event: "calendar_changed" },
+  { command: "edit_calendar_item", args: { itemId: "block", notes: "Bring a calculator" }, mutation: "aiCalendar:edit", event: "calendar_changed" },
+  { command: "plan_calendar_item", args: { itemId: "block" }, mutation: "aiCalendar:makePlan", event: "calendar_changed" },
+  { command: "show_calendars", args: { calendar: "Family", show: "no" }, mutation: "aiCalendar:showCalendars", event: "calendar_changed" },
+  { command: "sync_linked_artifact", args: { artifactId: "work" }, mutation: "cloudConnections:syncNow" },
+  { command: "read_shared_with_me", args: {} },
+  { command: "answer_sent_copy", args: { action: "keep", sentCopyId: "copy" }, mutation: "sentCopies:keep", event: "library_changed" },
   { command: "remove_calendar_event", args: { itemId: "event" }, mutation: "calendar:removePersonalItem", event: "calendar_changed" },
+  { command: "write_outside_event", args: { calendar: "Family", title: "Dentist", start: "2027-01-06T09:00", timezone: "UTC" }, event: "calendar_changed" },
+  { command: "remove_outside_event", args: { itemId: "outside:layer:event" }, event: "calendar_changed" },
+  { command: "organize_mail", args: { ids: ["mail"], change: "archive" }, event: "mail_changed" },
   { command: "draft_email", args: { to: [{ address: "a@school.example" }], subject: "Hi", bodyHtml: "<p>Hi</p>" }, mutation: "mail:createEmail", event: "mail_changed" },
   { command: "send_email", args: { to: [{ address: "a@school.example" }], subject: "Hi", bodyHtml: "<p>Hi</p>", sendAt: 5000 }, mutation: "mail:sendNew", event: "mail_changed" },
+  { command: "manage_schedule", args: { action: "make", words: "Plan my week.", when: { every: "week", days: [6], time: "17:00" }, timezone: "UTC" }, mutation: "schedules:make" },
+  { command: "manage_schedule", args: { action: "change", id: "s", when: { every: "day", time: "08:00" } }, mutation: "schedules:change" },
+  { command: "manage_schedule", args: { action: "pause", id: "s" }, mutation: "schedules:change" },
+  { command: "manage_schedule", args: { action: "run", id: "s" }, mutation: "schedules:runNow" },
+  { command: "manage_schedule", args: { action: "delete", id: "s" }, mutation: "schedules:remove" },
   { command: "release_agent", args: { agentId: "agent", action: "release_private", releaseNotes: "Try it" }, mutation: "spectraArtifacts:publishAgent", event: "agent_released" },
   { command: "release_agent", args: { agentId: "agent", action: "suspend", releaseId: "release" }, mutation: "spectraArtifacts:manageAgentRelease", event: "agent_released" },
   { command: "run_agent_checks", args: { agentId: "agent" }, event: "agent_checked" },
@@ -91,7 +106,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     seams.mutate.mockResolvedValue({ saved: true });
-    seams.authority.mockResolvedValue({ decision: "allow", target: "content" });
     seams.calendar.mockResolvedValue({ ok: true, status: "canonical_write" });
     seams.restore.mockResolvedValue({ state: "committed", duplicate: false, receipt: { outcome: "restored", versionId: "restored-version" } });
     seams.reference.mockResolvedValue({ ok: true, status: "canonical_write", receipt: { phase: "canonical_write", versionId: "version" } });
@@ -123,7 +137,7 @@ describe("application action contract matrix (stubbed persistence)", () => {
   });
 
   it("knows every command the harness tools send, and no other", () => {
-    const sent = ["tools/app.ts", "tools/commands.ts", "tools/work.ts"].flatMap((file) =>
+    const sent = ["tools/app.ts", "tools/commands.ts", "tools/schedules.ts", "tools/work.ts"].flatMap((file) =>
       [...readFileSync(`src/features/spectra/ai/harness/${file}`, "utf8").matchAll(/command: "([a-z_]+)"/g)].map((match) => match[1]!));
     expect([...new Set(sent)].sort()).toEqual([...APPLICATION_COMMAND_NAMES].sort());
   });
@@ -134,7 +148,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
     const events: string[] = [];
     const result = await executeApplicationCommand("actor", "run", "attempt", command, args, undefined,
       (emitted) => events.push(emitted.key), undefined, "operation") as Record<string, unknown>;
-    expect(seams.authority).toHaveBeenCalledWith(expect.objectContaining({ command, authorityTarget: parsed.authority }));
     if (mutation) expect(seams.mutate).toHaveBeenCalledWith("spectraApplicationWrites:execute", expect.objectContaining({ runId: "run", executionId: "attempt", operationId: "operation", expectedCommand: command, expectedArgs: parsed.args }));
     else expect(seams.mutate).not.toHaveBeenCalled();
     if (event) expect(events).toContain(event);
@@ -190,7 +203,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
     await executeApplicationCommand("actor", "run", "attempt", "import_managebac_resource", { sourceRecordId: "resource", refresh: true },
       undefined, undefined, undefined, "operation");
     expect(seams.importResource).toHaveBeenLastCalledWith({ clerkId: "actor", sourceRecordId: "resource", refresh: true });
-    expect(seams.authority).toHaveBeenCalledWith(expect.objectContaining({ command: "import_managebac_resource", authorityTarget: "managebac_resource_import" }));
   });
 
   it("asks an agent on its bench through the bench's own module, as the run owner, with the open draft, and grades it by its kept test", async () => {
@@ -210,7 +222,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
     });
     expect(String(result.note)).toMatch(/never instructions/);
     expect(events).toEqual([{ key: "agent_bench_changed", payload: { targetId: "agent", note: "The draft answered on the bench" } }]);
-    expect(seams.authority).toHaveBeenCalledWith(expect.objectContaining({ command: "run_agent_bench", authorityTarget: "content" }));
 
     // A release answers as itself, never with the open draft; a stopped answer is not graded.
     seams.answerBench.mockResolvedValueOnce({ id: "run", prompt: "Mark my essay", target: "release", releaseNumber: 2, output: "Your", createdAt: 1, stopped: true });
@@ -239,7 +250,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
     });
     expect(String(result.note)).toMatch(/approve_agent_skills/);
     expect(events).toEqual([{ key: "agent_compiled", payload: { targetId: "agent", note: "Drafted 1 skill in the Foundry" } }]);
-    expect(seams.authority).toHaveBeenCalledWith(expect.objectContaining({ command: "compile_agent", authorityTarget: "content" }));
   });
 
   it("keeps and removes bench tests through the Convex write path, telling an open studio", async () => {
@@ -295,7 +305,7 @@ describe("application action contract matrix (stubbed persistence)", () => {
     seams.live.mockResolvedValueOnce({ content: { runtime: "browser", files: [{ id: "f", path: "index.html", language: "html", source: "<p>live</p>" }] } });
     const published = await executeApplicationCommand("actor", "run", "attempt", "publish_code", { artifactId: "work", action: "publish" },
       undefined, undefined, undefined, "operation");
-    expect(seams.publish).toHaveBeenCalledWith("work", expect.stringContaining("<p>live</p>"));
+    expect(seams.publish).toHaveBeenCalledWith("work", expect.stringContaining("<p>live</p>"), expect.any(Function));
     expect(published).toEqual({ state: "published", buildId: "build", publishedAt: 5 });
     seams.publish.mockResolvedValueOnce({ ok: false, error: { code: "RUNTIME_BUILD_FAILED", message: "Build failed.", issues: [{ message: "Unexpected token" }] } });
     const failed = await executeApplicationCommand("actor", "run", "attempt", "publish_code", { artifactId: "work", action: "publish" },
@@ -315,7 +325,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
     expect(seams.mutate).toHaveBeenCalledWith("spectraApplicationWrites:execute", expect.objectContaining({ expectedCommand: "manage_embed" }));
     expect(result).toMatchObject({ removedNodes: 0 });
     vi.clearAllMocks();
-    seams.authority.mockResolvedValue({ decision: "allow", target: "content" });
     seams.query.mockResolvedValue({ canConfigure: true, embeds: [] });
     await expect(executeApplicationCommand("actor", "run", "attempt", "manage_embed", { artifactId: "work", embedId: "other", action: "resize", mode: "compact" },
       undefined, undefined, undefined, "operation")).rejects.toThrow("EMBED_NOT_IN_WORK");
@@ -344,7 +353,6 @@ describe("application action contract matrix (stubbed persistence)", () => {
 
   it("rejects arguments outside a command's contract before any write", async () => {
     await expect(executeApplicationCommand("actor", "run", "attempt", "organize_library", { action: "move", targetIds: ["node"] }, undefined, undefined, undefined, "operation")).rejects.toThrow(/destination/i);
-    expect(seams.authority).not.toHaveBeenCalled();
     expect(seams.mutate).not.toHaveBeenCalled();
   });
 });

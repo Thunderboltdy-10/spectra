@@ -27,7 +27,7 @@ import { decideMissingResourceAction, policyIncludesPath, withFolderSync } from 
 import type { SyncPolicyValues } from "../shared/sync-policy";
 import { formatByteCount } from "../shared/human-format";
 import { sourceDate } from "../shared/work-edit";
-import { agentHubTicket as signTicketFor } from "../shared/agent-hub-ticket.mjs";
+import { signAgentHubTicket } from "../shared/agent-hub-ticket.mjs";
 import {
   classWorkspaceNodes,
   ensureMountFolder,
@@ -134,7 +134,7 @@ export const workSignal = query({
     const hold = await bridgeHold(ctx, device);
     // Held: nothing wakes it. A Bridge that knows `hold` stops sending too and
     // keeps its changes; an older one finds nothing to claim.
-    if (hold) return { busy: false, write: null, fs: null, transition: null, export: null, retryAt: null, askedAt: device.syncNowAt ?? null, move: null, awaiting: null, hold };
+    if (hold) return { busy: false, write: null, fs: null, transition: null, export: null, retryAt: null, askedAt: device.syncNowAt ?? null, move: null, awaiting: null, shared: null, hold };
     const [write, dueWrite, fs, dueFs, transition, exportRequest, works, folderOp] = await Promise.all([
       // The newest, so one more save behind a file Office holds still wakes it.
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
@@ -202,7 +202,9 @@ export const agentHubTicket = mutation({
     const url = process.env.SPECTRA_AGENT_HUB_URL?.trim();
     const secret = process.env.SPECTRA_COLLAB_BRIDGE_KEY;
     if (!url || !secret) return { url: null, ticket: null, accountId: device.accountId };
-    return { url, ticket: await signTicketFor(String(device.accountId), secret, AGENT_HUB_TICKET_MS), accountId: device.accountId };
+    // `device`: a page elsewhere names the computer it wants to reach.
+    const ticket = await signAgentHubTicket({ sub: String(device.accountId), device: String(device._id), exp: Date.now() + AGENT_HUB_TICKET_MS }, secret);
+    return { url, ticket, accountId: device.accountId };
   },
 });
 

@@ -407,7 +407,7 @@ export const keep = mutation({
       ...(frozen.nativeFormat ? { nativeFormat: frozen.nativeFormat } : {}),
       ...(frozen.contextSummary ? { contextSummary: frozen.contextSummary } : {}),
       source: "artifact",
-    });
+    }, row.artifactId);
     const entry = await recipientRow(ctx, actor, row, recipient);
     await ctx.db.patch(entry._id, { keptArtifactId: created.artifactId, openedAt: entry.openedAt ?? Date.now(), seenVersion: row.version });
     return { artifactId: created.artifactId, made: true };
@@ -423,6 +423,17 @@ export const removeFromShared = mutation({
     if (mine) throw new Error("SENT_COPY_YOURS: To take back a copy you sent, use Unsend.");
     const entry = await recipientRow(ctx, actor, row, recipient);
     await ctx.db.patch(entry._id, { removedAt: Date.now() });
+    return { ok: true };
+  },
+});
+
+/** Back in Shared with me, for "Undo this run". */
+export const putBack = mutation({
+  args: { sentCopyId: v.id("sentCopies") },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const entry = await ctx.db.query("sentCopyRecipients").withIndex("by_copy_account", (q) => q.eq("sentCopyId", args.sentCopyId).eq("accountId", actor.accountId)).first();
+    if (entry?.removedAt !== undefined) await ctx.db.patch(entry._id, { removedAt: undefined });
     return { ok: true };
   },
 });

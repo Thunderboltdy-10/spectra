@@ -8,6 +8,7 @@ import { ProductOfflineBanner } from "../bridge/product-offline-banner";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("convex/react", () => ({
+  useConvex: () => ({}),
   useMutation: (reference: Parameters<typeof getFunctionName>[0]) =>
     (args: unknown) => invoke(getFunctionName(reference), args),
 }));

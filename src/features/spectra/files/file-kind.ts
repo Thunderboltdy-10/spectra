@@ -47,6 +47,11 @@ export function fileViewKind(mimeType: string | undefined, filename: string): Fi
   return null;
 }
 
+/** What an imported file is shown as: its title may have lost its extension, its format hasn't. */
+export function embeddedFileKind(title: string, nativeFormat?: string | null): FileViewKind | null {
+  return fileViewKind(undefined, title) ?? (nativeFormat ? fileViewKind(undefined, `file.${nativeFormat}`) : null);
+}
+
 export function isOfficeViewKind(kind: FileViewKind | null | undefined): kind is OfficeViewKind {
   return kind === "document" || kind === "slides" || kind === "sheet";
 }

@@ -43,6 +43,19 @@ function targetOf(args: Record<string, unknown>) {
   return undefined;
 }
 
+const said = (value: unknown, max = 200) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
+
+/** What a step makes: its name and kind, so the cursor picks and types them where a person would. */
+function made(command: string, args: Record<string, unknown>): Pick<HandStep, "name" | "kind" | "at" | "until"> {
+  const name = said(args.title) ?? said(args.name);
+  if (!name) return {};
+  if (command === "work.create") return { name, ...(said(args.type) ? { kind: said(args.type) } : {}) };
+  if (command === "library.organize") return args.action === "create_folder" ? { name, kind: "folder" } : args.action === "create_workspace" ? { name, kind: "workspace" } : { name };
+  if (!command.startsWith("calendar.")) return {};
+  const [at, until] = [said(args.start, 40), said(args.end, 40)];
+  return { name, ...(at ? { at } : {}), ...(until ? { until } : {}) };
+}
+
 export function handStep(tool: string, args: Record<string, unknown> | undefined): HandStep | undefined {
   if (!args) return undefined;
   // run_command carries the command itself and the arguments of the tool behind it.
@@ -54,8 +67,12 @@ export function handStep(tool: string, args: Record<string, unknown> | undefined
     const setting = settingOf(given.patch);
     return { command, ...(setting ?? {}) };
   }
+  if (command === "settings.models") {
+    const part = given.model === undefined && given.atLimit !== undefined ? "atLimit" : given.for === "helpers" || given.for === "simple" ? given.for : "main";
+    return { command, ...(settingOf({ ai: { models: { [part]: true } } }) ?? {}) };
+  }
   const target = command.startsWith("work.embed") || command === "work.manage_embed" ? id(given.embedId) : targetOf(given);
-  const to = id(given.destinationId);
+  const to = id(given.destinationId) ?? id(given.placeId);
   const way = command === "sharing.change" ? id(given.resourceType) : id(given.action);
-  return { command, ...(target ? { target } : {}), ...(to ? { to } : {}), ...(way ? { way } : {}) };
+  return { command, ...(target ? { target } : {}), ...(to ? { to } : {}), ...(way ? { way } : {}), ...made(command, given) };
 }

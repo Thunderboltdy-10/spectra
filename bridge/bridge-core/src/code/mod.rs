@@ -3,17 +3,29 @@
 //! questions they wait on; the page only shows them. Nothing here goes to
 //! Spectra's servers. docs/workspace/12-code.md says how it all fits.
 
+pub(crate) mod afar;
+pub(crate) mod afar_app;
+pub mod app;
 mod backup;
 mod claude;
 mod codex;
 mod files;
 pub mod folder;
 mod git;
-mod model;
-mod process;
+mod look;
+pub(crate) mod model;
+pub(crate) mod process;
+mod reading;
+mod judge;
+mod permit;
+mod shell;
+mod repo;
+pub mod session;
+pub(crate) mod sign_in;
 mod store;
 mod terminal;
 pub mod wire;
+pub mod work;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,7 +38,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::locks::Locked as _;
-use model::{Agent, Answer, Item, Kind, Mode, Out, Place, Project, State, Status, Thread, new_id, now};
+use model::{Agent, Answer, Item, Kind, Message, Mode, Out, Place, Project, State, Status, Thread, new_id, now};
 use store::Store;
 
 /// Not for people yet: only a development build answers the Code page.
@@ -79,13 +91,15 @@ struct Inner {
     /// Items still being written, as they are now.
     open: HashMap<String, Vec<Item>>,
     live: HashMap<String, Live>,
+    /// Runs that have said a key pays for them.
+    keyed: std::collections::HashSet<u64>,
     /// Counts every event, so a page that has read a thread knows which ones it has already.
     seq: u64,
     runs: u64,
 }
 
 pub struct Code {
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
     events: broadcast::Sender<Arc<Event>>,
     root: PathBuf,
     /// One comparison of a folder at a time.
@@ -136,7 +150,7 @@ impl Code {
             store.save_thread(&thread)?;
         }
         Ok(Arc::new(Self {
-            inner: Mutex::new(Inner { store, open: HashMap::new(), live: HashMap::new(), seq: 0, runs: 0 }),
+            inner: Arc::new(Mutex::new(Inner { store, open: HashMap::new(), live: HashMap::new(), keyed: Default::default(), seq: 0, runs: 0 })),
             events: broadcast::channel(4096).0,
             root,
             photos: tokio::sync::Mutex::new(()),
@@ -342,7 +356,7 @@ impl Code {
                 folder = git::copy(&folder, &copy_to, branch)?;
             }
             std::fs::create_dir_all(&kept_in).map_err(|error| error.to_string())?;
-            let base = git::Photos { folder: &folder, kept_in: &kept_in }.take().ok();
+            let base = git::Photos::of(&folder, &kept_in).take().ok();
             Ok::<_, String>((folder, base))
         })
         .await??;
@@ -485,7 +499,7 @@ impl Code {
         let kept_in = self.root.join("threads").join(&thread.id);
         let _one = self.photos.lock().await;
         blocking(move || {
-            let photos = git::Photos { folder: Path::new(&thread.folder), kept_in: &kept_in };
+            let photos = git::Photos::of(Path::new(&thread.folder), &kept_in);
             let now = photos.take()?;
             then(photos, &base, &now).map(Some)
         })
@@ -507,6 +521,9 @@ impl Code {
 
     /// The folder of a project, or of a thread with a copy of its own.
     fn folder_at(&self, owner: &str, at: &wire::At) -> Said<PathBuf> {
+        if let wire::At::Copy(place) = at {
+            return self.place(owner, place).map(|(folder, _)| folder);
+        }
         let inner = self.inner.locked();
         match at {
             wire::At::Project(id) => {
@@ -514,6 +531,7 @@ impl Code {
                 if folder::check(&path)? == path { Ok(path) } else { Err("The project's folder now leads somewhere else. Add it again.".into()) }
             }
             wire::At::Thread(id) => folder_of(&Self::thread(&inner, owner, id)?, &self.root),
+            wire::At::Copy(_) => unreachable!("answered above"),
         }
     }
 
@@ -560,6 +578,7 @@ impl Code {
             let project_id = match at {
                 wire::At::Project(id) => id.clone(),
                 wire::At::Thread(id) => Self::thread(&inner, &whose.owner, id)?.project_id,
+                wire::At::Copy(place) => place.project_id.clone(),
             };
             let allowed = inner.store.terminals_allowed(&project_id).map_err(told)?;
             (project_id, allowed)
@@ -575,6 +594,101 @@ impl Code {
         Ok(json!({ "terminal": terminal.shown }))
     }
 
+    /// The folder a conversation works in, and the project's name. A copy is one of Spectra's own, by its folder's name.
+    pub(crate) fn place(&self, owner: &str, place: &session::Place) -> Said<(PathBuf, String)> {
+        let project = Self::project(&self.inner.locked(), owner, &place.project_id)?;
+        let Some(copy) = &place.copy_id else { return Ok((self.folder_at(owner, &wire::At::Project(place.project_id.clone()))?, project.name)) };
+        if safe_name(copy) != *copy {
+            return Err("That separate copy isn't on this computer.".into());
+        }
+        let folder = self.root.join("copies").join(copy);
+        if !folder.is_dir() || git::copy_root(&folder).is_none() || !self.own_copy(owner, place) {
+            return Err("That separate copy isn't on this computer.".into());
+        }
+        Ok((folder, project.name))
+    }
+
+    /// What the person said about one project, as `judge.rs` asks for it.
+    pub(crate) fn remembers(&self, owner: &str, project_id: &str) -> Arc<dyn judge::Remembers> {
+        Arc::new(OfProject { store: self.inner.clone(), owner: owner.into(), project_id: project_id.into() })
+    }
+
+    /// Whether anything is asked in a project, and what isn't any more.
+    pub(crate) fn rules(&self, owner: &str, project_id: &str) -> Said<Value> {
+        let inner = self.inner.locked();
+        Self::project(&inner, owner, project_id)?;
+        let told = |error: anyhow::Error| error.to_string();
+        Ok(json!({ "neverAsk": inner.store.never_asks(project_id).map_err(told)?, "fullAccess": inner.store.full_access(owner).map_err(told)?, "kept": inner.store.rules(project_id).map_err(told)? }))
+    }
+
+    pub(crate) fn forget_rule(&self, owner: &str, project_id: &str, key: &str) -> Said<Value> {
+        {
+            let inner = self.inner.locked();
+            Self::project(&inner, owner, project_id)?;
+            inner.store.forget_rule(project_id, key).map_err(|error| error.to_string())?;
+        }
+        self.rules(owner, project_id)
+    }
+
+    /// Turned on only by the person at this computer: `ask` opens a window of the desktop app.
+    pub(crate) async fn never_ask<F>(&self, owner: &str, project_id: &str, on: bool, ask: impl FnOnce(PathBuf) -> F) -> Said<Value>
+    where
+        F: std::future::Future<Output = Said<bool>>,
+    {
+        let (path, is) = {
+            let inner = self.inner.locked();
+            let project = Self::project(&inner, owner, project_id)?;
+            (project.path, inner.store.never_asks(project_id).map_err(|error| error.to_string())?)
+        };
+        if on != is && (!on || ask(path.into()).await?) {
+            self.inner.locked().store.set_never_ask(project_id, on).map_err(|error| error.to_string())?;
+        }
+        self.rules(owner, project_id)
+    }
+
+    /// Whether Full access holds on this computer. Turned on only by the person here, as above.
+    pub(crate) async fn full_access<F>(&self, owner: &str, on: Option<bool>, ask: impl FnOnce() -> F) -> Said<Value>
+    where
+        F: std::future::Future<Output = Said<bool>>,
+    {
+        let told = |error: anyhow::Error| error.to_string();
+        let is = self.inner.locked().store.full_access(owner).map_err(told)?;
+        if let Some(on) = on.filter(|on| *on != is)
+            && (!on || ask().await?)
+        {
+            self.inner.locked().store.set_full_access(owner, on).map_err(told)?;
+        }
+        Ok(json!({ "on": self.inner.locked().store.full_access(owner).map_err(told)? }))
+    }
+
+    /// A new empty project in the person's own `Spectra/Code` folder, with git started.
+    pub(crate) async fn new_project(&self, owner: &str, name: &str) -> Said<Project> {
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).ok_or("There is no home folder on this computer.")?;
+        let (all, name) = (home.join("Spectra").join("Code"), folder_name(name));
+        let folder = blocking(move || {
+            std::fs::create_dir_all(&all).map_err(|error| error.to_string())?;
+            for at in 1..200 {
+                let folder = all.join(if at == 1 { name.clone() } else { format!("{name} {at}") });
+                match std::fs::create_dir(&folder) {
+                    Ok(()) => {
+                        start_git(&folder);
+                        return Ok(folder);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Err("There are too many projects with that name already.".to_string())
+        })
+        .await??;
+        self.add_project(owner, &folder)
+    }
+
+    /// The projects here, for a server that works for this account: never where they are.
+    pub(crate) fn names_of_projects(&self, owner: &str) -> Vec<Value> {
+        self.inner.locked().store.projects(owner).unwrap_or_default().iter().map(|project| json!({ "projectId": project.id, "name": project.name })).collect()
+    }
+
     async fn close_terminals(&self, at: String) {
         let terminals = self.terminals.clone();
         let _ = blocking(move || terminals.close_at(&at)).await;
@@ -583,6 +697,8 @@ impl Code {
     /// Closes every agent and terminal, as when this computer is disconnected.
     pub(crate) fn close_all(&self) {
         self.terminals.close_all();
+        work::apps().stop_all();
+        session::close_all();
         self.inner.locked().live.clear();
     }
 
@@ -616,6 +732,24 @@ impl Code {
                         live.settings.mode = mode;
                     }
                 }
+                Out::Ready { api_key: Some(key), .. } if !inner.keyed.contains(&run) => {
+                    inner.keyed.insert(run);
+                    let _ = self.put(inner, owner, thread_id, Item::note(format!("{} is using an API key ({key}) here, not a plan. It is billed to that key.", thread.agent.name())));
+                }
+                Out::Compacted => {
+                    let _ = self.put(inner, owner, thread_id, Item::note(format!("{} summed up the conversation so far to make room.", thread.agent.name())));
+                }
+                Out::Draft { .. } => {}
+                Out::Left { said, whole } => crate::agent_relay::heard_limits(thread.agent, &said, whole),
+                Out::Limit(_) => {
+                    let _ = self.put(inner, owner, thread_id, Item::note(format!("Your {} plan's limit is reached. It goes on when the limit resets.", thread.agent.name())));
+                }
+                Out::Trouble { said, .. } => {
+                    let mut note = Item::note(format!("{} stopped: {said}", thread.agent.name()));
+                    note.state = State::Failed;
+                    let _ = self.put(inner, owner, thread_id, note);
+                }
+                Out::Ready { .. } | Out::Point(_) | Out::Took(_) | Out::Heard | Out::WentBack | Out::Source(_) | Out::Unkept | Out::Usage(_) => {}
                 Out::Began => working = Some(true),
                 Out::Ended => {
                     working = Some(false);
@@ -682,19 +816,22 @@ impl Code {
         let folder = folder_of(thread, &self.root)?;
         let place = folder.to_string_lossy().into_owned();
         let _live = crate::agent_relay::LiveSession::start();
+        let judge = Arc::new(Mutex::new(judge::Judge::new(&place, thread.mode, Some(self.remembers(owner, &thread.project_id)))));
         let (mut driver, args) = match thread.agent {
             Agent::Claude => (
-                Driver::Claude(claude::Claude::new(&place)),
-                claude::args(thread.model.as_deref(), thread.effort.as_deref(), thread.mode, thread.native.as_deref()),
+                Driver::Claude(Box::new(claude::Claude::new(&place, judge))),
+                claude::args(thread.model.as_deref(), thread.effort.as_deref(), thread.mode, false, thread.native.as_deref()),
             ),
             Agent::Codex => (
-                Driver::Codex(codex::Codex::new(codex::Start {
+                Driver::Codex(Box::new(codex::Codex::new(codex::Start {
                     folder: place,
                     model: thread.model.clone(),
                     effort: thread.effort.clone(),
                     mode: thread.mode,
+                    judge,
                     resume: thread.native.clone(),
-                })),
+                    spectra: None,
+                }))),
                 vec!["app-server".to_string()],
             ),
         };
@@ -730,7 +867,7 @@ impl Code {
             tokio::select! {
                 word = words.recv() => match word {
                     None => break Ok(()),
-                    Some(Word::Say(text)) => out = driver.say(&text),
+                    Some(Word::Say(text)) => out = driver.say(&Message::plain(&text)),
                     Some(Word::Answer(id, answer)) => out = driver.answer(&id, &answer),
                     Some(Word::Stop) => {
                         out = driver.stop();
@@ -794,6 +931,25 @@ fn safe_name(name: &str) -> String {
     if safe.trim_matches('-').is_empty() { "project".into() } else { safe }
 }
 
+/// Without git on this computer the project works all the same, without its history.
+fn start_git(folder: &Path) {
+    let program = crate::agent_relay::find_program("git").unwrap_or_else(|| PathBuf::from("git"));
+    let mut command = std::process::Command::new(program);
+    command.args(["init", "-q", "-b", "main"]).current_dir(folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+    let _ = command.status();
+}
+
+/// A project's name as a folder's: whatever a system refuses in one is left out.
+fn folder_name(name: &str) -> String {
+    let safe: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c }).collect();
+    let safe: String = safe.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+    let safe = safe.trim_matches(|c: char| c == '.' || c == ' ');
+    let taken = ["con", "prn", "aux", "nul"].contains(&safe.to_ascii_lowercase().as_str());
+    if safe.is_empty() || taken { "Project".into() } else { safe.into() }
+}
+
 fn allowed_model(model: Option<String>) -> Said<Option<String>> {
     match model {
         Some(model) if !crate::agent_relay::model_name_allowed(&model) => Err("Spectra doesn't know that model.".into()),
@@ -808,22 +964,41 @@ fn allowed_effort(effort: Option<String>) -> Said<Option<String>> {
     }
 }
 
+struct OfProject {
+    store: Arc<Mutex<Inner>>,
+    owner: String,
+    project_id: String,
+}
+
+impl judge::Remembers for OfProject {
+    fn full_access(&self) -> permit::Yes {
+        let store = &self.store.locked().store;
+        permit::Yes { computer: store.full_access(&self.owner).unwrap_or(false), project: store.never_asks(&self.project_id).unwrap_or(false) }
+    }
+    fn kept(&self, key: &str) -> bool {
+        self.store.locked().store.has_rule(&self.project_id, key).unwrap_or(false)
+    }
+    fn keep(&self, key: &str, label: &str) {
+        let _ = self.store.locked().store.keep_rule(&self.project_id, &store::Rule { key: key.into(), label: label.into(), at: model::now() });
+    }
+}
+
 enum Driver {
-    Claude(claude::Claude),
-    Codex(codex::Codex),
+    Claude(Box<claude::Claude>),
+    Codex(Box<codex::Codex>),
 }
 
 impl Driver {
     fn begin(&mut self) -> Vec<Out> {
         match self {
-            Driver::Claude(_) => Vec::new(),
+            Driver::Claude(claude) => claude.begin(),
             Driver::Codex(codex) => codex.begin(),
         }
     }
-    fn say(&mut self, text: &str) -> Vec<Out> {
+    fn say(&mut self, message: &Message) -> Vec<Out> {
         match self {
-            Driver::Claude(claude) => claude.say(text),
-            Driver::Codex(codex) => codex.say(text),
+            Driver::Claude(claude) => claude.say(message),
+            Driver::Codex(codex) => codex.say(message),
         }
     }
     fn answer(&mut self, id: &str, answer: &Answer) -> Vec<Out> {
@@ -842,6 +1017,12 @@ impl Driver {
         match self {
             Driver::Claude(claude) => claude.line(line),
             Driver::Codex(codex) => codex.line(line),
+        }
+    }
+    fn ask_left(&mut self) -> Vec<Out> {
+        match self {
+            Driver::Claude(claude) => claude.ask_left(),
+            Driver::Codex(codex) => codex.ask_left(),
         }
     }
 }
@@ -891,6 +1072,40 @@ mod tests {
         let read = code.read("me", &thread.id, None).unwrap();
         assert_eq!(read["thread"]["status"], "idle");
         assert_eq!((read["items"][0]["state"].as_str(), read["items"][1]["state"].as_str()), (Some("denied"), Some("failed")));
+    }
+
+    #[tokio::test]
+    async fn what_isnt_asked_any_more_is_the_projects_and_can_be_taken_back() {
+        let (_root, code, thread) = code();
+        let id = &thread.project_id;
+        let judge = || judge::Judge::new(&thread.folder, Mode::Edits, Some(code.remembers("me", id)));
+        let run = |judge: &judge::Judge| judge.command(judge::Shell::Bash, "git reset --hard", None);
+        let mut first = judge();
+        let found = run(&first);
+        assert!(!found.goes());
+        first.allow_always(&found);
+        assert!(run(&judge()).goes());
+        let told = code.rules("me", id).unwrap();
+        assert_eq!((&told["neverAsk"], told["kept"].as_array().unwrap().len()), (&json!(false), 1));
+        assert!(told["kept"][0]["label"].is_string() && told["kept"][0]["at"].is_i64());
+        assert!(code.rules("them", id).is_err() && code.forget_rule("them", id, "x").is_err());
+        assert_eq!(code.forget_rule("me", id, told["kept"][0]["key"].as_str().unwrap()).unwrap()["kept"], json!([]));
+        assert!(!run(&judge()).goes());
+
+        // Never ask waits for the person's own yes in the window, and turning it off doesn't.
+        assert_eq!(code.never_ask("me", id, true, |_| async { Ok(false) }).await.unwrap()["neverAsk"], false);
+        assert!(code.never_ask("me", id, true, |_| async { Err("No window".to_string()) }).await.is_err());
+        assert!(!run(&judge()).goes());
+        assert_eq!(code.never_ask("me", id, true, |_| async { Ok(true) }).await.unwrap()["neverAsk"], true);
+        assert!(run(&judge()).goes());
+        assert!(code.never_ask("them", id, false, |_| async { Ok(true) }).await.is_err());
+        assert_eq!(code.never_ask("me", id, false, |_| async { unreachable!() }).await.unwrap()["neverAsk"], false);
+        assert!(!run(&judge()).goes());
+
+        // It goes with the project.
+        code.inner.locked().store.set_never_ask(id, true).unwrap();
+        code.inner.locked().store.remove_project("me", id).unwrap();
+        assert!(!code.inner.locked().store.never_asks(id).unwrap());
     }
 
     #[tokio::test]

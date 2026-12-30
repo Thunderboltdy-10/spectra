@@ -381,6 +381,11 @@
     color: #38d6a0;
   }
 
+  /* Words a file wrote in plain black are its ordinary ink: on a dark page they take the page's. A slide keeps its own colours. */
+  .dark .spectra-prose:not(.spectra-prose-inherit) :is([style*="color: rgb(0, 0, 0)"], [style*="color:#000000"], [style*="color: #000000"], [style*="color: black"]):not([style*="background-color: rgb(0, 0, 0)"]) {
+    color: inherit !important;
+  }
+
   /* -- Math ---------------------------------------------------------------- */
 
   .spectra-prose :where([data-equation]) {

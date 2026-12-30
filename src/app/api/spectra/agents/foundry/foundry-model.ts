@@ -65,6 +65,7 @@ export async function foundryCompletion(params: {
       messages,
       signal,
       title: "Spectra Agent Foundry",
+      job: "answer",
       ...(params.runtime ? { runtime: params.runtime } : {}),
       responseFormat: { type: "json_object" },
       onText: (delta) => {

@@ -29,6 +29,8 @@ export async function countedSideWork<T>(task: () => Promise<T>, options: { apar
 async function report() {
   const usage = runUsageSnapshot();
   if (!usage) return;
+  // What docs/workspace/06-data.md says side work costs was read from here.
+  if (process.env.NODE_ENV === "development") console.info("[spectra:side-work]", JSON.stringify(usage));
   try {
     await convexMutation("aiCost:recordSideWork", { usage });
   } catch (error) {

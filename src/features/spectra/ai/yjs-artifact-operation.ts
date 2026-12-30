@@ -67,7 +67,10 @@ import {
   capabilityForLocalId,
 } from "@/features/spectra/capabilities/catalog";
 
+import { WRITTEN_LIVE } from "./harness/visual-draft";
+import { roomRegionNames } from "./room-region-names";
 import { deviceBaseline, deviceProjectionOf } from "../collaboration/device-work";
+import { isSignature, type Signature } from "../collaboration/signature";
 import { deviceRoomEndpoint, deviceStoreCall } from "@/lib/device-store";
 
 type ArtifactRecord = {
@@ -95,6 +98,8 @@ type CollaborationSession = {
   clientId: string;
   actorKind: "ai" | "human";
   assistantName?: string;
+  /** The colour its owner chose, for the people it works among. */
+  signature?: Signature;
   documentName: string;
   token: string;
   url: string;
@@ -119,6 +124,8 @@ type AiRealtimeProvider = {
   setAwarenessField(field: string, value: unknown): void;
   flushPendingUpdates(): void;
   subscribeState(listener: () => void): () => void;
+  /** Everything typed until now, written to the copy the server reads. False when the gateway doesn't say so in time. */
+  save(): Promise<boolean>;
   /** Work on a computer: says what it now holds and keeps a point to return to. */
   deviceCheckpoint?(input: { source: string; summary?: string; actor?: string; runId?: string; schemaVersion: number }): Promise<number | null>;
   destroy(): void;
@@ -128,7 +135,25 @@ class HocuspocusAiRealtimeProvider implements AiRealtimeProvider {
   private readonly durableAck = new AiDurableAckGate();
   private readonly checkpointWaiters = new Map<string, (versionId: number | null) => void>();
 
+  private readonly saveWaiters = new Map<string, () => void>();
+
   constructor(readonly transport: HocuspocusProvider) {}
+
+  save() {
+    const confirmationId = randomUUID();
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        this.saveWaiters.delete(confirmationId);
+        resolve(false);
+      }, 10_000);
+      this.saveWaiters.set(confirmationId, () => {
+        clearTimeout(timer);
+        this.saveWaiters.delete(confirmationId);
+        resolve(true);
+      });
+      this.transport.sendStateless(JSON.stringify({ type: "spectra.durable_confirm", confirmationId, save: true }));
+    });
+  }
 
   deviceCheckpoint(input: { source: string; summary?: string; actor?: string; runId?: string; schemaVersion: number }) {
     const projection = deviceProjectionOf(this.document, input.schemaVersion);
@@ -197,6 +222,7 @@ class HocuspocusAiRealtimeProvider implements AiRealtimeProvider {
         }
         return;
       }
+      if (message.type === "spectra.durable_ack" && message.confirmationId) this.saveWaiters.get(message.confirmationId)?.();
       const updateIds = Array.isArray(message.updateIds)
         ? message.updateIds.filter(
             (value): value is string =>
@@ -428,6 +454,14 @@ function stateVectorHash(document: Y.Doc) {
 // read/validate/plan/rebase pipeline.
 const yieldForCollaboration = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/** The colour the owner chose in Settings. Without it the AI wears the one their account is given. */
+const chosenSignature = async (): Promise<Signature | undefined> => {
+  const layers = await convexQuery<{ deviceId: string }, Array<{ scope: string; values: unknown }> | null>("accountPreferences:layers", { deviceId: "spectra-ai-runtime" }).catch(() => null);
+  const values = Array.isArray(layers) ? layers.find((layer) => layer.scope === "account")?.values : null;
+  const chosen = (values as { ai?: { signature?: unknown } } | null | undefined)?.ai?.signature;
+  return isSignature(chosen) ? chosen : undefined;
+};
+
 async function createCollaborationSession(
   artifactId: string,
   clientId: string,
@@ -435,12 +469,13 @@ async function createCollaborationSession(
   actorKind: "ai" | "human" = "ai",
   assistantName?: string,
 ): Promise<CollaborationSession> {
-  const [actor, artifact] = await Promise.all([
+  const [actor, artifact, signature] = await Promise.all([
     convexQuery<Record<string, never>, ActorIdentity | null>("identity:me", {}),
     convexQuery<{ artifactId: string }, ArtifactRecord>(
       "spectraArtifacts:get",
       { artifactId },
     ),
+    actorKind === "ai" ? chosenSignature() : undefined,
   ]);
   if (!actor)
     throw new Error(
@@ -479,6 +514,7 @@ async function createCollaborationSession(
       artifact,
       clientId,
       actorKind,
+      ...(signature ? { signature } : {}),
       documentName: collaborationDocumentName(artifactId, "root", artifact.blueprintKey),
       token: endpoint.token,
       providerKind: realtimeProviderForWorkType(typeKey),
@@ -551,6 +587,7 @@ async function createCollaborationSession(
     clientId,
     actorKind,
     ...(actorKind === "ai" && assistantName ? { assistantName } : {}),
+    ...(signature ? { signature } : {}),
     documentName,
     token,
     providerKind,
@@ -883,6 +920,8 @@ async function synchronizeMutation(params: {
   plan: ArtifactYjsMutationPlan;
   desired: ArtifactLiveValue;
   streamBase?: ArtifactLiveValue;
+  /** Its words were already shown as they were written (hand/drafts.ts): there is nothing to play again. */
+  shownAlready?: boolean;
   /** What the edit is about, so the hand reaches for the right control first. */
   choreography?: { target: string; region?: string };
   getConnectionError: () => Error | null;
@@ -1074,7 +1113,7 @@ async function synchronizeMutation(params: {
     if (claimActorKind === "ai" && streamBase) {
       const { before, after } = performancePatches(streamBase, desired);
       publishedPerformanceId = `${params.operationId}:${params.executionId}`;
-      if (after.length) {
+      if (after.length && !params.shownAlready) {
         const clockKey = `${params.session.artifact._id}:${params.runId}`;
         const now = Date.now();
         const startAt = Math.max(now + 60, performanceClock.get(clockKey) ?? 0);
@@ -1148,6 +1187,22 @@ async function synchronizeMutation(params: {
       // Preview metadata changes updatedAt without changing authored content.
       finalHead = fresh;
     }
+    // The append must hold every region it writes: this claims those the plan didn't.
+    const holdAlso = async (regionIds: readonly string[]) => {
+      const holds = (regionId: string) => heldRegions.some((region) =>
+        region.regionId === "artifact:structure" || region.overlapDomains.includes("artifact:structure") ||
+        region.regionId === regionId || region.overlapDomains.includes(regionId));
+      const extra = regionIds.filter((regionId) => !holds(regionId));
+      if (!extra.length) return;
+      const added = await acquirePlanClaims({
+        artifactId: params.session.artifact._id, clientId: params.session.clientId, runId: params.runId,
+        operationId: params.operationId, claimActorKind, baseStateVectorHash: stateVectorHash(params.document),
+        plan: { regions: extra.map((regionId) => ({ regionId, overlapDomains: [regionId] })), apply: () => undefined },
+        signal: params.signal, onConflict: params.onConflict, onConflictResolved: params.onConflictResolved,
+      });
+      claims.push(...added);
+      heldRegions.push(...extra.map((regionId) => ({ regionId, overlapDomains: [regionId] })));
+    };
     const prepareAdmittedUpdate = async (normalizedDesired: ArtifactLiveValue | ((fencedBase: ArtifactLiveValue) => ArtifactLiveValue)) => {
       if (!finalHead || !params.canonicalBridge || !params.provider.applyCommittedUpdate)
         throw new Error("AI_NATIVE_ADMISSION_UNAVAILABLE");
@@ -1156,22 +1211,8 @@ async function synchronizeMutation(params: {
         authoredFrontier, desired: normalizedDesired, clientId: params.session.clientId, operationId: params.operationId });
       preparedResult = await preparation;
       // An Office file's readback can touch more than the AI asked for (Excel
-      // clears a formula's cached result). The append must hold every region
-      // it writes, so the commit claims what the readback added.
-      const holds = (regionId: string) => heldRegions.some((region) =>
-        region.regionId === "artifact:structure" || region.overlapDomains.includes("artifact:structure") ||
-        region.regionId === regionId || region.overlapDomains.includes(regionId));
-      const extra = (preparedResult.prepared.append.regionIds ?? []).filter((regionId) => !holds(regionId));
-      if (extra.length) {
-        const added = await acquirePlanClaims({
-          artifactId: params.session.artifact._id, clientId: params.session.clientId, runId: params.runId,
-          operationId: params.operationId, claimActorKind, baseStateVectorHash: stateVectorHash(params.document),
-          plan: { regions: extra.map((regionId) => ({ regionId, overlapDomains: [regionId] })), apply: () => undefined },
-          signal: params.signal, onConflict: params.onConflict, onConflictResolved: params.onConflictResolved,
-        });
-        claims.push(...added);
-        heldRegions.push(...extra.map((regionId) => ({ regionId, overlapDomains: [regionId] })));
-      }
+      // clears a formula's cached result), so the commit claims what it added.
+      await holdAlso(preparedResult.prepared.append.regionIds ?? []);
       return preparedResult.prepared;
     };
     let admitted = await params.beforeCommit?.({
@@ -1207,6 +1248,9 @@ async function synchronizeMutation(params: {
     } else {
       // A prepared candidate may never fall through to a second, unadmitted plan.
       if (preparation || finalHead) throw new Error("AI_NATIVE_COMMIT_RECEIPT_REQUIRED");
+      // The plan names one text of a card or a question; the room names the whole of it.
+      if (claimActorKind === "ai" && !params.session.device && !heldRegions.some((region) => region.regionId === "artifact:structure"))
+        await holdAlso(roomRegionNames(params.document, requireArtifactType(params.session.artifact.blueprintKey), desired, params.session.artifact.schemaVersion ?? 1));
       // Letters typed since the edit was worked out are in the document by now: it is brought onto them first.
       for (let tries = 0; tries < 5; tries += 1) {
         const latest = await params.rebaseAfterHumanWait?.();
@@ -1275,9 +1319,11 @@ async function synchronizeMutation(params: {
  * Read the synchronized collaborative Yjs document for an artifact.
  * Returns null when the room is uninitialized, unreachable, or invalid so
  * callers can fall back to the Convex baseline without failing the run.
+ * `save` also has that baseline brought up to it first.
  */
 export async function readLiveArtifactValue(params: {
   artifactId: string;
+  save?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<ArtifactLiveValue | null> {
@@ -1290,7 +1336,7 @@ export async function readLiveArtifactValue(params: {
     session = await createCollaborationSession(
       params.artifactId,
       clientId,
-      "read",
+      params.save ? "modify" : "read",
     );
   } catch {
     return null;
@@ -1317,6 +1363,7 @@ export async function readLiveArtifactValue(params: {
       () =>
         `AI_ARTIFACT_CONNECT_TIMEOUT: Live artifact read timed out after ${timeoutMs}ms.`,
     );
+    if (params.save && !session.device) await provider.save();
     try {
       return readLiveYjsDocument(document, typeKey);
     } catch {
@@ -1483,6 +1530,7 @@ async function applyAiArtifactMutationAttempt(params: {
     provider.setAwarenessField("user", {
       clientId,
       accountId: session.actor.accountId,
+      ...(session.signature ? { color: session.signature } : {}),
       name: presenceName,
       displayName: presenceName,
       actorKind: claimActorKind,
@@ -1703,6 +1751,7 @@ async function applyAiArtifactMutationAttempt(params: {
       plan: refreshedPlan,
       desired: refreshedValue,
       streamBase: refreshed,
+      shownAlready: pendingCreate && WRITTEN_LIVE.has(typeKey),
       choreography: choreographyForOperations(typeKey, params.operations),
       getConnectionError: () => connectionError,
       signal: params.signal,

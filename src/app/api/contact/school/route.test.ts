@@ -34,6 +34,8 @@ it("sends the letter with the three names in it, and keeps only a hash of the ad
   expect(email.text).toContain("at St. Mary's School. Could our class try it?");
   expect(email.html).toContain("Leo");
   expect(JSON.stringify(mocks.convex.mock.calls)).not.toContain("garcia");
+  // The server key opens more than this, so it never travels.
+  expect(JSON.stringify(mocks.convex.mock.calls)).not.toContain("bridge_fixture");
 });
 
 it.each([

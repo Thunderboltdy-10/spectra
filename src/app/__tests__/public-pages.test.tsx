@@ -25,13 +25,15 @@ describe("pages outside the app", () => {
   it("says a missing page is missing and offers the way back", () => {
     render(<NotFound />);
     expect(screen.getByRole("heading", { name: "This page isn’t here" })).toBeTruthy();
-    expect(href("Go to your workspace")).toBe("/workspace");
+    expect(href("Go to your space")).toBe("/workspace");
   });
 
   it("keeps the legal wording and links its related pages", () => {
     render(<TermsPage />);
     expect(screen.getByRole("heading", { level: 1, name: "Terms of Service" })).toBeTruthy();
-    expect(href("Privacy Notice")).toBe("/legal/privacy");
+    const privacy = screen.getAllByRole("link", { name: "Privacy Notice" }).map((link) => link.getAttribute("href"));
+    expect(privacy).toContain("/legal/privacy");
+    expect(privacy.every((to) => to?.startsWith("/legal/privacy"))).toBe(true);
     expect(href("Cookie Policy")).toBe("/legal/cookies");
   });
 });

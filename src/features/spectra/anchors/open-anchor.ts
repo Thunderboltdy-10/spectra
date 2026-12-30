@@ -47,6 +47,13 @@ function live(landing: PendingLanding | undefined) {
   return undefined;
 }
 
+let drives: (workId: string) => boolean = () => false;
+/** Spectra is showing the place itself, with its cursor there: the page is brought to it, and no ring is drawn round it. */
+export const landsQuietly = (workId: string) => drives(workId);
+export function setQuietLandings(when: typeof drives) {
+  drives = when;
+}
+
 /**
  * The next open of `workId` should land on `region`. Without a region nothing
  * changes: a plain open never cancels a landing already on its way.

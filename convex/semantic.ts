@@ -12,7 +12,7 @@ import { v, type Validator } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { action, internalMutation, internalQuery } from "./functions";
+import { internalMutation, internalQuery, readingAction } from "./functions";
 import {
   EMBEDDING_BATCH_SIZE, QueryVectorCache, embedQuery, embeddingInputFits, embeddingVersion, requestEmbeddings, type QueryEmbeddingResult,
 } from "./embeddingProvider";
@@ -368,14 +368,14 @@ async function memoryResults(ctx: ActionCtx, query: string, embedded: QueryEmbed
  * Search everything the user can open: artifacts of every type, chats, calendar items, school
  * data and (when asked) memory. Hints rank, never filter.
  */
-export const search = action({
+export const search = readingAction({
   args: { query: v.string(), kinds: v.optional(v.array(vSearchKind)), workspaceId: v.optional(v.string()), limit: v.optional(v.number()),
     hints: v.optional(vHints) },
   handler: (ctx, args): Promise<SemanticSearchResponse> => runSearch(ctx, args),
 });
 
 /** Search the user's chats: titles, summaries and messages. Anchors point at the best message. */
-export const searchThreads = action({
+export const searchThreads = readingAction({
   args: { query: v.string(), workspaceId: v.optional(v.string()), limit: v.optional(v.number()), hints: v.optional(vHints) },
   handler: (ctx, args): Promise<SemanticSearchResponse> => runSearch(ctx, { ...args, kinds: ["thread"] }),
 });
@@ -393,7 +393,7 @@ const textVectors = new QueryVectorCache(512, 6 * 60 * 60_000);
  * meaning. Reads no tables: the texts come from the caller, and their vectors stay cached in the
  * isolate, so a repeated search only embeds the query. Empty when embeddings are unavailable.
  */
-export const rankTexts = action({
+export const rankTexts = readingAction({
   args: { query: v.string(), texts: v.array(v.string()) },
   handler: async (ctx, args): Promise<{ scores: number[]; degraded: boolean }> => {
     const identity = await ctx.auth.getUserIdentity();
@@ -546,7 +546,7 @@ export const relatedHydrate = internalQuery({
  * chats about it), then items close in meaning above a tuned threshold. Self and copies are
  * excluded. Similar candidates are cached per viewer and item until the item is re-indexed.
  */
-export const related = action({
+export const related = readingAction({
   args: { itemId: v.string(), limit: v.optional(v.number()) },
   handler: async (ctx, args): Promise<RelatedResponse> => {
     const started = Date.now();

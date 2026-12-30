@@ -11,8 +11,9 @@ import { AdaptiveBar, type BarCommand, type CollapseStep } from "./adaptive-bar"
  * The header line (SHELL.md, "Page anatomy"): the page's title on the left,
  * set large in the display serif on top-level pages the way Home greets
  * (spectra-desk.css, "A page's greeting"), and its AdaptiveBar on the right.
- * One line, always: the bar folds by its authored plan and the title
- * truncates; nothing wraps to a second row.
+ * One line: the bar folds by its authored plan and the title truncates. Only
+ * what stands beside the bar goes under the title where the page is narrow (a
+ * phone, or beside an open artifact), so the page keeps its whole name.
  *
  * Reached from the rail, a card or a creation, the header grows out of what
  * was pressed: its dots flow across the field into the title and the line
@@ -54,8 +55,8 @@ export function PageHeader({
   const ref = React.useRef<HTMLElement>(null);
   useLifeLanding(ref, lifeKey ?? (typeof title === "string" ? title : barLabel ?? "page"));
   return (
-    <header ref={ref} className={cn("min-w-0", className)}>
-      <div className="flex min-h-10 min-w-0 items-center gap-3 phone:flex-wrap phone:gap-y-1">
+    <header ref={ref} className={cn("@container/head min-w-0", className)}>
+      <div className={cn("flex min-h-10 min-w-0 items-center gap-3 phone:flex-wrap phone:gap-y-1", accessory && "@max-xl/head:flex-wrap @max-xl/head:gap-y-1")}>
         {lead ? <div className="flex min-w-0 shrink items-center gap-1">{lead}</div> : null}
         <h1
           data-panel-title

@@ -5,7 +5,7 @@ import type { TreeNode } from "./tree-client";
 import { canDrop } from "./tree-model";
 import { folderSpring } from "./folder-spring";
 import { useTray } from "../tray/tray-store";
-import { nearestSnapSide, type SnapSide } from "../workbench/layout/split-tree";
+import { openPageDropAt, showOpenPageDrop, type OpenPageDrop } from "./open-page-drop";
 
 /**
  * Dragging, on pointer events rather than HTML5 drag-and-drop.
@@ -37,13 +37,8 @@ export type DropTarget =
       indicatorNodeId: string;
       edge: "top" | "bottom";
     }
-  | {
-      /** Over the work open beside the Library: the dragged works open side by side with it, on this side. */
-      type: "beside";
-      parentId?: undefined;
-      hostId: string;
-      side: SnapSide;
-    }
+  /** Over the page open beside the Library: side by side with it, or into it (open-page-drop.ts). */
+  | (OpenPageDrop & { parentId?: undefined })
   /** Over the tray: what is dragged is gathered there and stays where it lives. */
   | { type: "tray"; parentId?: undefined }
   /** Over a work's card: the dragged artifacts join it and stay where they live. */
@@ -78,8 +73,8 @@ export type DragContext = {
   ) => void;
   onReference: (nodeIds: string[], parentId: string | null) => void;
   onRejected: (reason: string) => void;
-  /** Works dropped on the work open beside the Library (`data-snap-host`), to open side by side with it. */
-  onBeside?: (nodeIds: string[], hostId: string, side: SnapSide) => void;
+  /** Artifacts dropped on the page open beside the Library, at that point of the screen. */
+  onOpenPage: (nodeIds: string[], drop: OpenPageDrop, at: { x: number; y: number }) => void;
   onTray: (nodeIds: string[]) => void;
   onWork: (nodeIds: string[], unit: { id: string; title: string }) => void;
   onWorkspace: (nodeIds: string[]) => void;
@@ -105,15 +100,6 @@ export function useOrganizerDrag(context: DragContext) {
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
   const suppressClickRef = useRef(false);
-  /* The snap preview on the work open beside the Library is drawn by the host
-     itself, from an attribute, so the Library needs no hold on that page. */
-  const previewHostRef = useRef<HTMLElement | null>(null);
-  const showBeside = useCallback((target: DropTarget | null) => {
-    const host = target?.type === "beside" ? document.querySelector<HTMLElement>(`[data-snap-host="${CSS.escape(target.hostId)}"]`) : null;
-    if (previewHostRef.current && previewHostRef.current !== host) delete previewHostRef.current.dataset.snapPreview;
-    if (host && target?.type === "beside") host.dataset.snapPreview = target.side;
-    previewHostRef.current = host;
-  }, []);
   const scrollRef = useRef<{ frame: number; speed: number } | null>(null);
   const springRef = useRef<ReturnType<typeof folderSpring> | null>(null);
   const markTray = useCallback((over: boolean) => document.querySelector("[data-tray-drop]")?.toggleAttribute("data-gather-over", over), []);
@@ -146,15 +132,10 @@ export function useOrganizerDrag(context: DragContext) {
           ? { target: null, reason: "Already a space." }
           : { target: { type: "workspace" }, reason: null };
       }
-      /* The work open beside the Library takes works dropped on it as a
-         desktop takes a window: on the side the pointer is nearest. */
-      const host = contextRef.current.onBeside ? under?.closest<HTMLElement>("[data-snap-host]") : null;
-      const hostId = host?.dataset.snapHost;
-      if (host && hostId) {
+      if (under?.closest("[data-embed-host],[data-snap-host]")) {
         if (!dragged.length || dragged.some((node) => node.kind !== "work" || !node.sourceId))
           return { target: null, reason: "Only artifacts open side by side." };
-        if (dragged.every((node) => node.sourceId === hostId)) return { target: null, reason: null };
-        return { target: { type: "beside", hostId, side: nearestSnapSide(x, y, host.getBoundingClientRect()) }, reason: null };
+        return { target: openPageDropAt(under, x, y, dragged.map((node) => node.sourceId!)), reason: null };
       }
       const element = under?.closest<HTMLElement>("[data-drop-node]");
       if (!element) return { target: null, reason: null };
@@ -314,7 +295,7 @@ export function useOrganizerDrag(context: DragContext) {
       if (!dragRef.current) return;
       event.preventDefault();
       const { target, reason } = resolveTarget(event.clientX, event.clientY);
-      showBeside(target);
+      showOpenPageDrop(target?.type === "embed" || target?.type === "beside" ? target : null);
       markTray(target?.type === "tray");
       markWork(target?.type === "work" ? target.unitId : null);
       markWorkspace(target?.type === "workspace");
@@ -341,7 +322,7 @@ export function useOrganizerDrag(context: DragContext) {
 
     function letGo() {
       stopAutoscroll();
-      showBeside(null);
+      showOpenPageDrop(null);
       markTray(false);
       markWork(null);
       markWorkspace(false);
@@ -358,7 +339,7 @@ export function useOrganizerDrag(context: DragContext) {
       setDrag(null);
       if (!state) return;
       suppressClickRef.current = true;
-      const { onMove, onReference, onRejected, onBeside, onTray, onWork, onWorkspace } = contextRef.current;
+      const { onMove, onReference, onRejected, onOpenPage, onTray, onWork, onWorkspace } = contextRef.current;
       if (!state.target) {
         if (state.reason && state.reason !== "Already here.")
           onRejected(state.reason);
@@ -376,8 +357,8 @@ export function useOrganizerDrag(context: DragContext) {
         onWorkspace(state.nodeIds);
         return;
       }
-      if (state.target.type === "beside") {
-        onBeside?.(state.nodeIds, state.target.hostId, state.target.side);
+      if (state.target.type === "embed" || state.target.type === "beside") {
+        onOpenPage(state.nodeIds, state.target, { x: state.x, y: state.y });
         return;
       }
       if (state.mode === "reference") {
@@ -423,7 +404,7 @@ export function useOrganizerDrag(context: DragContext) {
       window.removeEventListener("keyup", onKeyUp);
       letGo();
     };
-  }, [markTray, resolveTarget, showBeside, stopAutoscroll, updateAutoscroll]);
+  }, [markTray, resolveTarget, stopAutoscroll, updateAutoscroll]);
 
   return { drag, beginDrag, cancelPending, consumeSuppressedClick };
 }

@@ -21,6 +21,8 @@
   ],
   "durable_objects": { "bindings": [{ "name": "ATTRIBUTOR", "class_name": "Attributor" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Attributor"] }],
+  // One address may send this many page timings a minute.
+  "ratelimits": [{ "name": "PAGE_LIMIT", "namespace_id": "1101", "simple": { "limit": 600, "period": 60 } }],
   "triggers": { "crons": ["20 0 * * *"] },
   "vars": { "LOCAL_TOTALS": "0", "ALLOWED_ORIGINS": "https://spectra.ink" }
 }

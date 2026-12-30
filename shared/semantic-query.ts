@@ -21,7 +21,7 @@ const TYPE_WORDS: Array<[string[], TypeCue[]]> = [
     [{ kind: "artifact", subtypes: ["quiz"] }, { kind: "event" }, { kind: "school", subtypes: ["assessment"] }]],
   [["whiteboard", "board", "mindmap", "diagram", "pizarra", "diagrama", "mapa"], [{ kind: "artifact", subtypes: ["whiteboard"] }]],
   [["task", "tasks", "todo", "tarea", "tareas", "pendiente"], [{ kind: "artifact", subtypes: ["planner_task"] }, { kind: "school", subtypes: ["task"] }]],
-  [["code", "script", "program", "app", "codigo", "programa"], [{ kind: "artifact", subtypes: ["code"] }]],
+  [["code", "script", "program", "app", "game", "visual", "visuals", "simulation", "codigo", "programa", "juego", "simulacion"], [{ kind: "artifact", subtypes: ["code"] }]],
   [["agent", "agents", "agente", "agentes"], [{ kind: "artifact", subtypes: ["agent"] }]],
   [["timetable", "horario"], [{ kind: "artifact", subtypes: ["timetable"] }, { kind: "event" }]],
   [["chat", "chats", "conversation", "conversations", "thread", "threads", "discussed", "talked", "ask", "asked", "asking",

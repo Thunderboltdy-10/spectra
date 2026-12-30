@@ -7,6 +7,7 @@ import { requireArtifactCapability } from "./spectraShared";
 import { recordMeterEvent } from "./metering";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { storageHasOtherBinding } from "./durableStorageBindings";
+import { buildIsPinned, releaseBuildFile } from "./runtimeBuildFiles";
 
 const runtime = v.union(
   v.literal("browser"),
@@ -388,6 +389,10 @@ export const unpublish = mutation({
       .collect();
     if (!published.length) return { unpublished: false };
     const now = Date.now();
+    const earlier = await ctx.db
+      .query("spectraRuntimeBuilds")
+      .withIndex("by_artifact_status", (q) => q.eq("artifactId", artifact._id).eq("status", "superseded"))
+      .collect();
     await Promise.all(
       published.map((build) =>
         ctx.db.patch(build._id, {
@@ -397,6 +402,11 @@ export const unpublish = mutation({
         }),
       ),
     );
+    // Offline means gone: a stored file's address works for whoever kept it, for as long as the file is there.
+    for (const build of [...published, ...earlier]) {
+      if (!build.storageId || (await buildIsPinned(ctx, build))) continue;
+      if ((await releaseBuildFile(ctx, build, { schoolId: artifact.schoolId, accountId: artifact.ownerAccountId })) !== null) await ctx.db.patch(build._id, { storageId: undefined });
+    }
     await writeAuditEvent(ctx, {
       actorAccountId: actor.accountId,
       schoolId: artifact.schoolId,

@@ -3,7 +3,8 @@
 import { Clock3, Loader2, MessageSquarePlus, RotateCcw, ShieldCheck, AlertCircle, Bot, Check, CheckCircle2, ChevronDown, ExternalLink, FolderPlus, X, Undo2, type GlyphIcon } from "@/components/icons/glyph-icons";
 import { useState } from "react";
 import { toast } from "@/components/ui/toast";
-import { buttonVariants } from "@/components/ui/button";
+import { approvalAnswer, approvalPart, INSTEAD_WORDS } from "../questions/approval";
+import { QuestionForm } from "../questions/question-form";
 import { SpectraRichContent } from "./spectra-rich-content";
 import { cn } from "@/lib/utils";
 import { IconAction, type SpectraCardState } from "./card-system";
@@ -102,8 +103,7 @@ export function ResultCardStack({
   activeRunId?: string | null;
   onContinue?: (thread: { threadId: string; title: string; runId: string } | null) => void;
 }) {
-  const [revisingCardId, setRevisingCardId] = useState<string | null>(null);
-  const [revision, setRevision] = useState("");
+  const [answering, setAnswering] = useState<string | null>(null);
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
   const [threadIds, setThreadIds] = useState<Record<string, string>>({});
   const visibleCards = cards?.slice(0, 12) ?? [];
@@ -133,7 +133,7 @@ export function ResultCardStack({
   }
 
   return (
-    <div className={cn("relative max-h-[132px] space-y-1 overflow-y-auto [scrollbar-width:thin]", className)} aria-label="Spectra run results" aria-live="polite">
+    <div className={cn("relative space-y-1 overflow-y-auto [scrollbar-width:thin]", visibleCards.some((card) => card.actions.some((action) => action.key === "confirm")) ? "max-h-[340px]" : "max-h-[132px]", className)} aria-label="Spectra run results" aria-live="polite">
       {visibleCards.map((card) => {
         const awaitingApproval = card.actions.some((action) => action.key === "confirm");
         const optimistic = card.id.startsWith("optimistic:") || card.runId.startsWith("pending:");
@@ -168,41 +168,21 @@ export function ResultCardStack({
                 {card.summary ? <SpectraRichContent content={card.summary} className="spectra-prose-line min-w-0 flex-1 text-[var(--text-secondary)]" /> : null}
               </div>
               {awaitingApproval ? (
-                <div
-                  className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-control border border-[color-mix(in_oklab,var(--warning)_22%,var(--border-default))] bg-[color-mix(in_oklab,var(--warning)_5%,var(--bg-primary))] px-2 py-1"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    className={buttonVariants({ variant: "primary" })}
-                    onClick={() => onAction?.(card, "confirm", card.runId)}
-                  >
-                    Allow
-                  </button>
-                  {onRevise || onAction ? <button
-                    type="button"
-                    className="rounded-chip px-2 py-1 text-micro font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                    onClick={() => setRevisingCardId((current) => current === card.id ? null : card.id)}
-                  >
-                    Suggest changes
-                  </button> : null}
-                  <button
-                    type="button"
-                    className="rounded-chip px-2 py-1 text-micro font-semibold text-[var(--danger)] hover:bg-[color-mix(in_oklab,var(--danger)_8%,transparent)]"
-                    onClick={() => onAction?.(card, "cancel", card.runId)}
-                  >
-                    Don&apos;t allow
-                  </button>
-                  {(onRevise || onAction) && revisingCardId === card.id ? <form className="mt-1 flex w-full gap-1.5" onSubmit={(event) => {
-                    event.preventDefault();
-                    const clean = revision.trim();
-                    if (!clean) return;
-                    Promise.resolve(onRevise ? onRevise(card, clean) : onAction?.(card, "revise", clean)).then((accepted) => {
-                      if (accepted === false) return;
-                      setRevision("");
-                      setRevisingCardId(null);
-                    });
-                  }}><input autoFocus value={revision} onChange={(event) => setRevision(event.target.value)} placeholder="What should Spectra change?" className="h-8 min-w-0 flex-1 rounded-chip bg-[var(--bg-elevated)] px-2.5 text-micro text-[var(--text-primary)] outline-none" /><button type="submit" disabled={!revision.trim()} className={buttonVariants({ variant: "primary" })}>Send</button></form> : null}
+                <div className="mt-1.5" onClick={(event) => event.stopPropagation()}>
+                  <QuestionForm
+                    questionKey={card.id}
+                    parts={[approvalPart(card.title)]}
+                    allowText={Boolean(onRevise || onAction)}
+                    placeholder={INSTEAD_WORDS}
+                    busy={answering === card.id}
+                    onSubmit={({ answers }) => {
+                      const said = approvalAnswer(answers[0]);
+                      if (said.kind === "allow") return onAction?.(card, "confirm", card.runId);
+                      if (!said.text) return onAction?.(card, "cancel", card.runId);
+                      setAnswering(card.id);
+                      void Promise.resolve(onRevise ? onRevise(card, said.text) : onAction?.(card, "revise", said.text)).finally(() => setAnswering(null));
+                    }}
+                  />
                 </div>
               ) : null}
             </div>

@@ -3,9 +3,13 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { BRIDGE_WS_ORIGIN } from "../../../../../shared/bridge-port";
 import { loadBridgeSession } from "../../bridge/client";
+import { computerLineUrl, freshRelayTicket, keepTicketFresh, RELAY_PROTOCOL } from "../../bridge/device-relay";
+import { proveDevice } from "./afar/device-key";
+import { TouchKeys } from "./afar/touch-keys";
 
 /*
  * One of the person's terminals on the screen (xterm.js). The shell runs in
@@ -40,11 +44,16 @@ function themeOf(element: HTMLElement): ITheme {
   return theme;
 }
 
-type Told = { is: "start"; first: boolean; upto: number } | { is: "ended"; code: number } | { is: "gone" };
+type Told = { is: "hello"; computer: string; nonce: string } | { is: "start"; first: boolean; upto: number } | { is: "ended"; code: number } | { is: "gone" };
 
-export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (code: number | null) => void }) {
+/** On another computer the line is tried this often, and then the person says when. */
+const AFAR_TRIES = 4;
+
+export default function TerminalScreen({ id, computer = null, on, onEnded }: { id: string; /** The other computer it runs on, or null for this one. */ computer?: string | null; on?: string; onEnded: (code: number | null) => void }) {
   const frame = useRef<HTMLDivElement>(null);
   const ended = useRef(onEnded);
+  const [broken, setBroken] = useState(false);
+  const keysOf = useRef<{ type: (text: string) => void; again: () => void } | null>(null);
   useEffect(() => void (ended.current = onEnded), [onEnded]);
 
   useEffect(() => {
@@ -52,14 +61,21 @@ export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (
     const web = (_: MouseEvent, address: string) => {
       if (/^https?:\/\//i.test(address)) window.open(address, "_blank", "noopener,noreferrer");
     };
+    // xterm measures one letter as it opens. Until the font is there that is another's, twice as wide: plain monospace first, and it measures again after.
+    const letters = getComputedStyle(element).fontFamily;
     const term = new Terminal({
-      fontFamily: getComputedStyle(element).fontFamily, fontSize: 13, lineHeight: 1.25, scrollback: 5000, cursorBlink: false, minimumContrastRatio: 4.5,
+      fontFamily: "monospace", fontSize: 13, lineHeight: 1.25, scrollback: 5000, cursorBlink: false, minimumContrastRatio: 4.5,
       theme: themeOf(element), linkHandler: { activate: web }, screenReaderMode: false,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
     fit.fit();
+    void document.fonts.load(`13px ${letters}`).catch(() => undefined).then(() => {
+      if (over) return;
+      term.options.fontFamily = letters;
+      fit.fit();
+    });
     term.focus();
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || !(event.ctrlKey || event.metaKey) || event.altKey) return true;
@@ -92,11 +108,21 @@ export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (
     term.onResize(({ cols, rows }) => say({ size: [cols, rows] }));
 
     const connect = () => {
+      if (computer) return void freshRelayTicket().catch(() => null).then((ticket) => {
+        if (over) return;
+        if (!ticket) return again();
+        listen(new WebSocket(computerLineUrl(ticket, "terminal", computer), [RELAY_PROTOCOL, ticket.ticket]));
+      });
       const session = loadBridgeSession();
       if (!session) return again();
-      const mine = (socket = new WebSocket(`${BRIDGE_WS_ORIGIN}/v1/code/terminal`));
-      mine.binaryType = "arraybuffer";
+      const mine = new WebSocket(`${BRIDGE_WS_ORIGIN}/v1/code/terminal`);
       mine.onopen = () => mine.send(JSON.stringify({ session, terminal: id }));
+      listen(mine);
+    };
+    const listen = (mine: WebSocket) => {
+      socket = mine;
+      let stopFresh = () => {};
+      mine.binaryType = "arraybuffer";
       mine.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
         if (typeof data !== "string") {
           total = whole ? total : total + data.byteLength;
@@ -109,8 +135,17 @@ export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (
           return;
         }
         const told = JSON.parse(data) as Told;
-        if (told.is === "start") {
+        if (told.is === "hello") {
+          // This device shows that it is the one that was let in.
+          void proveDevice(computer!, told.nonce).then((prove) => {
+            if (mine.readyState !== WebSocket.OPEN) return;
+            if (!prove) return mine.close();
+            mine.send(JSON.stringify({ prove, terminal: id }));
+            stopFresh = keepTicketFresh(mine);
+          });
+        } else if (told.is === "start") {
           tries = 0;
+          setBroken(false);
           term.reset();
           quiet = !told.first;
           total = told.upto;
@@ -122,13 +157,27 @@ export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (
           term.write("", () => ended.current(told.is === "ended" ? told.code : null));
         }
       };
-      mine.onclose = () => socket === mine && !over && again();
+      mine.onclose = () => {
+        stopFresh();
+        if (socket === mine && !over) again();
+      };
     };
     const again = () => {
       tries += 1;
+      if (computer && tries > AFAR_TRIES) return setBroken(true);
       timer = setTimeout(connect, Math.min(10_000, 300 * 2 ** tries));
     };
     connect();
+    keysOf.current = {
+      type: (text) => { send(keys.encode(text)); term.focus(); },
+      again: () => { tries = 0; setBroken(false); clearTimeout(timer); connect(); },
+    };
+    // Back in front, or online again: a phone lets go of its lines while it is away.
+    const back = () => {
+      if (computer && document.visibilityState === "visible" && tries > AFAR_TRIES) keysOf.current?.again();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("online", back);
 
     let drawing = 0;
     const fits = new ResizeObserver(() => {
@@ -142,6 +191,9 @@ export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (
       over = true;
       clearTimeout(timer);
       cancelAnimationFrame(drawing);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("online", back);
+      keysOf.current = null;
       fits.disconnect();
       themes.disconnect();
       const last = socket;
@@ -149,7 +201,13 @@ export default function TerminalScreen({ id, onEnded }: { id: string; onEnded: (
       last?.close();
       term.dispose();
     };
-  }, [id]);
+  }, [id, computer]);
   // The space around it is another element's: xterm fills the one it is in, edge to edge.
-  return <div className="code-screen"><div ref={frame} /></div>;
+  return (
+    <>
+      {broken ? <p className="code-terminal-note code-terminal-broken" role="status"><span>The line to {on ?? "that computer"} broke. What runs there goes on.</span><Button size="sm" variant="ghost" onClick={() => keysOf.current?.again()}>Try again</Button></p> : null}
+      <div className="code-screen"><div ref={frame} /></div>
+      <TouchKeys onKey={(text) => keysOf.current?.type(text)} />
+    </>
+  );
 }

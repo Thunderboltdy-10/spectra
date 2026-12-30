@@ -7,11 +7,15 @@ import { STATE_COOKIE, codeHashOf, createState, readState } from "@/lib/connecto
 
 /*
  * Both ends of a provider sign-in, shared by Microsoft, Google and Notion.
- * The start records the sign-in server-side (convex/connectorSignIns.ts), so
- * the end can find its account even in a browser that has neither Spectra's
- * cookie nor its session: the desktop app opens the provider in the person's
- * own browser, and the answer comes back there. That browser gets a short
- * page saying it is done; the app's window sees the new connection by itself.
+ * The start records the sign-in server-side (convex/connectorSignIns.ts), and
+ * the desktop app opens the provider in the person's own browser, so the
+ * answer can come back somewhere without Spectra's cookie. That browser gets a
+ * short page saying it is done; the app's window sees the connection by itself.
+ *
+ * Whoever allowed the access must be whoever gets it. The state only says who
+ * STARTED, and its address can be sent to anyone: a grant is kept only when
+ * the browser it came back in is signed in to Spectra as that same account,
+ * asked before the provider's code is spent. Signed out, it signs in first.
  */
 
 export type SignInProvider = "microsoft" | "google" | "notion";
@@ -52,21 +56,37 @@ export type SignInEnd = {
   codeHash: string;
   /** Started in this browser, which is still signed in as that account: the answer goes back to the page. */
   here: boolean;
+  /** Who this browser is signed in to Spectra as: the account that started, another one, or nobody. */
+  who: "same" | "other" | "nobody";
 };
 
 /** The sign-in a provider's answer belongs to, or null when its state is unreadable or past ten minutes. */
 export async function readSignIn(request: NextRequest, provider: SignInProvider): Promise<SignInEnd | null> {
   const state = readState(request.nextUrl.searchParams.get("state"), request.cookies.get(STATE_COOKIE)?.value, provider);
   if (!state) return null;
-  const account = state.sameBrowser ? await requireAccount().catch(() => null) : null;
+  const account = await requireAccount().catch(() => null);
+  const who = !account ? "nobody" : account.accountId === state.accountId ? "same" : "other";
   return {
     provider, accountId: state.accountId, returnTo: state.returnTo, abilities: state.abilities, codeHash: state.codeHash,
-    here: state.sameBrowser && account?.accountId === state.accountId,
+    here: state.sameBrowser && who === "same", who,
   };
+}
+
+/** The answer to a browser that may not finish this sign-in, or null when it may. Asked before the code is spent. */
+export async function notTheirs(request: NextRequest, end: SignInEnd) {
+  if (end.who === "same") return null;
+  if (end.who === "other") {
+    await connectorGateway("signIn", { action: "fail", accountId: end.accountId, provider: end.provider, codeHash: end.codeHash, outcome: "failed" }).catch(() => undefined);
+    return donePage(end.provider, "account");
+  }
+  const signIn = new URL("/sign-in", request.nextUrl.origin);
+  signIn.searchParams.set("redirect_url", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+  return NextResponse.redirect(signIn, { headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 /** Keeps the grant for the account that started the sign-in; throws SIGN_IN_EXPIRED when it was used or ran out. */
 export async function keepGrant(end: SignInEnd, connection: Record<string, unknown>) {
+  if (end.who !== "same") throw new Error("SIGN_IN_EXPIRED");
   return connectorGateway<string>("signIn", {
     action: "finish", accountId: end.accountId, provider: end.provider, codeHash: end.codeHash, sameBrowser: end.here,
     connection: { ...connection, provider: end.provider },
@@ -79,6 +99,7 @@ const PAGE_SAYS: Record<string, { title: string; text: string }> = {
   failed: { title: "{name} didn't connect", text: "Go back to Spectra and try again." },
   expired: { title: "That sign-in ran out", text: "It lasts ten minutes and works once. Go back to Spectra and press Connect again." },
   scope: { title: "Spectra wasn't given access to your files", text: "Go back to Spectra, connect again and leave that box ticked." },
+  account: { title: "This browser is signed in to another Spectra account", text: "Nothing was connected. Sign in here as the person who pressed Connect, then connect again. If that wasn't you, close this tab." },
   school: { title: "Your school's account doesn't allow outside apps yet", text: "Ask your school's IT, or connect a personal account from Spectra." },
 };
 

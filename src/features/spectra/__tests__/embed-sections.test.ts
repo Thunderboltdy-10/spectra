@@ -29,6 +29,16 @@ describe("document sections", () => {
     expect(sections.map((section) => section.id)).toEqual(["a", "b"]);
   });
 });
+describe("choosing the parts an embed shows", () => {
+  it("takes a work kept on a computer at its word, and checks any other", async () => {
+    const { resolveShown } = await import("../../../../shared/embed-sections");
+    const content = { slides: [{ id: "slide-1", title: "Opening slide" }, { id: "slide-2", title: "Next" }] };
+    expect(resolveShown("presentation", content, { sections: ["Life and fire"] }, "device")).toEqual({ show: "section", sections: ["Life and fire"] });
+    expect(() => resolveShown("presentation", content, { sections: ["Life and fire"] })).toThrow('No slide "Life and fire"');
+    expect(resolveShown("presentation", content, { sections: ["2"] })).toEqual({ show: "section", sections: ["slide-2"] });
+  });
+});
+
 describe("links between code pages", () => {
   it("follow a name with a space written as %20", async () => {
     const { codePageLinked } = await import("../../../../shared/embed-sections");

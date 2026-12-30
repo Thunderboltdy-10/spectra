@@ -6,6 +6,8 @@ import { internalAction, internalQuery, query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount, getActiveMembership } from "./identityShared";
 import { accountAway } from "./awayShared";
+import { noteCalendarNews } from "./backgroundWork";
+import { ensureWatched, nextCheckOf, scheduleSync } from "./calendarSyncShared";
 import { CONNECTION_PALETTE } from "./connectionsShared";
 import { parseIcs, type OutsideEvent } from "../shared/outside-calendar";
 import { spendManualSync } from "./manualSyncs";
@@ -148,6 +150,8 @@ function itemWire(row: Doc<"outsideItems">) {
     exdates: row.exdates,
     seriesId: row.seriesId,
     originalStartAt: row.originalStartAt,
+    masterId: row.masterId,
+    guests: row.guests,
     webUrl: row.webUrl,
   };
 }
@@ -208,13 +212,20 @@ export const tasks = query({
 
 // ------------------------------------------------------------------ changes
 
+/** Shows or hides one. Switched on again after a while, its events are fetched now. */
+async function turn(ctx: MutationCtx, layer: Doc<"calendarLayers">, shown: boolean) {
+  await ctx.db.patch(layer._id, { shown, updatedAt: Date.now() });
+  if (!shown) return;
+  const now = { ...layer, shown };
+  if ((layer.checkedAt ?? 0) < Date.now() - CHECK_ON_OPEN_MS) await scheduleSync(ctx, now);
+  await ensureWatched(ctx, [now]);
+}
+
 export const setShown = mutation({
   args: { layerId: v.id("calendarLayers"), shown: v.boolean() },
   handler: async (ctx, { layerId, shown }) => {
     const { layer } = await ownLayer(ctx, layerId);
-    await ctx.db.patch(layer._id, { shown, updatedAt: Date.now() });
-    // Switched on again after a while: its events are fetched now.
-    if (shown && (layer.checkedAt ?? 0) < Date.now() - CHECK_ON_OPEN_MS) await scheduleSync(ctx, layer);
+    await turn(ctx, layer, shown);
   },
 });
 
@@ -227,7 +238,7 @@ export const onlyShow = mutation({
     for (const layer of own) {
       if (layer.kind !== "calendar") continue;
       const shown = layer._id === layerId;
-      if (layer.shown !== shown) await ctx.db.patch(layer._id, { shown, updatedAt: Date.now() });
+      if (layer.shown !== shown) await turn(ctx, layer, shown);
     }
   },
 });
@@ -238,7 +249,7 @@ export const showAll = mutation({
   handler: async (ctx) => {
     const who = await meOrThrow(ctx);
     const own = await ctx.db.query("calendarLayers").withIndex("by_account", (q) => q.eq("accountId", who.accountId)).take(LAYERS_PER_ACCOUNT);
-    for (const layer of own) if (layer.kind === "calendar" && !layer.shown) await ctx.db.patch(layer._id, { shown: true, updatedAt: Date.now() });
+    for (const layer of own) if (layer.kind === "calendar" && !layer.shown) await turn(ctx, layer, true);
   },
 });
 
@@ -456,20 +467,6 @@ export const checkOnOpen = mutation({
   },
 });
 
-/** One layer's fetch: a link here, a connected calendar through the app with its account's token. */
-async function scheduleSync(ctx: MutationCtx, layer: Doc<"calendarLayers">, now = false) {
-  const at = Date.now();
-  await ctx.db.patch(layer._id, { state: "syncing", changedAt: at, ...(now ? { error: undefined } : {}), updatedAt: at });
-  if (layer.source === "link") {
-    await ctx.scheduler.runAfter(0, internal.calendarLayers.fetchLink, { layerId: layer._id });
-    return;
-  }
-  if (!layer.connectionId) return;
-  await ctx.scheduler.runAfter(0, internal.cloudSync.send, {
-    job: { kind: "calendar", connectionId: layer.connectionId, layerId: layer._id, provider: layer.source },
-  });
-}
-
 // ------------------------------------------------------------ calendar links
 
 export const linkContext = internalQuery({
@@ -493,6 +490,8 @@ export const fetchLink = internalAction({
     try {
       const response = await fetch(context.url, { signal: controller.signal, headers: { accept: "text/calendar, text/plain;q=0.8, */*;q=0.5" }, redirect: "follow" });
       if (!response.ok) throw new Error(response.status === 401 || response.status === 403 || response.status === 404 ? "NO_ACCESS" : `HTTP_${response.status}`);
+      // Where it ended up after being sent on is held to the same rule as the link itself.
+      if (response.url) readLinkAddress(response.url);
       const declared = Number(response.headers.get("content-length") ?? 0);
       if (declared > LINK_MAX_BYTES) throw new Error("TOO_BIG");
       text = await readCapped(response, LINK_MAX_BYTES);
@@ -561,6 +560,8 @@ const eventRow = v.object({
   exdates: v.optional(v.array(v.number())),
   seriesId: v.optional(v.string()),
   originalStartAt: v.optional(v.number()),
+  masterId: v.optional(v.string()),
+  guests: v.optional(v.boolean()),
   webUrl: v.optional(v.string()),
   version: v.optional(v.string()),
 });
@@ -613,6 +614,11 @@ function sameItem(known: Doc<"outsideItems">, fields: ReturnType<typeof rowField
   return plain(known) === plain(fields);
 }
 
+/** What came in as news: when the events that came, moved or went are. Task lists and the school's own links say nothing here. */
+async function noteMoves(ctx: MutationCtx, layer: Doc<"calendarLayers">, kind: "event" | "task", moved: ReadonlyArray<{ startAt?: number } | null>, gone: string[]) {
+  if (layer.accountId && kind === "event" && moved.length) await noteCalendarNews(ctx, layer.accountId, moved.map((row) => row?.startAt), gone);
+}
+
 /** A whole calendar's window at once (a link, or a provider's full fetch): new rows in, changed ones updated, missing ones out. */
 export const replaceItems = internalMutation({
   args: { layerId: v.id("calendarLayers"), events: v.array(eventRow), tooBig: v.optional(v.boolean()), name: v.optional(v.string()), cursor: v.optional(v.string()), kind: v.optional(v.union(v.literal("event"), v.literal("task"))) },
@@ -623,6 +629,8 @@ export const replaceItems = internalMutation({
     const current = await ctx.db.query("outsideItems").withIndex("by_layer_provider", (q) => q.eq("layerId", layer._id)).take(LAYER_ITEM_CAP + 200);
     const byId = new Map(current.map((row) => [row.providerId, row]));
     const seen = new Set<string>();
+    const moved: Array<{ startAt?: number } | null> = [];
+    const gone: string[] = [];
     for (const event of args.events.slice(0, LAYER_ITEM_CAP)) {
       if (seen.has(event.providerId)) continue;
       seen.add(event.providerId);
@@ -630,15 +638,25 @@ export const replaceItems = internalMutation({
       if (known && event.version && known.version === event.version && known.title === event.title.slice(0, 300)) continue;
       const fields = rowFields(layer._id, kind, event);
       if (known && sameItem(known, fields)) continue;
+      moved.push(known ?? null, fields);
       if (known) await ctx.db.replace(known._id, fields);
       else await ctx.db.insert("outsideItems", fields);
     }
-    for (const row of current) if (!seen.has(row.providerId)) await ctx.db.delete(row._id);
+    for (const row of current)
+      if (!seen.has(row.providerId)) {
+        // One the window left behind is only old; one that is still ahead was taken away.
+        if ((row.endAt ?? row.startAt ?? 0) > Date.now()) {
+          moved.push(row);
+          gone.push(row.title);
+        }
+        await ctx.db.delete(row._id);
+      }
+    await noteMoves(ctx, layer, kind, moved, gone);
     const at = Date.now();
     // A link's own name replaces the address it was first called by.
     const named = args.name && layer.source === "link" && layer.name === hostOf(layer.url) ? args.name.slice(0, 120) : undefined;
     await ctx.db.patch(layer._id, {
-      state: args.tooBig ? "too_big" : "ready", error: undefined, itemCount: seen.size, fetchedAt: at, checkedAt: at, updatedAt: at,
+      state: args.tooBig ? "too_big" : "ready", error: undefined, itemCount: seen.size, fetchedAt: at, checkedAt: at, checkAt: nextCheckOf(layer, at), updatedAt: at,
       ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
       ...(named ? { name: named } : {}),
     });
@@ -659,21 +677,34 @@ export const applyChanges = internalMutation({
     const layer = await ctx.db.get(args.layerId);
     if (!layer) return;
     const kind = args.kind ?? "event";
+    const moved: Array<{ startAt?: number } | null> = [];
+    const gone: string[] = [];
     for (const event of args.upserts.slice(0, 500)) {
       const known = await ctx.db.query("outsideItems").withIndex("by_layer_provider", (q) => q.eq("layerId", layer._id).eq("providerId", event.providerId)).first();
       const fields = rowFields(layer._id, kind, event);
+      // Spectra's own change coming back says the same as what is here.
+      if (known && sameItem(known, fields)) continue;
+      moved.push(known, fields);
       if (known) await ctx.db.replace(known._id, fields);
       else await ctx.db.insert("outsideItems", fields);
     }
     for (const providerId of args.removed.slice(0, 500)) {
       const known = await ctx.db.query("outsideItems").withIndex("by_layer_provider", (q) => q.eq("layerId", layer._id).eq("providerId", providerId)).first();
-      if (known) await ctx.db.delete(known._id);
+      if (!known) continue;
+      moved.push(known);
+      gone.push(known.title);
+      await ctx.db.delete(known._id);
+      // A series taken away takes the dates of it that were moved on their own.
+      if (known.repeats)
+        for (const date of await ctx.db.query("outsideItems").withIndex("by_layer_provider", (q) => q.eq("layerId", layer._id).gt("providerId", `${providerId}_`).lt("providerId", `${providerId}_~`)).take(200))
+          if (date.seriesId === providerId) await ctx.db.delete(date._id);
     }
+    await noteMoves(ctx, layer, kind, moved, gone);
     if (!args.done) return;
     const count = (await ctx.db.query("outsideItems").withIndex("by_layer_provider", (q) => q.eq("layerId", layer._id)).take(LAYER_ITEM_CAP + 1)).length;
     const at = Date.now();
     await ctx.db.patch(layer._id, {
-      state: count > LAYER_ITEM_CAP ? "too_big" : "ready", error: undefined, itemCount: count, checkedAt: at, updatedAt: at,
+      state: count > LAYER_ITEM_CAP ? "too_big" : "ready", error: undefined, itemCount: count, checkedAt: at, checkAt: nextCheckOf(layer, at), updatedAt: at,
       ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
     });
   },
@@ -780,6 +811,8 @@ export const foundLayers = internalMutation({
       });
     }
     for (const layer of current) if (!seen.has(layer.providerId)) await dropLayer(ctx, layer._id);
+    if (args.kind === "calendar")
+      await ensureWatched(ctx, await ctx.db.query("calendarLayers").withIndex("by_connection", (q) => q.eq("connectionId", connection._id).eq("kind", "calendar")).take(100));
     return { layers: await connectionLayers(ctx, connection._id) };
   },
 });

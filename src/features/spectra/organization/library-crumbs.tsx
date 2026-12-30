@@ -21,6 +21,8 @@ export type CrumbStep = {
   nodeId: string | null;
   /** How to get there, when it is not a plain folder move (leaving a workspace). */
   onSelect?: () => void;
+  /** In somebody else's Library: a way back, but nothing can be dropped there. */
+  away?: true;
 };
 
 export function LibraryCrumbs({
@@ -59,10 +61,10 @@ export function LibraryCrumbs({
             {home ? null : <ChevronRight aria-hidden className="library-crumb-gap" />}
             <button
               type="button"
-              data-drop-node={step.nodeId ?? "root"}
-              data-drop-kind="container"
-              data-shelf-place={step.nodeId && !active ? step.nodeId : undefined}
-              data-shelf-name={step.nodeId && !active ? step.label : undefined}
+              data-drop-node={step.away ? undefined : (step.nodeId ?? "root")}
+              data-drop-kind={step.away ? undefined : "container"}
+              data-shelf-place={step.nodeId && !active && !step.away ? step.nodeId : undefined}
+              data-shelf-name={step.nodeId && !active && !step.away ? step.label : undefined}
               data-life-receive
               aria-current={active ? "location" : undefined}
               aria-label={home ? step.label : undefined}

@@ -10,7 +10,9 @@ import {
   findNodesForSource,
   workspaceContextNodes,
   sharesWithWorkspace,
+  subtreeNodes,
 } from "./orgTreeShared";
+import { artifactThroughPlaces, placeFor, type PlaceSource, type PlaceType } from "./placeAccess";
 
 export type AuthorityCtx = QueryCtx | MutationCtx;
 export type ResourceType = "workspace" | "artifact" | "agent";
@@ -52,6 +54,8 @@ export async function getVerifiedViewerDomain(
   };
 }
 
+/** What is left of anyone's access on a page that may only look. */
+const looking = (capability: Capability): boolean => capability === "read" || capability === "use";
 const ownerCapabilities: Capability[] = ["read", "modify", "share", "delete", "restore", "use", "comment", "publish"];
 const levelCapabilities: Record<AccessLevel, Capability[]> = {
   // Comments are a collaboration layer over an artifact, not a mutation of
@@ -262,14 +266,19 @@ async function inheritedArtifactAccess(
   ctx: AuthorityCtx,
   actor: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>,
   artifactId: Id<"spectraArtifacts">,
-  _ownerAccountId: Id<"accounts">,
+  ownerAccountId: Id<"accounts">,
+  blueprintKey: string,
 ) {
+  type Source =
+    | { kind: "workspace"; workspaceId: Id<"spectraWorkspaces">; grantId: Id<"accessGrants">; level: AccessLevel }
+    | { kind: "workspace_owner"; workspaceId: Id<"spectraWorkspaces">; level: AccessLevel }
+    | PlaceSource;
   const override = await ctx.db.query("artifactAccessOverrides").withIndex("by_artifact_account", (q) => q.eq("artifactId", artifactId).eq("accountId", actor.accountId)).unique();
-  if (override?.effect === "deny") return { level: null, denied: true, sources: [] as Array<{ kind: "workspace"; workspaceId: Id<"spectraWorkspaces">; grantId: Id<"accessGrants">; level: AccessLevel }> };
+  if (override?.effect === "deny") return { level: null, denied: true, sources: [] as Source[] };
 
   const nodes = await findNodesForSource(ctx, "work", artifactId);
   let level: AccessLevel | null = null;
-  const sources: Array<{ kind: "workspace"; workspaceId: Id<"spectraWorkspaces">; grantId: Id<"accessGrants">; level: AccessLevel }> = [];
+  const sources: Source[] = [];
   const now = Date.now();
   for (const placement of nodes) {
     if (placement.deletedAt !== undefined || !placement.workspaceContextId) continue;
@@ -281,6 +290,11 @@ async function inheritedArtifactAccess(
     // shares only once they share it.
     const projectsAccess = sharesWithWorkspace(placement);
     if (!projectsAccess) continue;
+    // Somebody shared their own work into this person's space: they can open it, as everybody in the space can.
+    if (workspace.ownerAccountId === actor.accountId && placement.accountId === ownerAccountId) {
+      level = combineLevel(level, "read");
+      sources.push({ kind: "workspace_owner", workspaceId: workspace._id, level: "read" });
+    }
     const grants = await ctx.db.query("accessGrants").withIndex("by_resource", (q) => q.eq("resourceType", "workspace").eq("resourceId", workspace._id)).collect();
     for (const grant of grants) {
       if (!activeGrant(grant, now) || grant.source !== "direct") continue;
@@ -291,6 +305,9 @@ async function inheritedArtifactAccess(
       sources.push({ kind: "workspace", workspaceId: workspace._id, grantId: grant._id, level: grant.level });
     }
   }
+  const places = await artifactThroughPlaces(ctx, actor, { _id: artifactId, ownerAccountId, blueprintKey }, nodes);
+  if (places.level) level = combineLevel(level, places.level);
+  sources.push(...places.sources);
   if (override?.effect === "restrict" && override.maxLevel === "read" && level) level = "read";
   return { level, denied: false, sources };
 }
@@ -304,6 +321,7 @@ async function evaluateLoadedResourceAccess(
   retainedPinRead = false,
 ) {
   const decision = await evaluateLoadedResourceAccessUnrestricted(ctx, actor, resourceType, resourceId, loaded, retainedPinRead);
+  if (decision.allowed && actor.looksOnly) return { ...decision, level: "read" as const, capabilities: decision.capabilities.filter(looking) };
   return decision.allowed && resourceType !== "workspace" && loaded && "syllabus" in loaded.resource && loaded.resource.syllabus
     ? { ...decision, level: "read" as const, capabilities: decision.capabilities.filter((capability): boolean => capability !== "modify") }
     : decision;
@@ -380,6 +398,7 @@ async function evaluateLoadedResourceAccessUnrestricted(
         actor,
         loadedResource._id as Id<"spectraArtifacts">,
         loadedResource.ownerAccountId,
+        artifactResource?.blueprintKey ?? "",
       )
     : { level: null, denied: false, sources: [] };
   if (inherited.denied && !direct.level) return { allowed: false as const, level: null, capabilities: [] as Capability[], actor, loaded, reason: "artifact_exception" as const, sources: inherited.sources };
@@ -514,6 +533,7 @@ async function evaluateLoadedArtifactAuthority(
   loaded: LoadedArtifactAuthority | null,
 ) {
   const decision = await evaluateLoadedArtifactAuthorityUnrestricted(ctx, actor, resourceType, resourceId, loaded);
+  if (decision.allowed && actor.looksOnly) return { ...decision, level: "read" as const, capabilities: decision.capabilities.filter(looking) };
   return decision.allowed && loaded?.resource.syllabus
     ? { ...decision, level: "read" as const, capabilities: decision.capabilities.filter((capability): boolean => capability !== "modify") }
     : decision;
@@ -605,6 +625,7 @@ async function evaluateLoadedArtifactAuthorityUnrestricted(
     actor,
     loaded.resource._id,
     loaded.ownerAccountId,
+    loaded.resource.blueprintKey,
   );
   if (inherited.denied && !direct.level)
     return {
@@ -728,6 +749,84 @@ export async function requireActorArtifactCapability(
   return access;
 }
 
+export type ShareableType = ResourceType | PlaceType;
+export const isPlace = (type: ShareableType): type is PlaceType => type === "folder" || type === "work";
+
+/** Anything that can be shared with people, as an invitation needs to know it. */
+export async function loadShareable(ctx: AuthorityCtx, type: ShareableType, id: string) {
+  if (type === "folder") {
+    const nodeId = ctx.db.normalizeId("orgNodes", id);
+    const folder = nodeId ? await ctx.db.get(nodeId) : null;
+    if (!folder || folder.kind !== "folder") return null;
+    // Older folders don't name their school: it is the one their owner is in.
+    const schoolId = folder.schoolId ?? (await getActorForAccountId(ctx, folder.accountId))?.schoolId;
+    return { title: folder.name, typeKey: "folder", ownerAccountId: folder.accountId, schoolId, lifecycle: folder.deletedAt === undefined ? ("active" as const) : ("deleted" as const) };
+  }
+  if (type === "work") {
+    const unitId = ctx.db.normalizeId("workUnits", id);
+    const unit = unitId ? await ctx.db.get(unitId) : null;
+    if (!unit || unit.code) return null;
+    return { title: unit.title, typeKey: "work", ownerAccountId: unit.ownerAccountId, schoolId: unit.schoolId, lifecycle: unit.removedAt ? ("deleted" as const) : ("active" as const) };
+  }
+  const loaded = await loadResource(ctx, type, id);
+  return loaded && {
+    title: loaded.resource.title,
+    typeKey: "blueprintKey" in loaded.resource ? loaded.resource.blueprintKey : "workspace",
+    ownerAccountId: loaded.ownerAccountId,
+    schoolId: loaded.schoolId,
+    lifecycle: loaded.lifecycle,
+  };
+}
+
+/** The person asking, when they may say who a thing is shared with. A folder's and a work's owner alone may. */
+export async function requireSharing(ctx: AuthorityCtx, type: ShareableType, id: string): Promise<AuthenticatedActor> {
+  if (!isPlace(type)) return (await requireCapability(ctx, type, id, "share")).actor;
+  const actor = await getAuthenticatedActor(ctx);
+  if (!actor) throw new Error("AUTH_NO_SCHOOL: An active school membership is required.");
+  const place = await placeFor(ctx, actor, type, id);
+  if (!place?.owner || actor.looksOnly) throw new Error("AUTH_RESOURCE_FORBIDDEN: You do not have permission for this action.");
+  return actor;
+}
+
+/** More than one change to who can open a folder reaches at once; the rooms of the rest close at the gateway's next look. */
+const PLACE_REACH = 400;
+
+/** The artifacts people reach through a folder or a work: theirs whose access changes when the place's does. */
+export async function artifactsInPlace(ctx: AuthorityCtx, type: PlaceType, id: string) {
+  const found = new Set<Id<"spectraArtifacts">>();
+  if (type === "folder") {
+    const nodeId = ctx.db.normalizeId("orgNodes", id);
+    const folder = nodeId ? await ctx.db.get(nodeId) : null;
+    if (folder)
+      for (const node of await subtreeNodes(ctx, folder, { stopAtWorkspaces: true, includeTrashed: true })) {
+        const artifactId = node.kind === "work" && node.sourceId ? ctx.db.normalizeId("spectraArtifacts", node.sourceId) : null;
+        if (artifactId) found.add(artifactId);
+      }
+  } else {
+    const unitId = ctx.db.normalizeId("workUnits", id);
+    const unit = unitId ? await ctx.db.get(unitId) : null;
+    for (const link of unit?.links ?? []) found.add(link.artifactId);
+  }
+  for (const item of await ctx.db.query("sharedPlaceItems").withIndex("by_place", (q) => q.eq("placeType", type).eq("placeId", id)).take(PLACE_REACH)) found.add(item.artifactId);
+  return [...found].slice(0, PLACE_REACH);
+}
+
+/** Who can open these changed: open rooms hear of it now. */
+export async function bumpArtifacts(ctx: MutationCtx, artifactIds: Iterable<Id<"spectraArtifacts">>, actorAccountId: Id<"accounts">) {
+  for (const artifactId of artifactIds) {
+    const loaded = await loadArtifactAuthority(ctx, artifactId);
+    if (loaded && loaded.lifecycle !== "deleted") await bumpPolicyVersion(ctx, loaded.resource.blueprintKey === "agent" ? "agent" : "artifact", artifactId, loaded.schoolId, actorAccountId);
+  }
+}
+
+/** Who anything is shared with changed. */
+export async function bumpShareable(ctx: MutationCtx, type: ShareableType, id: string, schoolId: Id<"schools"> | undefined, actorAccountId: Id<"accounts">) {
+  if (!isPlace(type)) return await bumpPolicyVersion(ctx, type, id, schoolId, actorAccountId);
+  await bumpArtifacts(ctx, await artifactsInPlace(ctx, type, id), actorAccountId);
+  await pushPolicyChange(ctx, [], [`${type}:${id}`]);
+  return 0;
+}
+
 export async function requireCapability(ctx: AuthorityCtx, resourceType: ResourceType, resourceId: string, capability: Capability) {
   const decision = await evaluateAccess(ctx, resourceType, resourceId);
   if (!decision.allowed || !decision.capabilities.includes(capability)) throw new Error("AUTH_RESOURCE_FORBIDDEN: You do not have permission for this action.");
@@ -766,6 +865,7 @@ export async function bumpPolicyVersion(ctx: MutationCtx, resourceType: Resource
         const projectsAccess = sharesWithWorkspace(placement);
         if (projectsAccess) affectedArtifactIds.add(artifact._id);
       }
+      for (const item of await ctx.db.query("sharedPlaceItems").withIndex("by_place", (q) => q.eq("placeType", "space").eq("placeId", workspace._id)).take(PLACE_REACH)) affectedArtifactIds.add(item.artifactId);
       for (const artifactId of affectedArtifactIds) {
         const artifact = await ctx.db.get(artifactId);
         if (!artifact) continue;
@@ -780,7 +880,7 @@ export async function bumpPolicyVersion(ctx: MutationCtx, resourceType: Resource
         const rooms = await ctx.db.query("collaborationRooms").withIndex("by_artifact_partition", (q) => q.eq("artifactId", artifact._id)).collect();
         await Promise.all(rooms.map((room) => ctx.db.patch(room._id, { policyVersion: artifactVersion, updatedAt: now })));
       }
-      await pushPolicyChange(ctx, [...affectedArtifactIds].map(String));
+      await pushPolicyChange(ctx, [...affectedArtifactIds].map(String), [`space:${workspace._id}`]);
     }
   }
   if (resourceType === "artifact" || resourceType === "agent") await pushPolicyChange(ctx, [resourceId]);
@@ -788,9 +888,9 @@ export async function bumpPolicyVersion(ctx: MutationCtx, resourceType: Resource
 }
 
 /** Open rooms learn of the change straight away instead of at the next sweep. */
-async function pushPolicyChange(ctx: MutationCtx, artifactIds: string[]) {
-  if (!artifactIds.length || !collaborationGatewayOrigin()) return;
-  await ctx.scheduler.runAfter(0, internal.collaborationPolicyPush.notify, { artifactIds: artifactIds.slice(0, 500) });
+export async function pushPolicyChange(ctx: MutationCtx, artifactIds: string[], places: string[] = []) {
+  if (!(artifactIds.length || places.length) || !collaborationGatewayOrigin()) return;
+  await ctx.scheduler.runAfter(0, internal.collaborationPolicyPush.notify, { artifactIds: artifactIds.slice(0, 500), ...(places.length ? { places } : {}) });
 }
 
 /**

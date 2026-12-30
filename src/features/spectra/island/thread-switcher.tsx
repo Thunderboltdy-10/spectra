@@ -1,12 +1,12 @@
 "use client";
 
 import { buttonVariants } from "@/components/ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import type { SpectraThread } from "../data/api";
 import type { ThreadScope } from "../events";
 import { ThreadsBrowser, type ThreadsBrowserHandle } from "../threads/threads-view";
-import { ThreadPreview } from "./thread-preview";
+import { previewSeat, ThreadPreview, type PreviewSeat } from "./thread-preview";
 
 /** Resting on a row this long shows it; once a sheet is out, it follows at once. */
 const PREVIEW_DELAY = 220;
@@ -41,20 +41,24 @@ export function ThreadSwitcher({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const browserRef = useRef<ThreadsBrowserHandle>(null);
-  const [preview, setPreview] = useState<SpectraThread | null>(null);
+  const [preview, setPreview] = useState<{ thread: SpectraThread; seat: PreviewSeat | null } | null>(null);
   const [scoped, setScoped] = useState(scope);
   const previewTimer = useRef(0);
+  const show = useCallback((thread: SpectraThread) => {
+    const list = panelRef.current?.getBoundingClientRect();
+    setPreview({ thread, seat: list ? previewSeat(list, window.innerWidth) : null });
+  }, []);
   const point = (thread: SpectraThread) => {
     window.clearTimeout(previewTimer.current);
-    if (preview) setPreview(thread);
-    else previewTimer.current = window.setTimeout(() => setPreview(thread), PREVIEW_DELAY);
+    if (preview) show(thread);
+    else previewTimer.current = window.setTimeout(() => show(thread), PREVIEW_DELAY);
   };
   useEffect(() => () => window.clearTimeout(previewTimer.current), []);
   useEffect(() => {
     if (!pointed) return;
     window.clearTimeout(previewTimer.current);
-    setPreview(pointed);
-  }, [pointed]);
+    show(pointed);
+  }, [pointed, show]);
 
   useEffect(() => {
     browserRef.current?.focusSearch();
@@ -115,9 +119,13 @@ export function ThreadSwitcher({
           listClassName="pb-3"
         />
       </div>
-      {preview ? (
-        <div className="island-preview absolute bottom-0 left-[calc(100%+12px)] h-[min(440px,52vh)] w-[min(420px,30vw)] overflow-hidden rounded-[var(--radius-xl)] border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] max-[1279px]:hidden">
-          <ThreadPreview thread={preview} />
+      {preview?.seat ? (
+        <div
+          data-side={preview.seat.side}
+          style={{ width: preview.seat.width }}
+          className="island-preview absolute bottom-0 left-[calc(100%+12px)] h-[min(440px,52vh)] overflow-hidden rounded-[var(--radius-xl)] border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] data-[side=left]:left-auto data-[side=left]:right-[calc(100%+12px)]"
+        >
+          <ThreadPreview thread={preview.thread} />
         </div>
       ) : null}
     </div>

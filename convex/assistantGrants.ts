@@ -379,6 +379,6 @@ export const requestOf = query({
       .first();
     if (!edit || edit.ownerAccountId !== actor.accountId) return null;
     const grant = await ctx.db.get(edit.grantId);
-    return { editId: edit._id, state: edit.state, receipt: edit.receipt, assistantName: grant?.assistantName ?? "Assistant" };
+    return { editId: edit._id, grantId: edit.grantId, state: edit.state, receipt: edit.receipt, assistantName: grant?.assistantName ?? "Assistant" };
   },
 });

@@ -144,7 +144,11 @@ export function QuestionSheet({
               value={question.explanation ?? ""}
               format="markdown"
               autoFocus={explaining && !question.explanation}
-              onChange={(explanation) => onChange({ explanation })}
+              onChange={(explanation) => {
+                // Emptied while writing, it stays for the next words.
+                setExplaining(true);
+                onChange({ explanation });
+              }}
               path={`${qPath}/explanation`}
               placeholder="The reasoning, in a sentence or two"
               label="Explanation"

@@ -27,6 +27,7 @@
  * place keeps the original node exactly; deleting it removes the node.
  */
 
+import { findSparingly, sparingly, spent, tooDeep } from "../../../../../../shared/search-allowance";
 import { normalizeMath } from "../../../rich-content/markdown";
 import { isTocField, type WordCaptionLabel } from "../../../editor/word-fields";
 import { DOCUMENT_CHART_SIZE, readDocumentChart } from "../../../lenses/document-chart";
@@ -81,7 +82,7 @@ const DELIMITERS: Array<{ open: string; close: string; mark: PmMark }> = [
 function findClose(source: string, from: number, close: string) {
   let index = from;
   while (index < source.length) {
-    const found = source.indexOf(close, index);
+    const found = findSparingly(source, close, index);
     if (found < 0) return -1;
     if (source[found - 1] === "\\") {
       index = found + close.length;
@@ -103,7 +104,7 @@ const COLOR_SPAN = /^<span\s+style=["']\s*color\s*:\s*(#[0-9a-fA-F]{6})\s*;?\s*[
 /** The end of a bracketed run that starts at `open`, past nested brackets and escapes. */
 function closingBracket(source: string, open: number) {
   let depth = 0;
-  for (let index = open; index < source.length; index += 1) {
+  for (let index = open; index < source.length && !spent(); index += 1) {
     const char = source[index];
     if (char === "\\") index += 1;
     else if (char === "[") depth += 1;
@@ -121,7 +122,18 @@ function citationId() {
 }
 
 export function parseInline(source: string, marks: PmMark[] = []): PmNode[] {
+  return sparingly(source, () => readInline(source, marks));
+}
+
+/** No link, citation or tag is longer than this; what follows an opening mark is read this far. */
+const LONGEST_MARK = 2_000;
+
+function readInline(source: string, marks: PmMark[]): PmNode[] {
   const out: PmNode[] = [];
+  if (tooDeep()) {
+    pushText(out, source, marks);
+    return out;
+  }
   let buffer = "";
   const flush = () => {
     pushText(out, buffer, marks);
@@ -130,7 +142,7 @@ export function parseInline(source: string, marks: PmMark[] = []): PmNode[] {
   let index = 0;
   while (index < source.length) {
     const char = source[index]!;
-    const rest = source.slice(index);
+    const rest = source.slice(index, index + LONGEST_MARK);
     if (char === "\\" && index + 1 < source.length && /[\\`*_{}[\]()#+\-.!|~=$<>^]/.test(source[index + 1]!)) {
       buffer += source[index + 1];
       index += 2;
@@ -140,7 +152,7 @@ export function parseInline(source: string, marks: PmMark[] = []): PmNode[] {
       // A Markdown hard break is two trailing spaces or a backslash; a plain
       // newline inside a paragraph is a soft break, shown as a space.
       if (buffer.endsWith("  ")) {
-        buffer = buffer.replace(/ +$/, "");
+        buffer = buffer.replace(/(?<! ) +$/, "");
         flush();
         out.push({ type: "hardBreak" });
       } else buffer += " ";
@@ -148,7 +160,7 @@ export function parseInline(source: string, marks: PmMark[] = []): PmNode[] {
       continue;
     }
     if (char === "`") {
-      const close = source.indexOf("`", index + 1);
+      const close = findSparingly(source, "`", index + 1);
       if (close > index + 1) {
         flush();
         pushText(out, source.slice(index + 1, close), [...marks, { type: "code" }]);
@@ -157,7 +169,7 @@ export function parseInline(source: string, marks: PmMark[] = []): PmNode[] {
       }
     }
     if (char === "$" && source[index + 1] !== "$" && source[index + 1] !== " ") {
-      const close = source.indexOf("$", index + 1);
+      const close = findSparingly(source, "$", index + 1);
       if (close > index + 1 && source[close - 1] !== " " && !/\d/.test(source[close + 1] ?? "")) {
         flush();
         out.push({ type: "inlineEquation", attrs: { latex: source.slice(index + 1, close) } });
@@ -177,7 +189,7 @@ export function parseInline(source: string, marks: PmMark[] = []): PmNode[] {
     }
     if (char === "<") {
       const color = COLOR_SPAN.exec(rest);
-      const close = color ? source.indexOf("</span>", index + color[0].length) : -1;
+      const close = color ? findSparingly(source, "</span>", index + color[0].length) : -1;
       if (color && close > index + color[0].length) {
         flush();
         for (const node of parseInline(source.slice(index + color[0].length, close), [...marks, { type: "textStyle", attrs: { color: color[1]!.toUpperCase() } }])) {
@@ -254,9 +266,9 @@ const PAGE_BREAK = /^(?:\[\[page-?break\]\]|\\(?:newpage|pagebreak|clearpage))$/
 const TOC = /^\[\[(?:toc|contents)\]\]$/i;
 const NOTE_DEFINITION = /^\[\^([^\]\s]+)\]:\s?(.*)$/;
 /** Attributes after a paragraph or heading: {.center}, {.caption .right}. */
-const BLOCK_ATTRIBUTES = /\s*\{((?:\s*\.[a-z-]+)+)\s*\}\s*$/i;
+const BLOCK_ATTRIBUTES = /(?<!\s)\s*\{((?:\s*\.[a-z-]+)+)\s*\}\s*$/i;
 /** The look written on the line after a table: {style=banded} or {lines=horizontal line-color=#1F4E79}. */
-const TABLE_ATTRIBUTES = /^\{\s*((?:[a-z-]+\s*=\s*[#\w-]+\s*)+)\}$/i;
+const TABLE_ATTRIBUTES = /^\{\s*((?:[a-z-]+\s*=\s*[#\w-]+(?:\s+|(?=\})))+)\}$/i;
 const ALIGNMENTS = new Set(["left", "center", "right", "justify"]);
 
 function isBlockStart(line: string) {
@@ -330,7 +342,7 @@ function tableLook(line: string | undefined) {
   const match = TABLE_ATTRIBUTES.exec(line?.trim() ?? "");
   if (!match) return null;
   const values = new Map<string, string>();
-  for (const pair of match[1]!.trim().split(/\s+(?=[a-z-]+\s*=)/i)) {
+  for (const pair of match[1]!.trim().split(/(?<!\s)\s+(?=[a-z-]+\s*=)/i)) {
     const [key, value] = pair.split("=").map((part) => part.trim());
     if (key && value) values.set(key.toLowerCase(), value);
   }
@@ -519,6 +531,11 @@ function chartBlock(name: string, source: string): PmNode {
 }
 
 export function parseBlocks(markdown: string, nested = false): PmNode[] {
+  return sparingly(markdown, () => readBlocks(markdown, nested));
+}
+
+function readBlocks(markdown: string, nested: boolean): PmNode[] {
+  const shallow = !tooDeep();
   const normalised = normalizeMathOutsideFences(markdown.replace(/\r\n?/g, "\n"));
   const lines = (nested ? normalised : inlineNoteDefinitions(normalised)).split("\n");
   const nodes: PmNode[] = [];
@@ -551,7 +568,7 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
       index += 1;
       continue;
     }
-    const heading = /^(#{1,6})(?:\s+(.*?))?\s*#*\s*$/.exec(trimmed);
+    const heading = trimmed.length > 4_000 ? null : /^(#{1,6})(?:\s+(.*?))?\s*#*\s*$/.exec(trimmed);
     if (heading) {
       const { text: title, attrs: extra } = blockAttributes(heading[2] ?? "");
       const content = parseInline(title.trim());
@@ -616,7 +633,7 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
       index += 1;
       continue;
     }
-    if (trimmed.startsWith(">")) {
+    if (shallow && trimmed.startsWith(">")) {
       const body: string[] = [];
       while (index < lines.length && lines[index]!.trim().startsWith(">")) {
         body.push(lines[index]!.trim().replace(/^>\s?/, ""));
@@ -637,7 +654,7 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
       }
       continue;
     }
-    if (LIST_ITEM.test(line)) {
+    if (shallow && LIST_ITEM.test(line)) {
       const list = parseList(lines, index);
       nodes.push(list.node);
       index = list.next;
@@ -645,7 +662,7 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
     }
     if (
       trimmed.startsWith("|") &&
-      /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[index + 1] ?? "")
+      /^(?:\s*\|)?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[index + 1] ?? "")
     ) {
       const rows: string[][] = [tableCells(line)];
       const aligns = tableCells(lines[index + 1]!).map(COLUMN_ALIGN);
@@ -751,7 +768,7 @@ export function serializeInline(nodes: PmNode[] | undefined): string {
       let text = code ? `\`${node.text ?? ""}\`` : escapeText(node.text ?? "");
       // Whitespace at a mark's edge is not valid Markdown; keep it outside.
       const lead = /^\s*/.exec(text)![0];
-      const trail = /\s*$/.exec(text)![0];
+      const trail = text.slice(text.trimEnd().length);
       let core = text.slice(lead.length, text.length - trail.length || undefined);
       if (core) {
         for (const mark of marks) if (mark.type !== "code") core = wrap(core, mark);
@@ -895,7 +912,7 @@ export function serializeBlock(node: PmNode): string {
     }
     case "visual": {
       const html = String(node.attrs?.html ?? "");
-      const marker = /^\s*```/m.test(html) ? "~~~" : "```";
+      const marker = /^[^\S\n]*```/m.test(html) ? "~~~" : "```";
       return `${marker}visual ${String(node.attrs?.title ?? "").replace(/[`\n]/g, "")}`.trimEnd() + `\n${html}\n${marker}`;
     }
     case "chart":

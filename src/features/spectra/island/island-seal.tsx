@@ -55,6 +55,8 @@ export function IslandSeal({
   open,
   status,
   unread,
+  waiting = 0,
+  givesBack = false,
   busy,
   barOf,
   onOpen,
@@ -66,6 +68,10 @@ export function IslandSeal({
   status: PrismStatus | null;
   /** Threads with something new to read. */
   unread: number;
+  /** Questions put aside: the mark says so. */
+  waiting?: number;
+  /** One of them has no tab to wait on, so a press gives it back rather than opening the field. */
+  givesBack?: boolean;
   /** Something stands over the page (a dialog, a menu): the mark waits. */
   busy: () => boolean;
   /** The bar it unrolls into. */
@@ -149,13 +155,19 @@ export function IslandSeal({
         data-open={open || undefined}
         data-state={status ?? undefined}
         data-island-home={open ? undefined : ""}
-        aria-label={status === "needs" ? "Open the island. Spectra has a question" : status === "working" ? "Open the island. Spectra is working" : "Open the island"}
+        aria-label={waiting ? `${waiting} question${waiting === 1 ? "" : "s"} waiting. ${givesBack ? `Show ${waiting === 1 ? "it" : "them"}` : "Open the island"}` : status === "needs" ? "Open the island. Spectra has a question" : status === "working" ? "Open the island. Spectra is working" : "Open the island"}
         aria-keyshortcuts="Control+J"
         inert={open}
         onClick={() => onOpen("press")}
       >
         <PrismLoader size={46} optics={(status && OPTICS[status]) || "dormant"} interactive turnOnHover={false} turns={turns} />
-        <IslandUnread count={unread} />
+        {waiting ? (
+          <span aria-hidden data-seal-waiting className="island-unread">
+            ?
+          </span>
+        ) : (
+          <IslandUnread count={unread} />
+        )}
       </button>
     </div>
   );

@@ -50,6 +50,10 @@ export function firstNativeFontFamily(value: unknown) {
   return null;
 }
 
+/** Spectra's own fonts, and what stands for each in a file: no other computer has them, and each program would pick its own. */
+const STAND_INS: Record<string, string> = { manrope: "Calibri", figtree: "Calibri", newsreader: "Georgia", "ibm plex mono": "Consolas" };
+export const standInFont = (family: string) => STAND_INS[family.trim().toLowerCase()] ?? null;
+
 /**
  * Resolve a CSS fallback list for a native Office family slot. Browser-facing
  * CSS keeps the original list; this helper is only for OOXML's single-family

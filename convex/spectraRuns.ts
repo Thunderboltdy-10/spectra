@@ -1,3 +1,5 @@
+import { mustBeLetIn, vGoAhead } from "./letIn";
+import { onlyServer, vServerMark } from "./fromServer";
 import type { QuestionPart } from "../shared/questions";
 import { builtinAgent, isBuiltinAgentId } from "../shared/agents/builtin";
 import { query } from "./functions";
@@ -7,7 +9,7 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { commandCanBeReversed } from "../shared/run-undo";
 import { normalizeMediaType, normalizeSha256 } from "../shared/intake-integrity";
-import { MAX_ATTACHMENT_BYTES, MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_WORDS, MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthenticatedActor } from "./identityShared";
 import { blobReceiptUnder, blobUploadAddress, bytesReadUrl, forgetBlob, keepsBytes } from "./blobStore";
@@ -35,13 +37,15 @@ import {
 } from "./orgTreeShared";
 import { releaseClaimsForRun } from "./regionClaims";
 import { thinkingHeading } from "../shared/thinking";
-import { helpersAskedBy, touchWork, workingHelpers } from "./workChats";
+import { chatOf, helperKey, openHelpers, runSettled, stopAskedBy } from "./helpers";
+import { touchWork } from "./workChats";
+import { usagePart } from "../shared/code-usage";
 import { runNativeSyncOutcome } from "./bridgeWriteOperations";
 import { readContinuation, transferClarificationContinuation } from "./spectraRunContinuations";
+import { backInLine, canGoOn } from "./runsGoOn";
 import { incrementOperationalCounter } from "./operationalCounters";
 import { recordAgentInvocation, recordAgentUserUse, settleAgentInvocation } from "./agents";
 import { recordModelTokenUsage } from "./metering";
-import { writeAuditEvent } from "./auditShared";
 import {
   shouldRenewSpectraRunLease,
   SPECTRA_RUN_LEASE_DURATION_MS,
@@ -51,6 +55,7 @@ import {
   compactStoredResultCardSummary,
   compactStoredRunTabSummary,
   projectRunTabSummary,
+  withoutModels,
   RESULT_CARD_SUMMARY_READ_MODEL_VERSION,
   RUN_TAB_PROJECTION_VERSION,
   upsertResultCardSummary,
@@ -130,6 +135,8 @@ async function recordRunModelMeters(
     dimensions: { surface: run.sourceSurface, status: run.status },
     occurredAt,
   });
+  const thread = run.threadId ? await ctx.db.get(run.threadId) : null;
+  const unit = thread?.workUnitId ? await ctx.db.get(thread.workUnitId) : null;
   // Tokens by kind, priced, into the person's month (06, "AI").
   const cost = await recordRunCost(ctx, {
     accountId: run.ownerAccountId,
@@ -139,6 +146,8 @@ async function recordRunModelMeters(
     newRun: !current,
     now: occurredAt,
     run: { runId: run._id, executionId: run.executionId, workerId },
+    project: unit?.code?.artifactId,
+    part: usagePart(thread, Boolean(unit?.code)),
   });
   const updated = {
     workerId,
@@ -344,7 +353,6 @@ function legacyTabRunFallback(
     decision: undefined,
     finalSummary: undefined,
     error: undefined,
-    modelUsed: undefined,
     providerUsed: undefined,
     attemptCount: undefined,
     recoveryState: undefined,
@@ -472,6 +480,7 @@ async function runHasAttachmentInput(
     .collect();
   const retainedCandidates = retained.filter(
     (attachment) =>
+      !wasMade(attachment) &&
       attachment.status !== "quarantined" &&
       attachment.status !== "uploading" &&
       keepsBytes(attachment),
@@ -635,7 +644,9 @@ function assertContinuationSelection(
 /** Per-account AI admission. One thread admits one live run, but threads are
  * free to create, so without an account-wide ceiling a single client can fan
  * out unbounded concurrent model work billed to its school. Only runs holding
- * a live lease count, so a crashed worker cannot lock the account out. */
+ * a live lease count, so a crashed worker cannot lock the account out. A
+ * helper's run is not one of them: how many of those work at once is kept
+ * where they start (helpers.ts), and they wait rather than being refused. */
 export const MAX_LIVE_RUNS_PER_ACCOUNT = 4;
 export const MAX_RUNS_PER_ACCOUNT_PER_HOUR = 120;
 const HOUR_MS = 60 * 60_000;
@@ -662,7 +673,7 @@ export async function assertRunAdmission(
       .unique(),
   ]);
   const live = [...queued, ...running].filter(
-    (run) => (run.leaseExpiresAt ?? 0) > now,
+    (run) => !run.asHelper && (run.leaseExpiresAt ?? 0) > now,
   );
   if (live.length >= MAX_LIVE_RUNS_PER_ACCOUNT)
     throw new Error(
@@ -715,6 +726,7 @@ const vMessageMetadata = v.object({
 
 export const beginRun = mutation({
   args: {
+    ...vServerMark,
     /** Page, open items, selection and @ references, kept for resumed attempts. */
     pointers: v.optional(vRunPointers),
     /** The user switched this thread back to Auto: forget its agent. */
@@ -737,6 +749,7 @@ export const beginRun = mutation({
     messageMetadata: v.optional(vMessageMetadata),
     /** Begun by Spectra itself on a work's chat: a helper is back and there is more to do. */
     fromSpectra: v.optional(v.boolean()),
+    ...vGoAhead,
     clarificationId: v.optional(v.string()),
     clarificationMessageId: v.optional(v.id("spectraMessages")),
     clarificationExecutionId: v.optional(v.string()),
@@ -748,6 +761,7 @@ export const beginRun = mutation({
     }))),
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraRuns:beginRun", args.server);
     const actor = await requireActor(ctx);
     // The thread keeps the whole message (as spectraThreads cleanContent does); the run's own row, read far more often, its start.
     const message = args.userPrompt
@@ -788,10 +802,13 @@ export const beginRun = mutation({
         created: false,
       };
     }
-    await assertRunAdmission(ctx, actor._id, Date.now());
+    let thread = args.threadId ? await ctx.db.get(args.threadId) : null;
+    // A helper whose turn it is: started from here only, with the key its job was given.
+    const asHelper = Boolean(thread?.helper?.startingAt && thread.ownerAccountId === actor._id && args.submissionKey === helperKey(thread));
+    if (asHelper) await assertPlatformRunning(ctx, "ai");
+    else await assertRunAdmission(ctx, actor._id, Date.now());
     await assertAiAllowance(ctx, actor._id, Date.now());
 
-    let thread = args.threadId ? await ctx.db.get(args.threadId) : null;
     if (
       args.threadId &&
       (!thread ||
@@ -800,6 +817,7 @@ export const beginRun = mutation({
         thread.status !== "active")
     )
       throw new Error("That conversation is no longer available.");
+    await mustBeLetIn(ctx, thread, args);
     // Continuing a thread is an explicit request to keep working with its
     // primary artifact. The caller may have no open studio on the new surface
     // (for example after opening a Dock tab in quick chat), so recover that
@@ -1098,8 +1116,8 @@ export const beginRun = mutation({
       thread = await ctx.db.get(threadId);
     }
     // A passport is read out of sight: its thread is no conversation of the person's, so it gets no place in the Library.
-    // Nor do a work's chat, which is in the work, and a helper's job.
-    const hidden = Boolean(thread?.passport) || thread?.workRole === "helper";
+    // Nor do a work's chat, which is in the work, a helper's job and a schedule's run.
+    const hidden = Boolean(thread?.passport) || thread?.workRole === "helper" || Boolean(thread?.scheduleRunId);
     const nodeId = hidden || inWork ? undefined : await ensureThreadWorkspacePlacement(ctx, {
       threadId,
       ownerAccountId: actor._id,
@@ -1122,6 +1140,8 @@ export const beginRun = mutation({
       userPrompt: cleanPrompt,
       modelUsed: args.modelUsed,
       submissionKey: args.submissionKey,
+      ...(asHelper ? { asHelper: true } : {}),
+      ...(args.goAhead ? { goAhead: args.goAhead } : {}),
       executionId,
       ...(args.pointers ? { contextSnapshot: args.pointers } : {}),
       eventSequence: 1,
@@ -1224,7 +1244,7 @@ export const beginRun = mutation({
       // A helper's job is Spectra's too, and shown as that.
       metadata: args.fromSpectra
         ? { ...args.messageMetadata, fromSpectra: true }
-        : thread?.helper && args.submissionKey?.startsWith("helper:")
+        : asHelper && thread?.helper
           ? { ...args.messageMetadata, helperJob: thread.helper.about ? { about: thread.helper.about } : {} }
           : args.messageMetadata,
       createdAt: now,
@@ -1244,6 +1264,7 @@ export const beginRun = mutation({
       readSchemaVersion: 1,
       lastMessageAt: now,
       lastRunId: runId,
+      ...(thread?.goneOn && !args.fromSpectra ? { goneOn: undefined } : {}),
       updatedAt: now,
     });
     if (workspaceId) {
@@ -1353,48 +1374,6 @@ export const beginRun = mutation({
   },
 });
 
-export const recordAuthorityDecision = mutation({
-  args: {
-    runId: v.optional(v.id("spectraAiRuns")),
-    executionId: v.optional(v.string()),
-    command: v.string(),
-    decision: v.string(),
-    target: v.string(),
-    reason: v.string(),
-    consequence: v.optional(v.string()),
-    localFileCount: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const actor = await requireActor(ctx);
-    if (args.runId) {
-      const run = await ctx.db.get(args.runId);
-      if (!run || run.ownerAccountId !== actor._id)
-        throw new Error("AI run not found");
-    }
-    const eventId = await writeAuditEvent(ctx, {
-      actorAccountId: actor._id,
-      schoolId: actor.schoolId,
-      action: `ai.authority.${args.decision.slice(0, 40)}`,
-      targetType: "ai_run",
-      targetId: args.runId ? String(args.runId) : args.command.slice(0, 80),
-      metadata: {
-        command: args.command.slice(0, 80),
-        decision: args.decision.slice(0, 40),
-        target: args.target.slice(0, 40),
-        reason: args.reason.slice(0, 240),
-        consequence: args.consequence?.slice(0, 240) ?? null,
-        localFileCount:
-          typeof args.localFileCount === "number"
-            ? Math.max(0, Math.floor(args.localFileCount))
-            : null,
-        executionId: args.executionId?.slice(0, 80) ?? null,
-      },
-      retentionClass: "operational",
-    });
-    return { eventId };
-  },
-});
-
 export const resolveBySubmissionKey = query({
   args: { submissionKey: v.string() },
   handler: async (ctx, args) => {
@@ -1419,12 +1398,14 @@ export const resolveBySubmissionKey = query({
 
 export const scheduleExecution = mutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     resultCardId: v.id("spectraResultCards"),
     executionId: v.string(),
     payload: v.any(),
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraRuns:scheduleExecution", args.server);
     const { actor, run } = await requireOwnedRun(ctx, args.runId);
     requireCurrentExecution(run.executionId, args.executionId);
     if (run.status !== "queued")
@@ -1723,6 +1704,7 @@ export const updateStatus = mutation({
       const thread = await ctx.db.get(run.threadId);
       if (thread) await syncSourceNodes(ctx, "thread", thread._id, thread.title);
     }
+    if (args.status !== run.status && (terminal || args.status === "awaiting_confirmation" || args.status === "awaiting_resolution")) await runSettled(ctx, run, args.status);
     if (args.status === "failed" && run.status !== "failed")
       await incrementOperationalCounter(ctx, {
         schoolId: run.schoolId,
@@ -1803,7 +1785,7 @@ export const appendEvents = mutation({
     const { run } = await requireOwnedRun(ctx, args.runId);
     // The worker learns Stop and new messages from its event writes.
     const stopped = run.executionId !== args.executionId || isTerminalRunStatus(run.status);
-    const signals = { stopped, steerWaiting: !stopped && Boolean(run.steerWaiting) };
+    const signals = { stopped, steerWaiting: !stopped && Boolean(run.steerWaiting), ...(!stopped && run.changeNow ? { changeNow: true } : {}) };
     if (run.executionId !== args.executionId || args.events.length === 0)
       return { ignored: true, sequence: run.eventSequence ?? 0, count: 0, ...signals };
     const terminalTypes = new Set([
@@ -1919,7 +1901,7 @@ export const claimExecution = mutation({
       outcome: "executing",
       updatedAt: now,
     });
-    return { claimed: true, leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS };
+    return { claimed: true, leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS, goAhead: run.goAhead };
   },
 });
 
@@ -1949,13 +1931,14 @@ export const heartbeat = mutation({
     const observation = operation?.runId === run._id && operation.executionId === args.executionId
       ? uiObservationSnapshot(run, operation) : undefined;
     if (!shouldRenewSpectraRunLease(run.leaseExpiresAt, now))
-      return { alive: true, ...(observation ? { observation } : {}) };
+      return { alive: true, steerWaiting: Boolean(run.steerWaiting), ...(run.changeNow ? { changeNow: true } : {}), ...(observation ? { observation } : {}) };
     await ctx.db.patch(args.runId, {
       heartbeatAt: now,
       leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       ...(args.usage ? { usage: args.usage } : {}),
     });
-    return { alive: true, ...(observation ? { observation } : {}) };
+    // A program busy for minutes writes no events; a message for it is heard of here.
+    return { alive: true, steerWaiting: Boolean(run.steerWaiting), ...(run.changeNow ? { changeNow: true } : {}), ...(observation ? { observation } : {}) };
   },
 });
 
@@ -2108,7 +2091,7 @@ export const listTabs = query({
         } = tab;
         return {
           ...publicTab,
-          ...(tab.workUnitId ? { helpers: await workingHelpers(ctx, tab.workUnitId) } : {}),
+          ...(tab.workUnitId || tab.hasHelpers ? { helpers: await openHelpers(ctx, tab.workUnitId ? { workUnitId: tab.workUnitId, accountId: tab.ownerAccountId } : { threadId: tab.threadId }) } : {}),
           run,
           thread: {
             _id: tab.threadId,
@@ -2588,6 +2571,7 @@ export const reconcileStaleRuns = internalMutation({
             }),
           ),
       );
+      await runSettled(ctx, run, "failed", true);
       interrupted += 1;
     }
     return { interrupted };
@@ -3250,8 +3234,9 @@ export const stopRun = mutation({
         }),
       ),
     );
-    // Stop in a work's chat means everything it set going.
-    return { alreadyStopped: false, executionId: run.executionId, helpers: await helpersAskedBy(ctx, run) };
+    await runSettled(ctx, run, "cancelled");
+    // Stop in a chat means everything it set going.
+    return { alreadyStopped: false, executionId: run.executionId, helpers: await stopAskedBy(ctx, run) };
   },
 });
 
@@ -3351,20 +3336,21 @@ export const get = query({
       .query("spectraOperations")
       .withIndex("by_run", (q) => q.eq("runId", args.runId))
       .collect();
-    return { run, cards, operations };
+    return { run: withoutModels(run), cards, operations };
   },
 });
 
 export const resetForRetry = mutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     executionId: v.string(),
     retryKey: v.string(),
+    ...vGoAhead,
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraRuns:resetForRetry", args.server);
     const { run } = await requireOwnedRun(ctx, args.runId);
-    if (await runHasAttachmentInput(ctx, args.runId))
-      throw new Error(ATTACHMENT_RETRY_MESSAGE);
     if (
       run.status === "queued" &&
       run.lastRetryKey === args.retryKey &&
@@ -3390,6 +3376,10 @@ export const resetForRetry = mutation({
     requireCurrentExecution(run.executionId, args.executionId);
     if (run.status !== "failed" && run.status !== "cancelled")
       throw new Error("Only failed or cancelled runs can be retried");
+    await mustBeLetIn(ctx, run.threadId ? await ctx.db.get(run.threadId) : null, args);
+    const hasFiles = await runHasAttachmentInput(ctx, args.runId);
+    const saved = await canGoOn(ctx, run);
+    if (hasFiles && !saved) throw new Error(ATTACHMENT_RETRY_MESSAGE);
     if (
       run.retryable === false ||
       (run.recoveryState === "partial" && run.retryable !== true)
@@ -3405,19 +3395,15 @@ export const resetForRetry = mutation({
     const priorOperations = allOperations.filter(
       (operation) => operation.executionId === args.executionId,
     );
-    if (
-      priorOperations.some(
-        (operation) =>
-          operation.status === "executing" ||
-          operation.status === "executed" ||
-          operation.status === "failed",
-      )
-    ) {
+    const begun = priorOperations.some((operation) => operation.status === "executed" || operation.status === "failed");
+    if ((begun && !saved) || priorOperations.some((operation) => operation.status === "executing")) {
       throw new Error(
         "Part of this run is already saved, so it can't start over. Send a message to carry on from there.",
       );
     }
     const now = Date.now();
+    // Whoever presses it takes on what was said before: it is all there to read.
+    await ctx.db.patch(run._id, { goAhead: args.goAhead });
     // A retry is new model work: the same admission as a new request.
     await assertRunAdmission(ctx, run.ownerAccountId, now);
     await assertAiAllowance(ctx, run.ownerAccountId, now);
@@ -3428,6 +3414,23 @@ export const resetForRetry = mutation({
           ctx.db.patch(operation._id, { status: "cancelled" }),
         ),
     );
+    if (begun || hasFiles) {
+      // What it did stays its own: it goes on from its transcript, in the same execution.
+      const { resultCardId } = await backInLine(ctx, run, { title: "Going on", retryKey: args.retryKey });
+      return {
+        runId: args.runId,
+        resultCardId,
+        prompt: run.userPrompt,
+        workspaceId: run.workspaceId,
+        artifactId: run.artifactId,
+        sourceSurface: run.sourceSurface,
+        contextSnapshot: run.contextSnapshot,
+        continuationRunId: readContinuation(run)?.sourceRunId,
+        executionId: args.executionId,
+        previousExecutionId: args.executionId,
+        created: true,
+      };
+    }
     const previousExecutionId = run.executionId;
     const executionId = `${now.toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
     const retainedAttachments = await ctx.db
@@ -3970,6 +3973,9 @@ export const beginRunAttachmentUpload = mutation({
     size: v.number(),
     handling: vAttachmentHandling,
     sha256: v.string(),
+    /** Its words, read on the device it came from. */
+    extractedText: v.optional(v.string()),
+    pageCount: v.optional(v.number()),
     sourceMap: v.optional(v.any()),
     provenance: v.optional(v.any()),
     /** The server reads the blob Worker's receipt, so bytes may go to R2. */
@@ -4020,6 +4026,8 @@ export const beginRunAttachmentUpload = mutation({
       mimeType,
       size,
       handling: args.handling,
+      ...(args.extractedText !== undefined ? { extractedText: args.extractedText.slice(0, MAX_ATTACHMENT_WORDS) } : {}),
+      ...(args.pageCount !== undefined ? { pageCount: args.pageCount } : {}),
       ...(args.sourceMap !== undefined ? { sourceMap: args.sourceMap } : {}),
       ...(args.provenance !== undefined ? { provenance: args.provenance } : {}),
       updatedAt: now,
@@ -4090,7 +4098,7 @@ export const listRunAttachments = query({
             keepsBytes(row) &&
             (args.runAttachmentIds
               ? args.runAttachmentIds.includes(row._id)
-              : !(row.provenance && typeof row.provenance === "object" && (row.provenance as Record<string, unknown>).steer === true)),
+              : recordValue(row.provenance).steer !== true && !wasMade(row)),
         )
         .map(async (row) => ({
           runAttachmentId: row._id,
@@ -4099,6 +4107,8 @@ export const listRunAttachments = query({
           mimeType: row.mimeType,
           size: row.size,
           handling: row.handling,
+          extractedText: row.extractedText,
+          pageCount: row.pageCount,
           sourceMap: row.sourceMap,
           provenance: row.provenance,
           url: await bytesReadUrl(ctx, row),
@@ -4109,6 +4119,8 @@ export const listRunAttachments = query({
 
 /** A picture of one page of a PDF belongs to it and is never a file of its own. */
 const pageOf = (row: Doc<"spectraRunAttachments">) => recordValue(row.provenance).pageOf;
+/** A step of the run made it (a graph, a table): the person didn't send it. */
+const wasMade = (row: Doc<"spectraRunAttachments">) => recordValue(row.provenance).made === true;
 
 /** The files that came with a message, to show in its conversation. */
 export const messageFiles = query({
@@ -4116,7 +4128,7 @@ export const messageFiles = query({
   handler: async (ctx, args) => {
     await requireOwnedRun(ctx, args.runId);
     const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", args.runId)).take(60);
-    const files = rows.filter((row) => !pageOf(row) && row.status !== "quarantined" && row.status !== "uploading" && keepsBytes(row));
+    const files = rows.filter((row) => !pageOf(row) && !wasMade(row) && row.status !== "quarantined" && row.status !== "uploading" && keepsBytes(row));
     return await Promise.all(
       [...new Map(files.map((row) => [`${row.name}:${row.sha256}`, row])).values()].slice(0, 24).map(async (row) => ({
         name: row.name,
@@ -4145,23 +4157,28 @@ export const threadAttachment = query({
       mimeType: row.mimeType,
       size: row.size,
       handling: row.handling,
+      extractedText: row.extractedText,
+      pageCount: row.pageCount,
       sourceMap: row.sourceMap,
       provenance: row.provenance,
       url: await bytesReadUrl(ctx, row),
     });
     const answer = async (row: Doc<"spectraRunAttachments">) => {
-      // A PDF is opened with the pictures of its pages.
-      const beside = row.handling === "pdf"
+      // A PDF is opened with the pictures of its pages, a drawing (SVG) with how it looks.
+      const beside = row.handling === "pdf" || row.handling === "text"
         ? await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", row.runId).eq("executionId", row.executionId)).take(60)
         : [];
       const pages = beside.filter((page) => readable(page) && row.originalFileId && pageOf(page) === row.originalFileId).slice(0, 12);
       return { file: await stored(row), pages: await Promise.all(pages.map(stored)), names: [] as string[] };
     };
+    // A helper opens what was attached in the chat it works for, too.
+    const thread = run.threadId ? await ctx.db.get(run.threadId) : null;
+    const chat = thread?.helper ? (await chatOf(ctx, thread))?.thread._id : undefined;
     const id = ctx.db.normalizeId("spectraRunAttachments", args.file);
     const byId = id ? await ctx.db.get(id) : null;
     if (byId && readable(byId)) {
       const source = byId.runId === run._id ? run : await ctx.db.get(byId.runId);
-      if (source && source.threadId === run.threadId && (run.threadId || source._id === run._id)) return answer(byId);
+      if (source && (source.threadId === run.threadId || (chat && source.threadId === chat)) && (run.threadId || source._id === run._id)) return answer(byId);
     }
     const filesOf = async (runId: Id<"spectraAiRuns">) =>
       (await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", runId)).order("desc").take(60)).filter((row) => readable(row) && !pageOf(row));
@@ -4173,10 +4190,11 @@ export const threadAttachment = query({
     };
     const here = match(await filesOf(run._id));
     if (here) return answer(here);
-    if (run.threadId) {
+    for (const threadId of [run.threadId, chat]) {
+      if (!threadId) continue;
       const messages = await ctx.db
         .query("spectraMessages")
-        .withIndex("by_thread_created", (q) => q.eq("threadId", run.threadId!))
+        .withIndex("by_thread_created", (q) => q.eq("threadId", threadId))
         .order("desc")
         .take(200);
       const sources = [...new Set(messages.flatMap((message) => (message.role === "user" && message.runId && message.runId !== run._id && Array.isArray(recordValue(message.metadata).attachments) ? [message.runId] : [])))];

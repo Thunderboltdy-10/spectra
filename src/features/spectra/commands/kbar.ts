@@ -9,6 +9,7 @@ import type { WorkType } from "../work/registry";
 import { regionOfResult } from "../anchors/locate";
 import { isHomePath } from "../chat/home-routes";
 import { openCommandOf, palettePages } from "../app-map";
+import { PROFILES, PROFILE_WORDS, type Profile } from "../../../../shared/permissions";
 
 export type KBarContext = {
   pathname: string;
@@ -19,6 +20,8 @@ export type KBarContext = {
   activeRunIds: readonly string[];
   followingAi: boolean;
   continueCurrentConversation: boolean;
+  /** How freely an AI works now; null when it is the person's own mix. */
+  permissionProfile?: Profile | null;
 };
 
 export type KBarEntry = {
@@ -94,6 +97,7 @@ const K_BAR_COMMAND_IDS = new Set([
   "app.devices.pause",
   "app.settings.toggle-continuation",
   "app.settings.manage-account",
+  "app.security.authority-mode",
   "app.settings.clear-compute-cache",
   // These two are result-only entries, populated by the authorized search.
   "app.navigate",
@@ -229,6 +233,16 @@ function commandEntry(command: Command<unknown>, context: KBarContext, query: st
   };
 }
 
+/** One line for each profile that isn't the one in force. Full access is confirmed on its page, never here. */
+function permissionEntries(command: Command<unknown>, context: KBarContext, query: string): KBarEntry[] {
+  return PROFILES.filter((profile) => profile !== context.permissionProfile).flatMap((profile) => {
+    const { label, note } = PROFILE_WORDS[profile];
+    const score = rankKBarCommand({ ...command, title: `${command.title}: ${label}`, description: `${note} AI may do ask` }, context, query);
+    if (!Number.isFinite(score)) return [];
+    return [{ id: `command:${command.id}:${profile}`, command, label: `${command.title}: ${label}`, description: profile === "full" ? "Opens Permissions, where you confirm it" : note, params: { profile }, score }];
+  });
+}
+
 function resultEntry(result: KBarSearchResult, command: Command<unknown>, query: string): KBarEntry {
   return {
     id: `${result.kind}:${result.id}`,
@@ -253,7 +267,7 @@ export function buildKBarEntries(
     ? [...commands, ...DOCUMENT_KBAR_COMMANDS]
     : commands;
   const entries = visibleCommands
-    .map((command) => commandEntry(command, context, query))
+    .flatMap((command) => (command.id === "app.security.authority-mode" ? permissionEntries(command, context, query) : [commandEntry(command, context, query)]))
     .filter((entry): entry is KBarEntry => Boolean(entry));
   const workCommand = commands.find((command) => command.id === "app.work.open");
   const navigateCommand = commands.find((command) => command.id === "app.navigate");

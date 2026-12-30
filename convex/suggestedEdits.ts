@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { artifactSummaryFor } from "./orgTreeShared";
 import { requireArtifactCapability, requireSpectraActor } from "./spectraShared";
 import { heardIn } from "./workChats";
 import { suggestedChange, suggestedSource } from "./suggestedEditSchema";
@@ -24,10 +25,16 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 /** Work untouched for longer than this isn't worked ahead on, unless it is due soon. */
 const LATELY_MS = 5 * DAY_MS;
 const DUE_SOON_DAYS = 10;
-/** One artifact is worked ahead on at most this often. */
-const PREPARE_EVERY_MS = 20 * 60 * 60 * 1_000;
+/** Accepting a suggestion changes the artifact a moment later. That is no news: Spectra wrote it. */
+const ACCEPTED_LANDS_MS = 2 * 60 * 1_000;
+/** Works worked ahead on in one go; the rest follow right after. */
+const PREPARED_AT_ONCE = 8;
 
 type Ctx = QueryCtx | MutationCtx;
+
+/** When what a run worked from was read, so what they write meanwhile counts as new, and a mark of it. */
+const vRead = { readAt: v.optional(v.number()), mark: v.optional(v.string()) };
+const readTo = (now: number, readAt: number | undefined, mark: string | undefined) => ({ preparedAt: Math.min(readAt ?? now, now), ...(mark ? { preparedMark: mark.slice(0, 64) } : {}) });
 
 const setOf = (ctx: Ctx, artifactId: Id<"spectraArtifacts">, ownerAccountId: Id<"accounts">) =>
   ctx.db.query("suggestedEditSets").withIndex("by_artifact_owner", (q) => q.eq("artifactId", artifactId).eq("ownerAccountId", ownerAccountId)).unique();
@@ -65,8 +72,8 @@ async function recount(ctx: MutationCtx, setId: Id<"suggestedEditSets">, patch: 
 
 /** Puts changes in an artifact to wait. A newer one for the same part replaces the one there; one declined before isn't offered again. */
 export const offer = mutation({
-  args: { artifactId: v.id("spectraArtifacts"), source: suggestedSource, why: v.optional(v.string()), changes: v.array(v.object(suggestedChange)) },
-  handler: async (ctx, { artifactId, source, why, changes }) => {
+  args: { artifactId: v.id("spectraArtifacts"), source: suggestedSource, why: v.optional(v.string()), changes: v.array(v.object(suggestedChange)), ...vRead },
+  handler: async (ctx, { artifactId, source, why, changes, readAt, mark }) => {
     const { artifact } = await requireArtifactCapability(ctx, artifactId, "modify");
     const actor = await requireSpectraActor(ctx);
     if (!canSuggestIn(artifact.blueprintKey)) throw new Error("SUGGESTED_EDITS_UNAVAILABLE: Suggestions can't wait in this kind of artifact.");
@@ -94,7 +101,7 @@ export const offer = mutation({
       offered += 1;
       waiting.set(change.regionId, await ctx.db.insert("suggestedEdits", { ...change, why: change.why?.slice(0, 240), setId, ownerAccountId: actor.accountId, artifactId, order, status: "waiting", createdAt: now }));
     }
-    await recount(ctx, setId, { source, ...(offered ? { why: why?.trim().slice(0, 200) || undefined } : {}), ...(source === "prepared" ? { preparedAt: now } : {}) });
+    await recount(ctx, setId, { source, ...(offered ? { why: why?.trim().slice(0, 200) || undefined } : {}), ...(source === "prepared" ? readTo(now, readAt, mark) : {}) });
     return { offered, left: changes.length - offered };
   },
 });
@@ -112,7 +119,11 @@ export const settle = mutation({
       else await ctx.db.patch(id, { status: answer });
       sets.add(row.setId);
     }
-    for (const setId of sets) await recount(ctx, setId);
+    for (const setId of sets) {
+      const left = await recount(ctx, setId);
+      const set = left || answer !== "accepted" ? null : await ctx.db.get(setId);
+      if (set?.source === "prepared") await ctx.db.patch(setId, { preparedAt: Math.max(set.preparedAt ?? 0, Date.now() + ACCEPTED_LANDS_MS) });
+    }
   },
 });
 
@@ -125,43 +136,50 @@ async function beingWritten(ctx: QueryCtx, unit: Doc<"workUnits">) {
 }
 
 /**
- * The one artifact worth working ahead on now, with what its work is for: the
- * soonest due or last worked on, changed by the person since Spectra last
- * looked, and with nothing waiting in it already.
+ * What is worth working ahead on now, with what each work is for: every work
+ * whose artifact, sources or own record changed since Spectra last looked, and
+ * with nothing waiting in it already. The soonest due comes first.
  */
 export const toPrepare = query({
   args: { now: v.number() },
   handler: async (ctx, { now }) => {
     const actor = await requireSpectraActor(ctx);
+    const found = [];
+    const taken = new Set<string>();
     const units = (await ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", actor.accountId)).order("desc").take(30))
-      .filter((unit) => unit.schoolId === actor.schoolId && !unit.removedAt && !unit.fixture && unit.status === "active")
+      .filter((unit) => unit.schoolId === actor.schoolId && !unit.removedAt && !unit.fixture && !unit.code && unit.status === "active")
       .sort((a, b) => (a.dueDay ?? "9999").localeCompare(b.dueDay ?? "9999") || b.updatedAt - a.updatedAt);
-    for (const unit of units.slice(0, 8)) {
+    for (const unit of units) {
       const target = unit.next?.artifactId ?? unit.links.find((link) => link.role === "draft")?.artifactId ?? (await beingWritten(ctx, unit));
-      if (!target) continue;
+      if (!target || taken.has(target)) continue;
       const opened = await requireArtifactCapability(ctx, target, "modify").catch(() => null);
       if (!opened || opened.artifact.status !== "active" || !canSuggestIn(opened.artifact.blueprintKey)) continue;
       const daysLeft = unit.dueDay ? (Date.parse(`${unit.dueDay}T00:00:00Z`) - now) / DAY_MS : null;
       if (daysLeft !== null && daysLeft < -1) continue;
-      const touched = opened.artifact.updatedAt;
+      const sources = unit.links.filter((link) => link.artifactId !== target && (link.role === "criteria" || link.role === "evidence")).slice(0, 3);
+      const changed = await Promise.all(sources.map(async (link) => (await artifactSummaryFor(ctx, link.artifactId))?.updatedAt ?? 0));
+      const touched = Math.max(opened.artifact.updatedAt, unit.updatedAt, ...changed);
       if (now - touched > LATELY_MS && !(daysLeft !== null && daysLeft <= DUE_SOON_DAYS)) continue;
       const set = await setOf(ctx, target, actor.accountId);
       if (set?.waiting) continue;
-      if (set?.preparedAt && (touched <= set.preparedAt || now - set.preparedAt < PREPARE_EVERY_MS)) continue;
+      if (set?.preparedAt && touched <= set.preparedAt) continue;
+      taken.add(target);
+      if (found.length === PREPARED_AT_ONCE) return { works: found, more: true };
       const declined = set ? await ctx.db.query("suggestedEdits").withIndex("by_set_status", (q) => q.eq("setId", set._id).eq("status", "declined")).order("desc").take(8) : [];
-      return {
+      found.push({
         artifactId: target,
+        mark: set?.preparedMark,
         workUnitId: unit._id,
         work: { title: unit.title, goal: unit.goal, next: unit.next?.text, criteria: unit.criteria, decisions: unit.decisions, openQuestions: unit.openQuestions, dueDay: unit.dueDay, dueTime: unit.dueTime },
         /** What the work's own chat knows: the same knowledge, whoever is working for it. */
         heard: await heardIn(ctx, unit),
-        /** Nobody has thought of other ways to go on yet, so this look may. */
-        wantsWays: !unit.options?.length,
-        sources: unit.links.filter((link) => link.artifactId !== target && (link.role === "criteria" || link.role === "evidence")).slice(0, 3).map(({ artifactId, role }) => ({ artifactId, role })),
+        /** Nobody has thought of other ways to go on yet, so this look may. Never in a shared work: it has heard this person's own chat, and everybody reads those. */
+        wantsWays: !unit.options?.length && unit.sharedAt === undefined,
+        sources: sources.map(({ artifactId, role }) => ({ artifactId, role })),
         declined: declined.map((row) => (row.now || row.why || row.was || "").slice(0, 200)).filter(Boolean),
-      };
+      });
     }
-    return null;
+    return { works: found, more: false };
   },
 });
 
@@ -171,7 +189,7 @@ export const leaveWays = mutation({
   handler: async (ctx, { workUnitId, ways }) => {
     const actor = await requireSpectraActor(ctx);
     const unit = await ctx.db.get(workUnitId);
-    if (!unit || unit.ownerAccountId !== actor.accountId || unit.removedAt || unit.status !== "active" || unit.options?.length) return;
+    if (!unit || unit.ownerAccountId !== actor.accountId || unit.removedAt || unit.status !== "active" || unit.options?.length || unit.sharedAt !== undefined) return;
     const plain = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
     const options = ways.slice(0, 3).flatMap(({ text, why }) => (plain(text, 240) && plain(text, 240) !== unit.next?.text ? [{ text: plain(text, 240), ...(why && plain(why, 160) ? { why: plain(why, 160) } : {}) }] : []));
     if (options.length) await ctx.db.patch(unit._id, { options });
@@ -180,12 +198,12 @@ export const leaveWays = mutation({
 
 /** Spectra looked and had nothing worth offering: it doesn't look again until the person has changed something. */
 export const lookedOver = mutation({
-  args: { artifactId: v.id("spectraArtifacts") },
-  handler: async (ctx, { artifactId }) => {
+  args: { artifactId: v.id("spectraArtifacts"), ...vRead },
+  handler: async (ctx, { artifactId, readAt, mark }) => {
     const actor = await requireSpectraActor(ctx);
     const now = Date.now();
     const set = await setOf(ctx, artifactId, actor.accountId);
-    if (set) await ctx.db.patch(set._id, { preparedAt: now });
-    else await ctx.db.insert("suggestedEditSets", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, artifactId, waiting: 0, source: "prepared", preparedAt: now, updatedAt: now });
+    if (set) await ctx.db.patch(set._id, readTo(now, readAt, mark));
+    else await ctx.db.insert("suggestedEditSets", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, artifactId, waiting: 0, source: "prepared", ...readTo(now, readAt, mark), updatedAt: now });
   },
 });

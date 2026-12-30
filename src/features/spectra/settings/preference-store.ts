@@ -149,6 +149,22 @@ export function documentMotionLevel(
     : level;
 }
 
+let held = 0;
+/**
+ * Spectra has changed a setting and has yet to be seen pressing it: until then
+ * nothing here takes on what the account says now. Let go of, everything does.
+ */
+export function holdPreferences(): () => void {
+  held += 1;
+  let over = false;
+  return () => {
+    if (over) return;
+    over = true;
+    held -= 1;
+    if (!held) spectraBus.emit("settings.changedElsewhere", {});
+  };
+}
+
 // The preferences the page last took on; the same ones again change nothing.
 let appliedPreferences: SpectraPreferences | null = null;
 let appliedTheme: SpectraPreferences["appearance"]["theme"] | null = null;
@@ -231,6 +247,10 @@ export function useSpectraPreferences({
   /** The account's settings are the ones given out, not only here: until then the defaults would pass for its own. */
   const [caughtUp, setCaughtUp] = useState(false);
   const inflightWrites = useRef(0);
+  /** The account's last answer, also when it was not drawn because the screen said the same. */
+  const newestLayers = useRef<typeof remoteLayers>(undefined);
+  /** Goes up when what was held is let go of. */
+  const [released, setReleased] = useState(0);
   preferencesRef.current = preferences;
 
   const beginWrite = useCallback(() => {
@@ -298,6 +318,7 @@ export function useSpectraPreferences({
           const value = watch.localQueryResult();
           if (value === undefined) return;
           remoteGeneration.current = writes.generation;
+          newestLayers.current = value ?? undefined;
           const resolved = value === null ? null : resolveLayers(value);
           // What the account holds is what is on screen already: nothing to draw again.
           if (resolved && remoteSeen.current && samePreferences(resolved, preferencesRef.current)) confirmedRef.current = preferencesRef.current;
@@ -319,7 +340,11 @@ export function useSpectraPreferences({
     writes.refreshers.add(subscribe);
     subscribe();
     const stopIdle = subscribeIdleSurfaceRefresh(subscribe);
-    const stopElsewhere = spectraBus.on("settings.changedElsewhere", subscribe);
+    const stopElsewhere = spectraBus.on("settings.changedElsewhere", () => {
+      setRemoteLayers((current) => newestLayers.current ?? current);
+      setReleased((count) => count + 1);
+      subscribe();
+    });
     return () => {
       cancelled = true;
       writes.refreshers.delete(subscribe);
@@ -337,11 +362,12 @@ export function useSpectraPreferences({
   useEffect(() => {
     if (!resolvedRemote || !hydrated) return;
     setCaughtUp(true);
+    if (held) return;
     if (writes.pending > 0 || remoteGeneration.current !== writes.generation) return;
     confirmedRef.current = resolvedRemote;
     commitLocal(resolvedRemote);
     setSaveError(null);
-  }, [commitLocal, hydrated, resolvedRemote, writes]);
+  }, [commitLocal, hydrated, released, resolvedRemote, writes]);
 
   useEffect(() => {
     if (

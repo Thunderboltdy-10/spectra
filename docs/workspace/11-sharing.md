@@ -24,6 +24,9 @@ or a quiz, that each member opens, does, and hands in.
 - An optional message.
 - **Copy link**: a link that opens for the people it was shared with; "Anyone with the link" is a third choice under
   it.
+- **A space's public link** shows the works of whoever made the link. What somebody else put into the space was shared
+  with its people, so it shows only while its own owner has a public link for it too (`shownBySpaceLink`, `convex/authority.ts`).
+- **What is embedded** in an artifact isn't part of its public link: its place says "Embedded artifact", without its name.
 - **Send**.
 
 Sharing is Outward (07): when the AI shares, it shows an approval card naming who receives what.
@@ -52,6 +55,26 @@ Sharing is Outward (07): when the AI shares, it shows an approval card naming wh
   owner's Trash. No work is lost to someone else's delete.
 - The owner can change anyone's access, stop sharing with them, or **Give a copy and stop sharing** (each person gets
   their own copy, the sharing ends).
+
+### Folders and works
+
+A folder or a work is shared with people the way an artifact is: Share…, a name, *Can view* or *Can edit*. Nothing appears for them until they accept.
+
+- **A folder** shares everything in it, and in its folders, now and later. **A work** shares its page and its artifacts; every person
+  has their own chat about it, and nobody sees anyone else's.
+- **Keep private** keeps a single thing in it to its owner; **Share it here** gives it back. What an AI adds to a shared work, or
+  moves into a shared folder or space, is private until its person shares it: only a person's own hand shares.
+- **Someone who can edit** may put their own things in. They stay theirs: taking them out, leaving, or being removed takes them along.
+- **Only the owner** shares, stops sharing, finishes or deletes it. The others have **Leave**.
+- **What the others did** on a work's page lists changes since they last looked: the change, never the reason or the conversation.
+- **Kept on a computer.** Others can't reach it there, so what is shared goes online: at the first invitation, and
+  later as soon as it lands there, whoever or whatever put it there. It is noticed in one place (`convex/placeOnlineShared.ts`), and the
+  computer that holds it sends it by itself with no page open, or once it is on again. One made inside a shared folder starts online.
+  One that is open goes 15 seconds after the last touch. Until then the place says which things are waiting. What is kept private there
+  stays on the computer.
+- **Access is worked out when it is asked for** (`convex/placeAccess.ts`), never written on each item. A thing moved out is no longer
+  shared, and removing someone ends what they have open at once.
+- Public links are for single artifacts, not for folders or works.
 
 ### Adding something shared to your Library
 

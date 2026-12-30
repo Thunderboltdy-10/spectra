@@ -32,7 +32,7 @@ vi.mock("@/components/keyboard-shortcuts", () => ({ KeyboardShortcutsRegistrar: 
 vi.mock("@/features/spectra/components/universal-kbar-mount", () => ({ UniversalKBarMount: () => null }));
 vi.mock("@/features/spectra/components/viewport-readiness-mount", () => ({ ViewportReadinessMount: () => null }));
 vi.mock("@/features/spectra/components/route-side-panel-host", () => ({ RouteSidePanelHost: () => null }));
-vi.mock("@/features/spectra/components/viewport-reference-picker", () => ({ ViewportReferencePicker: () => null }));
+vi.mock("@/features/spectra/components/embed-elsewhere", () => ({ EmbedElsewhereMount: () => null }));
 vi.mock("@/features/spectra/island/island-host", () => ({ IslandHost: () => null }));
 vi.mock("@/features/spectra/bridge/product-offline-banner", () => ({ ProductOfflineBanner: () => null, OfflineMark: () => null }));
 vi.mock("@/features/spectra/collaboration/app-choreography-host", () => ({ AppChoreographyMount: () => null }));

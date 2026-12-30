@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { sealTokens } from "@/lib/connectors/crypto";
 import { exchangeNotionCode } from "@/lib/connectors/notion/api";
-import { answerSignIn, grantFailure, keepGrant, readSignIn } from "@/lib/connectors/sign-in";
+import { answerSignIn, grantFailure, keepGrant, notTheirs, readSignIn } from "@/lib/connectors/sign-in";
 
 /**
  * Notion's answer: the code becomes an encrypted token pair, saved as one
@@ -14,6 +14,8 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const end = await readSignIn(request, "notion");
   if (!end) return answerSignIn(request, "notion", null, "expired");
+  const turnedAway = params.get("code") ? await notTheirs(request, end) : null;
+  if (turnedAway) return turnedAway;
   if (params.get("error") || !params.get("code")) return answerSignIn(request, "notion", end, "cancelled");
   try {
     const grant = await exchangeNotionCode(params.get("code")!, `${request.nextUrl.origin}/api/spectra/connectors/notion/callback`);

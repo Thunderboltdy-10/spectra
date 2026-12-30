@@ -11,6 +11,7 @@ import {
   type CodeFile,
   type CodeRuntime,
 } from "../../../code/model";
+import { SlowExpressionError, testedWithin } from "@/lib/timed-regexp";
 import { resolveRanges, spliceRanges } from "./locate";
 import { AuthoringError, type IdFactory, defaultIdFactory, truncate } from "./shared";
 
@@ -175,14 +176,14 @@ function numbered(source: string, from = 1, to?: number) {
 /** The lines with a text, as a search across a project gives them. */
 function foundLines(files: CodeFile[], find: string, max: number) {
   const pattern = /^\/(.+)\/([a-z]*)$/.exec(find);
-  let matches: (line: string) => boolean;
+  const all = files.flatMap((file) => file.source.split("\n").map((line, index) => ({ line: line.slice(0, 2_000), at: `${file.path}:${index + 1}` })));
+  let matched: boolean[];
   try {
-    const test = pattern ? new RegExp(pattern[1]!, pattern[2]!.replace(/[gy]/g, "")) : null;
-    matches = (line) => (test ? test.test(line) : line.toLowerCase().includes(find.toLowerCase()));
-  } catch {
-    throw new AuthoringError(`find: ${find} is not a valid regular expression.`);
+    matched = pattern ? testedWithin(pattern[1]!, pattern[2]!, all.map(({ line }) => line)) : all.map(({ line }) => line.toLowerCase().includes(find.toLowerCase()));
+  } catch (error) {
+    throw new AuthoringError(error instanceof SlowExpressionError ? `find: ${error.message}` : `find: ${find} is not a valid regular expression.`);
   }
-  const lines = files.flatMap((file) => file.source.split("\n").flatMap((line, index) => (matches(line.slice(0, 2_000)) ? [`${file.path}:${index + 1}  ${line.trim().slice(0, 240)}`] : [])));
+  const lines = all.flatMap(({ line, at }, index) => (matched[index] ? [`${at}  ${line.trim().slice(0, 240)}`] : []));
   return lines.length ? truncate(lines.join("\n"), max) : `Nothing has "${find}".`;
 }
 

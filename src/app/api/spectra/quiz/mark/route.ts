@@ -49,6 +49,7 @@ export async function POST(request: Request) {
       reasoning: "low",
       maxTokens: Math.min(6_000, 500 + input.questions.length * 450),
       title: "Spectra quiz marking",
+      job: "answer",
     }));
     const spent = turnTokens(turn.usage);
     const marks = parseMarks(turn.text, input.questions);

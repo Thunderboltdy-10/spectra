@@ -18,7 +18,11 @@ describe("skills as folders", () => {
   it("has a craft skill for every artifact type plus design, frontend-design, teaching and research", () => {
     const names = SKILL_INDEX.map((entry) => entry.name);
     // A retired timetable keeps its format only so old ones can be read.
-    for (const type of Object.keys(AUTHORING_FORMATS).filter((key) => key !== "timetable")) expect(names).toContain(type);
+    for (const type of Object.keys(AUTHORING_FORMATS).filter((key) => key !== "timetable" && key !== "code")) expect(names).toContain(type);
+    // What is stored as code is a visual to people; "code" is about projects in a folder.
+    expect(loadSkillText("visual")).toMatch(/## Authoring format/);
+    // Without the Code page nobody is told about projects.
+    expect(names).not.toContain("code");
     for (const name of ["spectra-design", "frontend-design", "teaching", "research"]) expect(names).toContain(name);
   });
 

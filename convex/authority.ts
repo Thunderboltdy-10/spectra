@@ -5,14 +5,20 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   bumpPolicyVersion,
+  bumpShareable,
   capabilitiesForLevel,
   evaluateAccess,
   evaluateAccessForActor,
   evaluateArtifactAccessForActor,
   getVerifiedViewerDomain,
+  isPlace,
   loadResource,
+  loadShareable,
   requireCapability,
+  requireSharing,
+  type ShareableType,
 } from "./authorityShared";
+import { joinPlace, leavePlace, markShared, settleShared } from "./placeMembers";
 import {
   getActiveMembership,
   getActorForAccountId,
@@ -35,12 +41,15 @@ import {
   projectQuizContentForLearner,
   projectTimetableSharedContent,
 } from "./quizPrivacy";
+import { withoutEmbedded } from "../shared/text-embeds";
 
 const resourceType = v.union(
   v.literal("workspace"),
   v.literal("artifact"),
   v.literal("agent"),
 );
+/** What people are invited to: a folder and a work too, which have no public link. */
+const shareableType = v.union(...resourceType.members, v.literal("folder"), v.literal("work"));
 const level = v.union(v.literal("read"), v.literal("modify"));
 
 type PublicLinkViewerDecision =
@@ -85,6 +94,32 @@ async function publicLinkCreatorStillPublishes(
 }
 
 /**
+ * Whether a space's link may show this work. It shows what the link's maker owns. What somebody else put into the
+ * space was shared with its people, not with everybody: it shows only while its own owner has it public too.
+ */
+async function shownBySpaceLink(ctx: QueryCtx, link: Doc<"publicLinks">, artifact: Pick<Doc<"spectraArtifacts">, "_id" | "ownerAccountId" | "schoolId">) {
+  if (artifact.ownerAccountId === link.createdByAccountId) return true;
+  const own = await ctx.db
+    .query("publicLinks")
+    .withIndex("by_resource", (q) => q.eq("resourceType", "artifact").eq("resourceId", artifact._id))
+    .collect();
+  const now = Date.now();
+  const open = own.find(
+    (each) =>
+      each.createdByAccountId === artifact.ownerAccountId &&
+      !each.revokedAt &&
+      (!each.expiresAt || each.expiresAt > now) &&
+      (!each.domainRestriction || each.domainRestriction === link.domainRestriction),
+  );
+  if (!open) return false;
+  const policy = await ctx.db
+    .query("resourcePolicies")
+    .withIndex("by_resource", (q) => q.eq("resourceType", "artifact").eq("resourceId", artifact._id))
+    .unique();
+  return Boolean(policy?.publicEnabled) && (await publicLinkCreatorStillPublishes(ctx, open, artifact.schoolId));
+}
+
+/**
  * What a public view shows now, as a short tag worked out without reading the
  * body of any work: an open page asks again every few minutes, and is only
  * sent the whole work when this moved. Null when the view is gone.
@@ -101,6 +136,7 @@ async function publicViewTag(ctx: QueryCtx, link: Doc<"publicLinks">, policyVers
       const id = ctx.db.normalizeId("spectraArtifacts", source);
       const card = id ? await artifactCard(ctx, id) : null;
       if (!id || !card) return null;
+      if (workspace && !(await shownBySpaceLink(ctx, link, { _id: id, ownerAccountId: card.ownerAccountId, schoolId: card.schoolId }))) return null;
       const build = card.blueprintKey === "code" ? await publishedBuild(ctx, id) : null;
       const facts = await artifactRevisionFactsFor(ctx, id);
       return { schoolId: card.schoolId, says: [id, card.status, card.schoolId, card.title, card.updatedAt, facts?.contentHash, build?._id] };
@@ -171,7 +207,7 @@ export const access = query({
 
 export const invite = mutation({
   args: {
-    resourceType,
+    resourceType: shareableType,
     resourceId: v.string(),
     inviteeAccountId: v.id("accounts"),
     level,
@@ -180,13 +216,8 @@ export const invite = mutation({
     requestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const decision = await requireCapability(
-      ctx,
-      args.resourceType,
-      args.resourceId,
-      "share",
-    );
-    return sendShareInvitation(ctx, decision.actor, args);
+    const actor = await requireSharing(ctx, args.resourceType, args.resourceId);
+    return sendShareInvitation(ctx, actor, args);
   },
 });
 
@@ -199,7 +230,7 @@ export async function sendShareInvitation(
   ctx: MutationCtx,
   actor: AuthenticatedActor,
   args: {
-    resourceType: "workspace" | "artifact" | "agent";
+    resourceType: ShareableType;
     resourceId: string;
     inviteeAccountId: Id<"accounts">;
     level: "read" | "modify";
@@ -208,8 +239,8 @@ export async function sendShareInvitation(
     requestId?: string;
   },
 ) {
-  const loaded = await loadResource(ctx, args.resourceType, args.resourceId);
-  if (!loaded)
+  const loaded = await loadShareable(ctx, args.resourceType, args.resourceId);
+  if (!loaded || (isPlace(args.resourceType) && loaded.lifecycle === "deleted"))
     throw new Error("RESOURCE_NOT_FOUND: The resource does not exist.");
   const invitee = await ctx.db.get(args.inviteeAccountId);
   const membership = invitee
@@ -279,6 +310,7 @@ export async function sendShareInvitation(
       updatedAt: now,
     });
   }
+  if (isPlace(args.resourceType)) await markShared(ctx, args.resourceType, args.resourceId);
   await writeAuditEvent(ctx, {
     actorAccountId: actor.accountId,
     schoolId: loaded.schoolId,
@@ -316,10 +348,10 @@ export async function loadIncomingShareInvitations(
       )
       .map(async (invitation) => {
         const [resource, inviter] = await Promise.all([
-          loadResource(ctx, invitation.resourceType, invitation.resourceId),
+          loadShareable(ctx, invitation.resourceType, invitation.resourceId),
           ctx.db.get(invitation.inviterAccountId),
         ]);
-        if (!resource || resource.schoolId !== actor.schoolId) return null;
+        if (!resource || resource.schoolId !== actor.schoolId || resource.lifecycle === "deleted") return null;
         return {
           invitationId: invitation._id,
           resourceType: invitation.resourceType,
@@ -336,11 +368,8 @@ export async function loadIncomingShareInvitations(
               }
             : null,
           resource: {
-            title: resource.resource.title,
-            typeKey:
-              "blueprintKey" in resource.resource
-                ? resource.resource.blueprintKey
-                : "workspace",
+            title: resource.title,
+            typeKey: resource.typeKey,
           },
         };
       }),
@@ -364,13 +393,17 @@ export const listIncomingInvitations = query({
 async function placeAcceptedShare(
   ctx: MutationCtx,
   actor: NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>,
-  resourceType: "workspace" | "artifact" | "agent",
+  resourceType: ShareableType,
   resourceId: string,
   title: string,
 ) {
   if (resourceType === "workspace") {
     const workspaceId = ctx.db.normalizeId("spectraWorkspaces", resourceId);
     return workspaceId ? placeSharedWorkspace(ctx, actor, workspaceId) : null;
+  }
+  if (isPlace(resourceType)) {
+    await joinPlace(ctx, actor.accountId, resourceType, resourceId);
+    return null;
   }
   await placeSourceNode(ctx, {
     accountId: actor.accountId,
@@ -411,12 +444,12 @@ export const acceptShareInvitation = mutation({
         "SHARING_INVITATION_EXPIRED: Ask the owner to invite you again.",
       );
     }
-    const loaded = await loadResource(
+    const loaded = await loadShareable(
       ctx,
       invitation.resourceType,
       invitation.resourceId,
     );
-    if (!loaded || loaded.schoolId !== actor.schoolId)
+    if (!loaded || loaded.schoolId !== actor.schoolId || (isPlace(invitation.resourceType) && loaded.lifecycle === "deleted"))
       throw new Error(
         "SHARING_RESOURCE_UNAVAILABLE: The shared item is no longer available.",
       );
@@ -426,7 +459,7 @@ export const acceptShareInvitation = mutation({
         actor,
         invitation.resourceType,
         invitation.resourceId,
-        loaded.resource.title,
+        loaded.title,
       );
       return {
         linkedInto,
@@ -468,9 +501,9 @@ export const acceptShareInvitation = mutation({
       actor,
       invitation.resourceType,
       invitation.resourceId,
-      loaded.resource.title,
+      loaded.title,
     );
-    const policyVersion = await bumpPolicyVersion(
+    const policyVersion = await bumpShareable(
       ctx,
       invitation.resourceType,
       invitation.resourceId,
@@ -543,12 +576,7 @@ export const changeAcceptedLevel = mutation({
       throw new Error(
         "SHARING_COLLABORATOR_UNAVAILABLE: This collaborator has not accepted access.",
       );
-    const decision = await requireCapability(
-      ctx,
-      invitation.resourceType,
-      invitation.resourceId,
-      "share",
-    );
+    const actor = await requireSharing(ctx, invitation.resourceType, invitation.resourceId);
     const grant = await ctx.db.get(invitation.grantId);
     if (!grant || grant.revokedAt)
       throw new Error(
@@ -561,20 +589,20 @@ export const changeAcceptedLevel = mutation({
       updatedAt: now,
     });
     await ctx.db.patch(invitation._id, { level: args.level, updatedAt: now });
-    const loaded = await loadResource(
+    const loaded = await loadShareable(
       ctx,
       invitation.resourceType,
       invitation.resourceId,
     );
-    const policyVersion = await bumpPolicyVersion(
+    const policyVersion = await bumpShareable(
       ctx,
       invitation.resourceType,
       invitation.resourceId,
       loaded?.schoolId,
-      decision.actor.accountId,
+      actor.accountId,
     );
     await writeAuditEvent(ctx, {
-      actorAccountId: decision.actor.accountId,
+      actorAccountId: actor.accountId,
       schoolId: loaded?.schoolId,
       action: "authority.collaborator.level_changed",
       targetType: invitation.resourceType,
@@ -594,18 +622,13 @@ export const changeAcceptedLevel = mutation({
 
 export const revoke = mutation({
   args: {
-    resourceType,
+    resourceType: shareableType,
     resourceId: v.string(),
     grantId: v.id("accessGrants"),
     requestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const decision = await requireCapability(
-      ctx,
-      args.resourceType,
-      args.resourceId,
-      "share",
-    );
+    const actor = await requireSharing(ctx, args.resourceType, args.resourceId);
     const grant = await ctx.db.get(args.grantId);
     if (
       !grant ||
@@ -644,6 +667,8 @@ export const revoke = mutation({
             }),
           ),
       );
+      if (isPlace(args.resourceType)) await leavePlace(ctx, inviteeAccountId, args.resourceType, args.resourceId);
+      if (args.resourceType === "workspace") await leavePlace(ctx, inviteeAccountId, "space", args.resourceId);
       if (args.resourceType === "artifact" || args.resourceType === "agent") {
         const artifactId = ctx.db.normalizeId(
           "spectraArtifacts",
@@ -661,16 +686,16 @@ export const revoke = mutation({
         }
       }
     }
-    const loaded = await loadResource(ctx, args.resourceType, args.resourceId);
-    const policyVersion = await bumpPolicyVersion(
+    const loaded = await loadShareable(ctx, args.resourceType, args.resourceId);
+    const policyVersion = await bumpShareable(
       ctx,
       args.resourceType,
       args.resourceId,
       loaded?.schoolId,
-      decision.actor.accountId,
+      actor.accountId,
     );
     await writeAuditEvent(ctx, {
-      actorAccountId: decision.actor.accountId,
+      actorAccountId: actor.accountId,
       schoolId: loaded?.schoolId,
       action: "authority.grant.revoked",
       targetType: args.resourceType,
@@ -694,20 +719,16 @@ export const revokePendingInvitation = mutation({
       throw new Error(
         "SHARING_INVITATION_UNAVAILABLE: This invitation is no longer pending.",
       );
-    const decision = await requireCapability(
-      ctx,
-      invitation.resourceType,
-      invitation.resourceId,
-      "share",
-    );
+    const actor = await requireSharing(ctx, invitation.resourceType, invitation.resourceId);
     const now = Date.now();
     await ctx.db.patch(invitation._id, {
       status: "revoked",
       revokedAt: now,
       updatedAt: now,
     });
+    if (isPlace(invitation.resourceType)) await settleShared(ctx, invitation.resourceType, invitation.resourceId);
     await writeAuditEvent(ctx, {
-      actorAccountId: decision.actor.accountId,
+      actorAccountId: actor.accountId,
       schoolId: invitation.schoolId,
       action: "authority.invitation.revoked",
       targetType: invitation.resourceType,
@@ -724,9 +745,9 @@ export const revokePendingInvitation = mutation({
 });
 
 export const shareState = query({
-  args: { resourceType, resourceId: v.string() },
+  args: { resourceType: shareableType, resourceId: v.string() },
   handler: async (ctx, args) => {
-    await requireCapability(ctx, args.resourceType, args.resourceId, "share");
+    await requireSharing(ctx, args.resourceType, args.resourceId);
     const now = Date.now();
     const invitations = await ctx.db
       .query("shareInvitations")
@@ -1394,17 +1415,18 @@ export const publicProjection = query({
                 return null;
               const projectsAccess = sharesWithWorkspace(placement);
               if (!projectsAccess) return null;
+              if (!(await shownBySpaceLink(ctx, link, artifact))) return null;
               return {
                 artifactId: artifact._id,
                 title: artifact.title,
                 summary: artifact.summary,
                 blueprintKey: artifact.blueprintKey,
-                content:
+                content: withoutEmbedded(
                   artifact.blueprintKey === "quiz"
                     ? projectQuizContentForLearner(artifact.content)
                     : artifact.blueprintKey === "timetable"
                       ? projectTimetableSharedContent(artifact.content)
-                      : artifact.content,
+                      : artifact.content),
                 runtimeBuild: await publicRuntimeBuild(ctx, artifact),
                 updatedAt: artifact.updatedAt,
               };
@@ -1450,12 +1472,12 @@ export const publicProjection = query({
         title: artifact.title,
         summary: artifact.summary,
         blueprintKey: artifact.blueprintKey,
-        content:
+        content: withoutEmbedded(
           artifact.blueprintKey === "quiz"
             ? projectQuizContentForLearner(artifact.content)
             : artifact.blueprintKey === "timetable"
               ? projectTimetableSharedContent(artifact.content)
-              : artifact.content,
+              : artifact.content),
         runtimeBuild: await publicRuntimeBuild(ctx, artifact),
         updatedAt: artifact.updatedAt,
       },

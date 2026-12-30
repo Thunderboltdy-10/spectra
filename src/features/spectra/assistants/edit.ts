@@ -1,7 +1,7 @@
 import "server-only";
 import { convexMutation } from "@/lib/convex-server";
 import { ConvexHarnessBackend } from "@/app/api/spectra/run/harness/convex-backend";
-import { documentRegions, editRegion, placePicture, showsPicture, writtenRegions, type Picture, type Region, type RegionEdit, type RegionEditResult } from "./regions";
+import { documentRegions, editRegion, writtenRegions, type Region, type RegionEdit, type RegionEditResult } from "./regions";
 import { PASSAGE_CHANGED } from "@/features/spectra/operations/passage-edit";
 import { sha256 } from "./tokens";
 
@@ -47,16 +47,6 @@ export function editDocument({ edit, ...asked }: Asked & { edit: RegionEdit }): 
     saved: replaces ? "Rewrote a passage" : "Added a passage",
     putBack: (content) => replaces && documentRegions(content).find(({ region }) => region === edit.region)?.base === edit.base,
     write: (content) => editRegion(content, edit),
-  });
-}
-
-export function addPicture({ picture, region, caption, ...asked }: Asked & { picture: Picture; region?: string; caption?: string }): Promise<EditOutcome> {
-  return changeDocument(asked, {
-    asks: ["picture", picture.assetId, region, caption],
-    instruction: `Add a picture from ${asked.assistantName}`,
-    saved: "Added a picture",
-    putBack: (content) => !showsPicture(content, picture.assetId),
-    write: (content) => placePicture(content, picture, { region, caption }),
   });
 }
 

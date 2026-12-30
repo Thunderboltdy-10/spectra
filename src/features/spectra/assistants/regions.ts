@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { documentChunks, documentFromMarkdown } from "@/features/spectra/ai/harness/authoring/document";
 import { KEEP_MARKER } from "@/features/spectra/ai/harness/authoring/markdown";
-import { applyPassageEdit, passageEditSchema, type PassageEdit } from "@/features/spectra/operations/passage-edit";
+import { passageEditSchema, type PassageEdit } from "@/features/spectra/operations/passage-edit";
 
 /*
  * A document as an outside assistant sees it: its blocks, each with the id
@@ -84,22 +84,4 @@ export function editRegion(content: unknown, edit: RegionEdit): RegionEditResult
   const written = ((next.tiptap as { content: unknown[] }).content).slice(edit.how === "replace" ? index : index + 1);
   const passage = passageEditSchema.parse({ block: edit.region, was: node, how: edit.how, blocks: written.slice(0, written.length - (chunks.length - index - 1)) });
   return { ok: true, content: next, regions, passage };
-}
-
-export type Picture = { src: string; assetId: string; mediaType: string; widthEmu: number; heightEmu: number; alt: string };
-
-/** Whether a document still shows a picture. */
-export const showsPicture = (content: unknown, assetId: string) => JSON.stringify(documentChunks(content).map(({ node }) => node)).includes(JSON.stringify(assetId));
-
-/** A picture below a block, or at the end. An empty document's one blank line becomes the picture. */
-export function placePicture(content: unknown, picture: Picture, { region, caption }: { region?: string; caption?: string }): RegionEditResult {
-  const chunks = documentChunks(content);
-  const index = region ? chunks.findIndex((chunk) => chunk.id === region) : chunks.length - 1;
-  const at = chunks[index];
-  if (!at) return { ok: false, reason: "missing" };
-  const paragraph = (inline: object) => ({ type: "paragraph", attrs: { blockId: randomUUID() }, content: [inline] });
-  const blocks = [paragraph({ type: "image", attrs: picture }), ...(caption ? [paragraph({ type: "text", text: caption })] : [])];
-  const blank = chunks.length === 1 && at.node.type === "paragraph" && !at.node.content?.length;
-  const passage = passageEditSchema.parse({ block: at.id, was: at.node, how: blank ? "replace" : "insert_after", blocks });
-  return { ok: true, content: applyPassageEdit(content, passage), regions: blocks.map(({ attrs }) => attrs.blockId), passage };
 }

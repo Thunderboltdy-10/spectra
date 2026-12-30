@@ -20,6 +20,9 @@ import { BridgeInstallSteps } from "../devices/bridge-install-steps";
 import { devicePairing } from "../devices/pairing";
 import { PairingPanel } from "../devices/pairing-panel";
 import { sealedBrowser } from "../devices/this-mac";
+import { AnswerPair } from "../questions/answer-pair";
+import { ConfirmFull } from "../settings/ui/profile-choice";
+import { PROFILES, PROFILE_WORDS, type Profile } from "../../../../shared/permissions";
 import { BRIEF_TIMES, DESKTOP_COMING, DESKTOP_ON, NO_BRIEF, SKIP_MEANS, clockLabel, namesOf, type SetupAnswer, type SetupContext, type SetupOption } from "./setup-script";
 
 /*
@@ -65,11 +68,23 @@ export function NotNow({ label, means, onSkip }: { label: string; means: string;
       </Button>
     );
   return (
-    <div className="setup-skip" role="status">
-      <p>{means}</p>
+    <div className="setup-skip">
+      <p role="status">{means}</p>
       <Button variant="secondary" size="sm" autoFocus onClick={onSkip}>
-        Carry on without
+        Continue without
       </Button>
+    </div>
+  );
+}
+
+/** Yes or not now, as one pair. With `means`, the no first says what that is, and the same place then goes on without. */
+export function YesOrNot({ yes, onYes, no = "Not now", means, busy, onNo }: { yes: string; onYes: () => void; no?: string; means?: string; busy?: boolean; onNo: () => void }) {
+  const [asked, setAsked] = useState(false);
+  const told = Boolean(means) && asked;
+  return (
+    <div className={means ? "setup-skip" : undefined}>
+      {told ? <p role="status">{means}</p> : null}
+      <AnswerPair className="setup-pair" busy={busy} yes={{ label: yes, onPress: onYes }} no={{ label: told ? "Continue without" : no, onPress: means && !told ? () => setAsked(true) : onNo }} />
     </div>
   );
 }
@@ -86,6 +101,42 @@ export function MakeThem({ checked, onChange, about, off = "I'll suggest them on
       </span>
       <Switch checked={checked} onCheckedChange={onChange} aria-label="Set it all up for me" />
     </label>
+  );
+}
+
+/* ── What an AI may do ──────────────────────────────────────────────── */
+
+/** The three profiles, one of them chosen already: this confirms it, or takes another. */
+export function YourPermissions({ now, busy, onAnswer }: { now: Profile; busy: boolean; onAnswer: Answer }) {
+  const [chosen, setChosen] = useState(now);
+  const [asking, setAsking] = useState(false);
+  const say = () => onAnswer({ value: chosen, label: PROFILE_WORDS[chosen].label });
+  return (
+    <>
+      <div className="setup-options" role="radiogroup" aria-label="How freely an AI works for you">
+        {PROFILES.map((profile, at) => {
+          const words = PROFILE_WORDS[profile];
+          return (
+            <label key={profile} className="setup-option" style={{ "--at": at } as CSSProperties} data-chosen={chosen === profile || undefined}>
+              <input type="radio" name="setup-permissions" className="sr-only" checked={chosen === profile} disabled={busy} onChange={() => setChosen(profile)} />
+              <span className="setup-option-label">
+                {words.label}
+                {profile === "balanced" ? <span className="setup-option-best">Recommended</span> : null}
+              </span>
+              <span className="setup-option-about">{words.goes}.</span>
+              <span className="setup-option-about">{words.asks}.</span>
+            </label>
+          );
+        })}
+      </div>
+      <Foot>
+        <Button variant="ghost" size="sm" className="setup-go" disabled={busy} onClick={() => (chosen === "full" ? setAsking(true) : say())}>
+          Go with {PROFILE_WORDS[chosen].label}
+        </Button>
+        <span className="setup-foot-note">Settings has a switch for each kind of thing.</span>
+      </Foot>
+      <ConfirmFull open={asking} onCancel={() => setAsking(false)} onConfirm={say} />
+    </>
   );
 }
 
@@ -170,22 +221,20 @@ export function NewWorkspaces({ busy, onAnswer }: { busy: boolean; onAnswer: Ans
       </div>
       <Foot>
         {picked.length || name.trim() ? (
-          <Button
-            variant="primary"
-            size="sm"
-            className="setup-go"
-            disabled={busy}
-            onClick={() => {
+          <YesOrNot
+            yes={picked.length + (name.trim() ? 1 : 0) === 1 ? "Make it" : "Make them"}
+            busy={busy}
+            onYes={() => {
               const names = namesOf([...picked, name].join(","));
-              onAnswer({ value: names.join(", "), label: names.join(", ") });
+              onAnswer({ value: names.join(", "), label: names.join(", "), names });
             }}
-          >
-            {picked.length + (name.trim() ? 1 : 0) === 1 ? "Make it" : "Make them"}
+            onNo={() => onAnswer({ value: "", label: "Not now" })}
+          />
+        ) : (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAnswer({ value: "", label: "Not now" })}>
+            Not now
           </Button>
-        ) : null}
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAnswer({ value: "", label: "Not now" })}>
-          Not now
-        </Button>
+        )}
       </Foot>
     </>
   );
@@ -193,7 +242,7 @@ export function NewWorkspaces({ busy, onAnswer }: { busy: boolean; onAnswer: Ans
 
 /* ── Classes ────────────────────────────────────────────────────────── */
 
-export function YourClasses({ phase, onChosen }: { phase: string | undefined; onChosen: (choice: ClassShelfAnswer | null, make: boolean) => void }) {
+export function YourClasses({ phase, onChosen }: { phase: string | undefined; onChosen: (choice: ClassShelfAnswer | null, make: boolean, names?: string[]) => void }) {
   const [slow, setSlow] = useState(false);
   const [make, setMake] = useState(true);
   const listing = phase === "loading_classes";
@@ -206,7 +255,7 @@ export function YourClasses({ phase, onChosen }: { phase: string | undefined; on
     return (
       <>
         <MakeThem checked={make} onChange={setMake} about="Your classes become spaces, and the tasks worth it become works." off="Your classes become spaces. I'll suggest the works on Home, and you add the ones you want." />
-        <ClassShelfChoice active saveChoice={false} selectionConfirmed={phase === "ready" || phase === "syncing"} onCompleted={(choice) => onChosen(choice, make)} />
+        <ClassShelfChoice active saveChoice={false} selectionConfirmed={phase === "ready" || phase === "syncing"} onCompleted={(choice, names) => onChosen(choice, make, names)} />
       </>
     );
   return (
@@ -219,7 +268,7 @@ export function YourClasses({ phase, onChosen }: { phase: string | undefined; on
         <Foot>
           <span className="setup-foot-note">It&apos;s taking a while. School asks again when they are here.</span>
           <Button variant="secondary" size="sm" onClick={() => onChosen(null, make)}>
-            Carry on
+            Continue
           </Button>
         </Foot>
       ) : null}
@@ -271,7 +320,7 @@ export function YourAccounts({ onAnswer }: { onAnswer: Answer }) {
       <Foot>
         {connected.length ? (
           <Button variant="primary" size="sm" className="setup-go" onClick={() => onAnswer({ value: connected.map((account) => account.provider).join(","), label: connected.map((account) => account.name).join(", ") })}>
-            Carry on
+            Continue
           </Button>
         ) : (
           <NotNow label="None for now" means={SKIP_MEANS.accounts} onSkip={() => onAnswer({ value: "", label: "None for now" })} />
@@ -307,6 +356,7 @@ export function DesktopApp({ context, platform, late = false, onAnswer }: { cont
   const connecting = state.phase !== "idle" && state.phase !== "paired";
   // "Yes, get it" is the only yes: not on this computer yet, it starts downloading by itself, once.
   const download = useRef<HTMLAnchorElement>(null);
+  const forMac = useRef<HTMLAnchorElement>(null);
   const asked = useRef(false);
   const fetching = state.phase === "download" ? state.url : null;
   useEffect(() => {
@@ -314,6 +364,11 @@ export function DesktopApp({ context, platform, late = false, onAnswer }: { cont
     asked.current = false;
     download.current?.click();
   }, [fetching]);
+  const later = () => onAnswer({ value: "later", label: "Ask me later" });
+  const without = () => {
+    pairing.cancel();
+    onAnswer({ value: "", label: "Not now" });
+  };
   const connect = () => {
     setBridgeRemovedHere(false);
     asked.current = true;
@@ -329,7 +384,7 @@ export function DesktopApp({ context, platform, late = false, onAnswer }: { cont
         </p>
         <Foot>
           <Button variant="primary" size="sm" className="setup-go" onClick={() => onAnswer({ value: DESKTOP_ON, label: "It's on" })}>
-            Carry on
+            Continue
           </Button>
         </Foot>
       </>
@@ -358,22 +413,17 @@ export function DesktopApp({ context, platform, late = false, onAnswer }: { cont
       ) : null}
       <Foot>
         {connecting ? (
-          late ? null : (
-            <Button variant="primary" size="sm" className="setup-go" onClick={() => onAnswer({ value: DESKTOP_COMING, label: "It's on its way" })}>
-              Carry on meanwhile
-            </Button>
-          )
-        ) : safari && !inApp ? (
-          <Button asChild variant="primary" size="sm" className="setup-go">
-            <a href={bridgeDownloadUrl(platform) ?? "#"} rel="noopener">
-              Download for Mac
-            </a>
+          <Button variant="primary" size="sm" className="setup-go" onClick={late ? later : () => onAnswer({ value: DESKTOP_COMING, label: "It's on its way" })}>
+            {late ? "Ask me later" : "Continue meanwhile"}
           </Button>
         ) : (
-          <Button variant="primary" size="sm" className="setup-go" onClick={connect}>
-            {inApp || available === "not-connected" ? "Connect it" : "Yes, get it"}
-          </Button>
+          <YesOrNot
+            yes={safari && !inApp ? "Download for Mac" : inApp || available === "not-connected" ? "Connect it" : "Yes, get it"}
+            onYes={safari && !inApp ? () => forMac.current?.click() : connect}
+            {...(late ? { no: "Ask me later", onNo: later } : { means: SKIP_MEANS.desktop(context), onNo: without })}
+          />
         )}
+        {safari && !inApp ? <a ref={forMac} hidden href={bridgeDownloadUrl(platform) ?? "#"} rel="noopener" /> : null}
         {fetching ? (
           <Button asChild variant="ghost" size="sm">
             <a ref={download} href={fetching} rel="noopener">
@@ -381,20 +431,6 @@ export function DesktopApp({ context, platform, late = false, onAnswer }: { cont
             </a>
           </Button>
         ) : null}
-        {late ? (
-          <Button variant="ghost" size="sm" onClick={() => onAnswer({ value: "later", label: "Ask me later" })}>
-            Ask me later
-          </Button>
-        ) : connecting ? null : (
-          <NotNow
-            label="Not now"
-            means={SKIP_MEANS.desktop(context)}
-            onSkip={() => {
-              pairing.cancel();
-              onAnswer({ value: "", label: "Not now" });
-            }}
-          />
-        )}
       </Foot>
     </>
   );

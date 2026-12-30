@@ -234,7 +234,7 @@ export function googleClient(connection: GoogleConnection) {
     return tokens.accessToken;
   }
 
-  async function request<T>(method: Method, url: string, body?: unknown, options: { raw?: boolean } = {}): Promise<T> {
+  async function request<T>(method: Method, url: string, body?: unknown, options: { raw?: boolean; headers?: Record<string, string> } = {}): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       await pace.turn(connection._id);
       const token = await accessToken();
@@ -246,6 +246,7 @@ export function googleClient(connection: GoogleConnection) {
             authorization: `Bearer ${token}`,
             accept: "application/json",
             ...(body === undefined ? {} : { "content-type": "application/json" }),
+            ...options.headers,
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           signal: AbortSignal.timeout(options.raw ? DOWNLOAD_TIMEOUT_MS : TIMEOUT_MS),

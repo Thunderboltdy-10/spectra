@@ -58,17 +58,17 @@ describe("suggested edits", () => {
       const account = (await ctx.db.get(artifactId))!;
       return ctx.db.insert("workUnits", { ownerAccountId: account.ownerAccountId, schoolId: account.schoolId, title: "Physics IA", goal: "A lab report", cardMessage: "", criteria: [], decisions: [], openQuestions: [], links: [{ artifactId, role: "draft" }], revision: 1, status: "active", fixture: false, createdAt: Date.now(), updatedAt: Date.now() } as never);
     });
-    expect(await ana.query(api.suggestedEdits.toPrepare, { now: Date.now() })).toMatchObject({ artifactId, work: { title: "Physics IA" } });
+    expect(await ana.query(api.suggestedEdits.toPrepare, { now: Date.now() })).toMatchObject({ works: [{ artifactId, work: { title: "Physics IA" } }], more: false });
     await ana.mutation(api.suggestedEdits.offer, { artifactId, source: "prepared", why: "Two units put right", changes: [change("a")] });
     expect((await ana.query(api.workUnits.get, { workUnitId })).links[0]).toMatchObject({ suggested: { waiting: 1, why: "Two units put right", prepared: true } });
     const tomorrow = Date.now() + 25 * 3_600_000;
-    expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toBeNull();
+    expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toEqual({ works: [], more: false });
     const [one] = (await ana.query(api.suggestedEdits.inArtifact, { artifactId }))!.changes;
     await ana.mutation(api.suggestedEdits.settle, { ids: [one!.id], answer: "declined" });
     // Nothing was written since: it is left alone.
-    expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toBeNull();
+    expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toEqual({ works: [], more: false });
     await t.run((ctx) => ctx.db.patch(artifactId, { updatedAt: Date.now() + 1_000 }));
-    expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toMatchObject({ artifactId, declined: ["New words"] });
+    expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toMatchObject({ works: [{ artifactId, declined: ["New words"] }] });
   });
 
   it("are thought of with what the work's chat knows, also when nothing in it is called the draft", async () => {
@@ -80,10 +80,16 @@ describe("suggested edits", () => {
       await ctx.db.insert("spectraMessages", { threadId, schoolId: thread.schoolId, role: "user", content: "Never write furthermore", createdAt: Date.now(), ordinal: 1 });
       await ctx.db.patch(threadId, { summaryLong: "The water bath is free on Tuesdays only.", messageCount: 1 });
     });
-    const found = await ana.query(api.suggestedEdits.toPrepare, { now: Date.now() });
+    const [found] = (await ana.query(api.suggestedEdits.toPrepare, { now: Date.now() })).works;
     expect(found).toMatchObject({ artifactId, workUnitId, wantsWays: true });
     expect(JSON.stringify(found?.heard)).toContain("Tuesdays only");
     expect(JSON.stringify(found?.heard)).toContain("Never write furthermore");
+    // In a work other people read, what was heard in this person's chat is written nowhere.
+    await t.run((ctx) => ctx.db.patch(workUnitId, { sharedAt: 1 }));
+    expect((await ana.query(api.suggestedEdits.toPrepare, { now: Date.now() })).works[0]?.wantsWays).toBe(false);
+    await ana.mutation(api.suggestedEdits.leaveWays, { workUnitId, ways: [{ text: "Plan the Tuesday trials" }] });
+    expect((await t.run((ctx) => ctx.db.get(workUnitId)))?.options).toBeUndefined();
+    await t.run((ctx) => ctx.db.patch(workUnitId, { sharedAt: undefined }));
     await ana.mutation(api.suggestedEdits.leaveWays, { workUnitId, ways: [{ text: "Plan the Tuesday trials" }] });
     await ana.mutation(api.suggestedEdits.leaveWays, { workUnitId, ways: [{ text: "Something else" }] });
     expect((await t.run((ctx) => ctx.db.get(workUnitId)))?.options).toEqual([{ text: "Plan the Tuesday trials" }]);

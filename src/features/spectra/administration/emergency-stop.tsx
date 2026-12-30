@@ -8,6 +8,7 @@ import { useAuthedArgs } from "../data/use-authed-args";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { describeFailure } from "@/components/ui/truthful-state";
+import type { BackendReason } from "../../../../shared/model-backend";
 import { AdminSectionHeader } from "./shared";
 
 type Scope = "ai" | "background";
@@ -108,9 +109,56 @@ export function EmergencyStop() {
             </li>
           );
         })}
+        <FirstModel />
         <DesktopVersions />
       </ul>
     </section>
+  );
+}
+
+const LEFT_ALONE: Record<BackendReason, { why: string; todo?: string }> = {
+  credit: { why: "its credit is used up", todo: "Add credit in the Claude Console, then try it now." },
+  spend_limit: { why: "a spending limit is reached", todo: "It starts again with the next month, or when the limit is raised in the Claude Console." },
+  key: { why: "it doesn't take the key", todo: "Check ANTHROPIC_API_KEY on Vercel." },
+  busy: { why: "it had too many requests" },
+  outage: { why: "it is down" },
+  request: { why: "it didn't take several requests in a row", todo: "The server's logs say which." },
+};
+
+/** Which model answers for Spectra AI. Nobody else is told: answers go on with the other one. Nothing to say, no row. */
+function FirstModel() {
+  const state = useQuery(api.modelBackends.status, useAuthedArgs({}, "account"));
+  const tryNow = useMutation(api.modelBackends.tryNow);
+  const [busy, setBusy] = useState(false);
+  if (!state || state.open || !state.reason) return null;
+  const { why, todo } = LEFT_ALONE[state.reason];
+
+  async function apply() {
+    setBusy(true);
+    try {
+      await tryNow({});
+      toast.success("The next answer tries it");
+    } catch (error) {
+      toast.error(describeFailure(error, { fallback: "That didn't work. Try again." }).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="emergency-stop-row" data-stopped>
+      <div className="min-w-0">
+        <p className="text-ui font-medium text-[var(--text-primary)]">Spectra AI answers through OpenRouter</p>
+        <p className="text-caption text-[var(--text-secondary)]">
+          Anthropic is left alone because {why}.{since(state.since ?? null)}
+          {state.until ? ` It is tried again after ${new Date(state.until).toLocaleTimeString(undefined, { timeStyle: "short" })}.` : ""}
+          {todo ? ` ${todo}` : ""}
+        </p>
+      </div>
+      <Button variant="secondary" size="sm" disabled={busy} onClick={apply}>
+        Try now
+      </Button>
+    </li>
   );
 }
 

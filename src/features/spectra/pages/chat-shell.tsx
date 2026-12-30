@@ -5,6 +5,7 @@ import { noteHomeThread } from "../components/page-sides";
 import { ArtifactStudio, readStudioAhead } from "../components/artifact-studio-part";
 import { leaveBeside } from "../panes/pane-drop";
 import { usePanes } from "../panes/pane-store";
+import { sideWidthNow, useSideWidth } from "../panes/side-width";
 import { useSetupScene } from "../onboarding/setup-scene";
 import { rememberFullViewOrigin, requestFullView } from "../components/full-view-origin";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +14,7 @@ import { useMutation } from "convex/react";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
-import { ThreadRuntimeChip } from "../ai/thread-runtime";
+import { ModelChip } from "../ai/model-chip";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -142,7 +143,8 @@ export function ChatShell() {
   const [loading, setLoading] = useState(Boolean(requestedThreadId));
   const [renaming, setRenaming] = useState(false);
   const [chatWorkspaceId, setChatWorkspaceId] = useState<string | null>(null);
-  const [studioPanelWidth, setStudioPanelWidth] = useState(700);
+  const studioPanelWidth = useSideWidth(sideWidthNow);
+  const setStudioPanelWidth = useCallback((width: number, fitted?: boolean) => (fitted ? useSideWidth.getState().fit(width) : useSideWidth.getState().pull(width)), []);
   const threadsRef = useRef<ThreadsBrowserHandle>(null);
   const activeThreadRef = useRef<string | null>(requestedThreadId);
   const loadGenerationRef = useRef(0);
@@ -720,9 +722,9 @@ export function ChatShell() {
     setRunsOpen((value) => !value);
   }
   const chatCommands: BarCommand[] = [
-    // The runtime this conversation answers with, switchable between turns.
+    // Who answers this chat, switchable between turns.
     ...(threadId
-      ? ([{ id: "runtime", icon: null, label: "Runtime", pinned: true, render: () => <ThreadRuntimeChip threadId={threadId} /> }] satisfies BarCommand[])
+      ? ([{ id: "runtime", icon: null, label: "Model", pinned: true, render: () => <ModelChip threadId={threadId} /> }] satisfies BarCommand[])
       : []),
     {
       id: "search",
@@ -799,11 +801,11 @@ export function ChatShell() {
         ) : null}
         {/* Home arranged by its owner: sections, their order, shortcuts (today/home-edit). */}
         {atHome ? (
-          <div className="absolute right-6 top-3 z-chrome phone:static phone:flex phone:h-12 phone:shrink-0 phone:items-center phone:justify-end phone:px-2">
+          <div className="home-edit-corner absolute right-6 top-3 z-chrome phone:static phone:flex phone:h-12 phone:shrink-0 phone:items-center phone:justify-end phone:px-2">
             <HomeEditButton />
           </div>
         ) : null}
-        <div className={atHome ? "hidden" : "shrink-0 px-6 pt-2.5 phone:px-1.5 phone:pt-1"}>
+        <div className={atHome ? "hidden" : "chat-head shrink-0 px-6 pt-2.5 phone:px-1.5 phone:pt-1"}>
           <PageHeader
             level="nested"
             lead={

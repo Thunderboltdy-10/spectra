@@ -1,6 +1,7 @@
 "use client";
 
 import { EditorSkeleton } from "../components/editor-skeleton";
+import { whereKept } from "../components/kept-on-words";
 import { StudioExit } from "../components/studio-exit";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -12,13 +13,24 @@ import { bridgeUnavailableReason, useBridgeAvailability } from "./availability";
 import { relayStoreCall } from "./device-relay";
 import { useDeviceState } from "./device-works";
 
-type Placed = { storageHome?: "device"; storageStoreId?: string };
+type Placed = {
+  storageHome?: "device";
+  storageStoreId?: string;
+  /** Whose it is, as an artifact says it, and as a Library row does. */
+  ownership?: "owned" | "shared";
+  owned?: boolean;
+};
+
+/** Someone else's artifact, on their computer: nothing here can reach it, and none of this person's computers matter. */
+const isTheirs = (artifact: Placed) => artifact.ownership === "shared" || artifact.owned === false;
+const THEIRS = "It opens here once they move it online.";
 
 /** Why a work kept on a computer can't open here, or nothing when it can. */
 export function useDeviceWorkAway(artifact: Placed, checkRelay = false) {
   const availability = useBridgeAvailability();
   const { storeId, storeAsked } = useDeviceState();
-  const target = artifact.storageHome === "device" ? artifact.storageStoreId : undefined;
+  const theirs = isTheirs(artifact);
+  const target = artifact.storageHome === "device" && !theirs ? artifact.storageStoreId : undefined;
   const checkingLocal = availability === "checking" || (availability === "ready" && !storeId && (!checkRelay || !storeAsked));
   const local = availability === "ready" && Boolean(storeId && target === storeId);
   // Only the open editor probes the relay. Library rows stay passive.
@@ -35,6 +47,7 @@ export function useDeviceWorkAway(artifact: Placed, checkRelay = false) {
   }, [relayKey, target]);
 
   if (artifact.storageHome !== "device" || local) return null;
+  if (theirs) return THEIRS;
   if (checkingLocal || (relayKey && relay?.key !== relayKey)) return "checking" as const;
   if (relayKey && relay?.available) return null;
   // Inside an assistant only the open work asks its computer; a row can't tell, so it says nothing.
@@ -53,29 +66,32 @@ export function useDeviceWorkAway(artifact: Placed, checkRelay = false) {
 export function useDeviceWorkAwayNote(artifact: Placed | undefined) {
   const away = useDeviceWorkAway(artifact ?? {});
   const { isAuthenticated } = useConvexAuth();
-  const settings = useQuery(api.deviceWorks.settings, isAuthenticated && artifact?.storageHome === "device" ? {} : "skip");
+  const settings = useQuery(api.deviceWorks.settings, isAuthenticated && artifact?.storageHome === "device" && !isTheirs(artifact) ? {} : "skip");
   if (away === "checking" || !away) return null;
+  if (artifact && isTheirs(artifact)) return `It's kept on its owner's computer. ${THEIRS}`;
   return settings && settings.storage !== "device_only" ? null : away;
 }
 
-export function DeviceWorkAway({ title, reason, noBackup }: { title: string; reason: string | "checking"; noBackup?: boolean }) {
+export function DeviceWorkAway({ title, reason, noBackup, owner }: { title: string; reason: string | "checking"; noBackup?: boolean; /** Someone else's: whose computer it is on. */ owner?: string }) {
   if (reason === "checking")
     return <EditorSkeleton type="work" note={`Reading ${title} from your computer`} />;
   return (
     <div className="relative flex h-full min-h-[240px] flex-col items-center justify-center gap-3 px-6 text-center">
-      <p className="text-[length:var(--text-title)] font-medium text-[var(--text-primary)]">{title} is on your computer</p>
+      <p className="text-[length:var(--text-title)] font-medium text-[var(--text-primary)]">{title} is on {owner ? whereKept({ owner }) : "your computer"}</p>
       <p className="max-w-[44ch] text-[var(--text-secondary)]">{reason}</p>
-      {noBackup ? (
+      {noBackup && !owner ? (
         <p className="max-w-[44ch] text-caption text-[var(--text-tertiary)]">
           There&apos;s no backup of it to edit here yet. Backups are made while it&apos;s on that computer, unless you chose to keep everything only there.
         </p>
       ) : null}
-      <Link
-        href="/connections/computers"
-        className="rounded-control px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-      >
-        Go to Computers
-      </Link>
+      {owner ? null : (
+        <Link
+          href="/connections/computers"
+          className="rounded-control px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        >
+          Go to Computers
+        </Link>
+      )}
       <StudioExit />
     </div>
   );

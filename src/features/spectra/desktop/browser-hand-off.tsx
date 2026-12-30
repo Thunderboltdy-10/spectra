@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { useMutation } from "convex/react";
+import { ConfirmItsYou } from "@/components/auth/confirm-its-you";
+import { asksForProof } from "@/components/auth/use-proof";
 import { api } from "../../../../convex/_generated/api";
 import {
   DESKTOP_SIGN_IN_PATH,
@@ -20,6 +22,8 @@ type Phase =
   | { kind: "missing" }
   | { kind: "ready"; secret: string; code: string }
   | { kind: "sending"; secret: string; code: string }
+  /** Spectra wants to be sure that it is them. */
+  | { kind: "confirming"; secret: string; code: string }
   | { kind: "sent" }
   | { kind: "failed"; secret: string; code: string; message: string };
 
@@ -60,15 +64,24 @@ export function BrowserHandOff() {
     void handoffCode(secret).then((code) => setPhase({ kind: "ready", secret, code }));
   }, []);
 
+  /** Signs the app in. False while Spectra wants to be sure that it is them. */
+  const signInApp = async (secret: string) => {
+    const response = await fetch("/api/spectra/desktop/sign-in", { method: "POST", cache: "no-store" });
+    const body = (await response.json().catch(() => null)) as { ticket?: string; error?: string | { message?: string } } | null;
+    if (asksForProof(body)) return false;
+    if (!response.ok || !body?.ticket) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) || "Spectra couldn't sign the app in just now. Try again.");
+    await hand({ handoffId: await handoffId(secret), sealed: await sealTicket(secret, body.ticket) });
+    return true;
+  };
+  const sent = () => {
+    forget();
+    setPhase({ kind: "sent" });
+  };
   const confirm = async (secret: string, code: string) => {
     setPhase({ kind: "sending", secret, code });
     try {
-      const response = await fetch("/api/spectra/desktop/sign-in", { method: "POST", cache: "no-store" });
-      const body = (await response.json().catch(() => null)) as { ticket?: string; error?: string } | null;
-      if (!response.ok || !body?.ticket) throw new Error(body?.error || "Spectra couldn't sign the app in just now. Try again.");
-      await hand({ handoffId: await handoffId(secret), sealed: await sealTicket(secret, body.ticket) });
-      forget();
-      setPhase({ kind: "sent" });
+      if (await signInApp(secret)) sent();
+      else setPhase({ kind: "confirming", secret, code });
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message.replace(/^[A-Z_]+:\s*/, "") : "Try again.";
       setPhase({ kind: "failed", secret, code, message });
@@ -122,6 +135,13 @@ export function BrowserHandOff() {
         </p>
       </div>
       <p className="auth-code">{phase.code}</p>
+      {phase.kind === "confirming" ? (
+        <ConfirmItsYou
+          why="The app stays signed in, so Spectra makes sure it’s you first."
+          tell={() => signInApp(phase.secret)}
+          onAnswer={(yes) => yes ? sent() : setPhase({ ...phase, kind: "failed", message: "The app isn’t signed in: you haven’t confirmed that it’s you. Press the button to try again." })}
+        />
+      ) : null}
       {phase.kind === "failed" ? <p className="auth-desktop-problem" role="alert">{phase.message}</p> : null}
       <button
         type="button"

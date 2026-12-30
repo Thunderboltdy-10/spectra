@@ -30,7 +30,7 @@ export function LiveThreadPanel({
   title: string;
   liveExchange?: SpectraLiveExchange | null;
   width: number;
-  onWidthChange: (width: number) => void;
+  onWidthChange: (width: number, fitted?: boolean) => void;
   onClose: () => void;
   onOpenArtifact?: (artifactId: string) => void;
   onOpenWorkspace?: (workspaceId: string) => void;

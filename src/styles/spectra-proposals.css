@@ -256,7 +256,7 @@ textarea.proposal-name {
 .suggestion-line p { display: grid; gap: 2px; font-size: var(--text-ui); line-height: 1.45; }
 .suggestion-line strong { font-weight: 550; }
 .suggestion-line p > span { color: var(--text-secondary); font-size: var(--text-caption); }
-.suggestion-line > div { display: flex; gap: 4px; margin-left: -8px; }
+.suggestion-line > div { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .suggestion-line .suggestion-press { margin: 0; }
 
 .suggestion:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) {
@@ -524,7 +524,6 @@ textarea.proposal-name {
 .proposal-foot {
   display: flex;
   gap: 4px;
-  margin-left: -12px;
 }
 
 /* The others waiting: a line each. */

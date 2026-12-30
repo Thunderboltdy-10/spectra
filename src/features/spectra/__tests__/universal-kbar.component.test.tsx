@@ -26,6 +26,8 @@ vi.mock("../library-index/library-index", () => ({
   libraryIndex: { open: async () => {}, catchUp: async () => {}, workNode: () => undefined },
   useIndexAnswer: (request: unknown) => (request ? indexRows.current : null),
 }));
+const names = vi.hoisted(() => ({ spaces: [], works: [] }));
+vi.mock("../library-index/use-search-box", () => ({ useSearchNames: () => names }));
 
 vi.mock("../administration/identity", () => ({ readIdentity: async () => null }));
 vi.mock("../organization/tree-client", () => ({ useTreeActions: () => ({ move: vi.fn(async () => {}) }) }));

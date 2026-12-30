@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, zipSync } from "fflate";
+import { strFromU8 } from "fflate";
 import { delimitedValue, parseDelimited } from "../sheets/model";
 import { readBoundedArchive } from "../../../../shared/parser-limits";
 
@@ -139,7 +139,11 @@ function normalizedQuestion(
     ? value.matchingPairs
     : Array.isArray(value.matching_pairs)
       ? value.matching_pairs
-      : [];
+      // In a row of a table: "Volume = cm³ | Time = s".
+      : cleanList(value.matching_pairs).map((pair) => {
+          const at = pair.lastIndexOf(" = ");
+          return { left: pair.slice(0, at), right: at < 0 ? "" : pair.slice(at + 3) };
+        });
   const matchingPairs = rawPairs.flatMap((candidate, pairIndex) => {
     const pair =
       candidate && typeof candidate === "object"
@@ -168,7 +172,7 @@ function normalizedQuestion(
     correctAnswer,
     ...(correctAnswers.length ? { correctAnswers } : {}),
     ...(matchingPairs.length ? { matchingPairs } : {}),
-    ...(Number.isFinite(Number(value.numericTolerance))
+    ...(cleanText(String(value.numericTolerance ?? "")) && Number.isFinite(Number(value.numericTolerance))
       ? { numericTolerance: Math.max(0, Number(value.numericTolerance)) }
       : {}),
     ...(cleanText(value.rubric) ? { rubric: cleanText(value.rubric) } : {}),
@@ -622,61 +626,6 @@ export async function parseQuizImport(file: File): Promise<QuizImportResult> {
   );
 }
 
-function xml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-function qtiItem(question: PortableQuizQuestion, index: number) {
-  const identifier = `item-${index + 1}-${portableId("q", question.id)}`;
-  const response = `RESPONSE_${index + 1}`;
-  const choiceTypes = new Set<QuizQuestionType>([
-    "multiple_choice",
-    "true_false",
-    "select_all",
-  ]);
-  if (choiceTypes.has(question.type)) {
-    const identifiers = question.options.map(
-      (_, optionIndex) => `O${optionIndex + 1}`,
-    );
-    const answers =
-      question.type === "select_all"
-        ? (question.correctAnswers ?? [])
-        : [question.correctAnswer ?? ""];
-    const correctIds = question.options.flatMap((option, optionIndex) =>
-      answers.includes(option) ? [identifiers[optionIndex]!] : [],
-    );
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<assessmentItem xmlns="http://www.imsglobal.org/xsd/imsqti_v2p2" identifier="${xml(identifier)}" title="${xml(question.prompt.slice(0, 120))}" adaptive="false" timeDependent="false">
-  <responseDeclaration identifier="${response}" cardinality="${question.type === "select_all" ? "multiple" : "single"}" baseType="identifier">
-    ${correctIds.length ? `<correctResponse>${correctIds.map((id) => `<value>${id}</value>`).join("")}</correctResponse>` : ""}
-  </responseDeclaration>
-  <itemBody>
-    <p>${xml(question.prompt)}</p>
-    <choiceInteraction responseIdentifier="${response}" maxChoices="${question.type === "select_all" ? Math.max(2, correctIds.length) : 1}">
-      ${question.options.map((option, optionIndex) => `<simpleChoice identifier="${identifiers[optionIndex]}">${xml(option)}</simpleChoice>`).join("")}
-    </choiceInteraction>
-  </itemBody>
-  ${question.explanation ? `<modalFeedback outcomeIdentifier="FEEDBACK" identifier="general" showHide="show">${xml(question.explanation)}</modalFeedback>` : ""}
-</assessmentItem>`;
-  }
-  const extended = question.type === "long_response";
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<assessmentItem xmlns="http://www.imsglobal.org/xsd/imsqti_v2p2" identifier="${xml(identifier)}" title="${xml(question.prompt.slice(0, 120))}" adaptive="false" timeDependent="false">
-  <responseDeclaration identifier="${response}" cardinality="single" baseType="string">
-    ${!extended && question.correctAnswer ? `<correctResponse><value>${xml(question.correctAnswer)}</value></correctResponse>` : ""}
-  </responseDeclaration>
-  <itemBody>
-    <p>${xml(question.prompt)}</p>
-    ${extended ? `<extendedTextInteraction responseIdentifier="${response}"/>` : `<textEntryInteraction responseIdentifier="${response}"/>`}
-  </itemBody>
-</assessmentItem>`;
-}
-
 export function quizJson(content: QuizInterchangeContent) {
   return JSON.stringify(
     {
@@ -690,7 +639,7 @@ export function quizJson(content: QuizInterchangeContent) {
   );
 }
 
-export function quizCsv(questions: PortableQuizQuestion[], delimiter = ",") {
+export function quizCsv(questions: readonly PortableQuizQuestion[]) {
   const headings = [
     "id",
     "type",
@@ -698,6 +647,8 @@ export function quizCsv(questions: PortableQuizQuestion[], delimiter = ",") {
     "options",
     "correct_answer",
     "correct_answers",
+    "matching_pairs",
+    "numericTolerance",
     "explanation",
     "feedback",
     "rubric",
@@ -720,7 +671,7 @@ export function quizCsv(questions: PortableQuizQuestion[], delimiter = ",") {
           : String(value),
     );
   return [
-    headings.join(delimiter),
+    headings.join(","),
     ...questions.map((question) =>
       [
         question.id,
@@ -729,6 +680,8 @@ export function quizCsv(questions: PortableQuizQuestion[], delimiter = ",") {
         question.options,
         question.correctAnswer,
         question.correctAnswers,
+        question.matchingPairs?.map((pair) => `${pair.left} = ${pair.right ?? ""}`),
+        question.type === "numeric" ? question.numericTolerance : undefined,
         question.explanation,
         question.feedback,
         question.rubric,
@@ -743,28 +696,9 @@ export function quizCsv(questions: PortableQuizQuestion[], delimiter = ",") {
         question.sourceRefs,
       ]
         .map(encode)
-        .join(delimiter),
+        .join(","),
     ),
   ].join("\r\n");
-}
-
-export function quizQtiPackage(questions: PortableQuizQuestion[]) {
-  const files: Record<string, Uint8Array> = {};
-  const resources = questions.map((question, index) => {
-    const path = `items/item-${index + 1}.xml`;
-    const identifier = `resource-${index + 1}`;
-    files[path] = strToU8(qtiItem(question, index));
-    return `<resource identifier="${identifier}" type="imsqti_item_xmlv2p2" href="${path}"><file href="${path}"/></resource>`;
-  });
-  files["imsmanifest.xml"] = strToU8(`<?xml version="1.0" encoding="UTF-8"?>
-<manifest xmlns="http://www.imsglobal.org/xsd/imscp_v1p1" identifier="spectra-quiz-export">
-  <metadata><schema>IMS Content</schema><schemaversion>1.2</schemaversion></metadata>
-  <organizations/>
-  <resources>${resources.join("")}</resources>
-</manifest>`);
-  return new Blob([zipSync(files, { level: 6 }) as BlobPart], {
-    type: "application/zip",
-  });
 }
 
 export function validateQuizForPublishing(

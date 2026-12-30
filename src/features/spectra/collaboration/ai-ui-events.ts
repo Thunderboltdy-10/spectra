@@ -1,9 +1,10 @@
 import { rememberCommittedPerformance } from "./committed-performances";
 import { getFollowedAiActorId, isFollowingAi, noteAiLocation, noteAiSurface } from "./follow-ai";
-import { goInTurn, playLanded } from "../hand/play";
+import { playLanded, type Landed } from "../hand/play";
 import { isFollowRoute } from "./follow-navigation";
 import { workRegionFrom } from "../anchors/locate";
 import { spectraBus } from "../events";
+import { holdPreferences } from "../settings/preference-store";
 import { handleSettingsObservationEvent } from "./settings-observation-client";
 import { DEVICES_HREF } from "../bridge/client";
 import { runAiDeviceAction } from "../devices/device-actions";
@@ -84,13 +85,15 @@ async function showAiPublicLink(runId: string, operationId: string) {
  * its cursor goes to it if the person can see it (hand/play.ts). A replayed
  * event (after a reload, in another tab) is shown once on this computer.
  */
-function noteSurface(event: SpectraAiUiEvent, update: Parameters<typeof noteAiSurface>[0]) {
-  if (event.runId) goInTurn(event.runId, update.route, update.at === undefined, () => noteAiSurface(update, true));
-  else noteAiSurface(update);
+function noteSurface(event: SpectraAiUiEvent, update: Parameters<typeof noteAiSurface>[0], landed: Pick<Landed, "made" | "name" | "effect"> = {}) {
+  if (!event.runId) {
+    landed.effect?.();
+    return noteAiSurface(update);
+  }
   // A setting was pressed as the step began; its page is not an object to point at.
-  if (!event.runId || !update.target || update.route === "settings") return;
-  if (!claimPublicLinkNotice(`perform:${event.runId}:${event.key}:${update.route}:${update.target}:${update.note ?? ""}`)) return;
-  playLanded(event.runId, update.route, update.target);
+  const target = update.route === "settings" ? undefined : update.target;
+  const fresh = !target || claimPublicLinkNotice(`perform:${event.runId}:${event.key}:${update.route}:${target}:${update.note ?? ""}`);
+  playLanded(event.runId, { page: update.route, stays: update.at === undefined, go: () => noteAiSurface(update, true), ...(fresh && target ? { target } : {}), ...landed });
 }
 
 /** Spectra gathering things for the person: into the same tray, or side by side at once. */
@@ -125,7 +128,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
         typeof event.payload?.note === "string"
           ? event.payload.note
           : "Updating the Library",
-    });
+    }, event.payload?.action === "create_folder" ? { made: "folder" } : {});
     return;
   }
   if (event.key === "tray_changed") {
@@ -159,7 +162,6 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "settings_changed") {
-    spectraBus.emit("settings.changedElsewhere", {});
     const targetId = event.payload?.targetId;
     noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
@@ -169,7 +171,8 @@ function rememberEvent(event: SpectraAiUiEvent): void {
         typeof event.payload?.note === "string"
           ? event.payload.note
           : "Updating Spectra settings",
-    });
+      // Someone watching sees the choice pressed, and then what it does.
+    }, { effect: holdPreferences() });
     return;
   }
   if (event.key === "sync_policy_changed") {
@@ -286,17 +289,17 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "calendar_changed") {
-    const { targetId, at } = event.payload ?? {};
+    const { targetId, at, made, name } = event.payload ?? {};
     noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
-      route: "calendar",
-      ...(typeof at === "number" ? { at } : {}),
+      route: made === "task" ? "tasks" : "calendar",
+      ...(typeof at === "number" && made !== "task" ? { at } : {}),
       ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
       note:
         typeof event.payload?.note === "string"
           ? event.payload.note
           : "Updating Calendar",
-    });
+    }, made === "event" || made === "task" ? { made, ...(typeof name === "string" ? { name } : {}) } : {});
     // Read each committed placement while its arrival target is still fresh.
     // Waiting for the run's final event can leave a mounted Calendar stale
     // throughout a multi-step plan and miss the block's light entirely.

@@ -6,7 +6,8 @@ import { localBridgeRelay } from "@/lib/local-bridge-relay";
 import type { SpectraReasoningProfile } from "../model-config";
 import { getSpectraReasoningProfile, getSpectraModelId } from "../model-config";
 import type { ModelCaller } from "./loop";
-import type { SubscriptionUsage, SubscriptionWindow } from "../use-agent-runtime";
+import type { SubscriptionUsage } from "../use-agent-runtime";
+import { CLAUDE_MODELS, claudeUsage, codexUsage, codexVersion, newestClaudeModels, newestCodexModels, readProgram, type RuntimeModel, type RuntimeProviderStatus } from "./program-answers";
 import { jsonSize, traceEvent, traceRaw } from "./run-trace";
 import { recordProviderUsage } from "../run-usage";
 import {
@@ -51,23 +52,9 @@ export type RuntimeTarget = {
   accountId?: string;
   model?: string;
   reasoning?: SpectraReasoningProfile;
+  /** How hard the program's own model thinks: a level that model has, up to its highest. */
+  effort?: string;
 };
-
-export type RuntimeProviderStatus = {
-  state: "ready" | "signed-out" | "not-installed" | "no-bridge" | "error";
-  account?: string;
-  plan?: string;
-  /** The CLI's version, read from its own answer, so any Bridge reports it. */
-  version?: string;
-  usage?: SubscriptionUsage;
-  models: Array<{ id: string; label: string }>;
-};
-
-/** Codex names itself and its version in `userAgent` ("codex_cli_rs/0.173.0 (…)"). */
-export function codexVersion(initialized: Record<string, unknown>) {
-  const agent = typeof initialized.userAgent === "string" ? initialized.userAgent : "";
-  return /\/(\d+\.\d+\.\d+)/.exec(agent)?.[1];
-}
 
 export type OneShotRequest = RuntimeTarget & {
   messages: HarnessMessage[];
@@ -78,8 +65,6 @@ export type OneShotRequest = RuntimeTarget & {
   responseFormat?: Record<string, unknown>;
   title?: string;
   purpose?: string;
-  /** Bookkeeping such as a title: the subscription's smallest model, not the person's choice. */
-  small?: boolean;
 };
 
 const RELAY_URL = `${BRIDGE_WS_ORIGIN}/v1/agent/connect`;
@@ -129,12 +114,13 @@ async function authenticatedRuntimeAccount() {
   return actor.accountId;
 }
 
-async function relayEndpoint(provider: SubscriptionProvider, accountId: string | undefined) {
+/** `computerId`: the one a project is on. The hub takes the newest where that one isn't there. */
+export async function relayEndpoint(provider: SubscriptionProvider, accountId: string | undefined, computerId?: string) {
   const hub = hubUrl();
   const owner = accountId ?? await authenticatedRuntimeAccount();
   if (!hub) {
     try {
-      const relay = await localBridgeRelay(owner);
+      const relay = await localBridgeRelay(owner, 8_000);
       return { url: `${RELAY_URL}?provider=${provider}&${relay.query}`, protocols: ["spectra-agent", relay.token] };
     } catch (error) {
       throw new ProviderUnavailableError(error instanceof Error ? error.message : "Bridge can't be reached.");
@@ -143,18 +129,18 @@ async function relayEndpoint(provider: SubscriptionProvider, accountId: string |
   const secret = process.env.SPECTRA_COLLAB_TOKEN_SECRET?.trim();
   if (!secret) throw new ProviderUnavailableError("Bridge can't be reached from this server.");
   return {
-    url: `${hub}/_spectra/agent-hub/server?provider=${provider}`,
+    url: `${hub}/_spectra/agent-hub/server?provider=${provider}${computerId ? `&computer=${encodeURIComponent(computerId)}` : ""}`,
     protocols: ["spectra-agent", await agentHubTicket(owner, secret, HUB_TICKET_MS)],
   };
 }
 
-const PROVIDER_NAME: Record<SubscriptionProvider, string> = { codex: "Codex", claude: "Claude Code" };
+export const PROVIDER_NAME: Record<SubscriptionProvider, string> = { codex: "Codex", claude: "Claude Code" };
 
 function relayErrorMessage(provider: SubscriptionProvider, detail: string) {
   return detail === "not-installed" ? `${PROVIDER_NAME[provider]} isn't installed on this computer.` : detail;
 }
 
-function relayCloseMessage(provider: SubscriptionProvider, code: number | undefined) {
+export function relayCloseMessage(provider: SubscriptionProvider, code: number | undefined) {
   if (code === HUB_NO_BRIDGE) return "Bridge isn't connected on your computer.";
   if (code === HUB_PIPE_TIMEOUT) return "Bridge didn't answer.";
   return `Could not reach Bridge for ${PROVIDER_NAME[provider]}.`;
@@ -204,6 +190,10 @@ class RelaySocket {
   onLine: (line: string) => void = () => undefined;
   /** What the Bridge did with a setup request: "opened", "unsupported" or "failed". */
   setupResult?: string;
+  /** How a sign-in asked for from another device goes. */
+  signIn?: unknown;
+  /** How Codex and Claude Code stand on that computer. */
+  programs?: unknown;
   /** A request from the CLI to Spectra's tools. */
   onMcp: (body: string) => Promise<string | undefined> = async () => undefined;
   readonly ready: Promise<void>;
@@ -237,6 +227,14 @@ class RelaySocket {
           traceRaw("relay", frame);
           if (frame.relay === "setup") {
             this.setupResult = String(frame.detail);
+            resolve();
+          }
+          if (frame.relay === "sign-in") {
+            this.signIn = frame.detail;
+            resolve();
+          }
+          if (frame.relay === "programs") {
+            this.programs = frame.detail;
             resolve();
           }
           if (frame.relay === "started") resolve();
@@ -306,7 +304,7 @@ class RelaySocket {
  * place among them (`pictures` counts; none for a message whose pictures are not
  * sent again). Claude opens a PDF itself, so it needs no pictures of its pages.
  */
-function contentText(content: string | HarnessContentPart[], reads: "codex" | "claude" = "codex", pictures: { count: number } | null = { count: 0 }) {
+export function contentText(content: string | HarnessContentPart[], reads: "codex" | "claude" = "codex", pictures: { count: number } | null = { count: 0 }) {
   if (typeof content === "string") return content;
   return content
     .flatMap((part) => {
@@ -318,7 +316,7 @@ function contentText(content: string | HarnessContentPart[], reads: "codex" | "c
 }
 
 /** A PDF without extracted text: Codex takes only text and images. */
-function unreadableFile(content: string | HarnessContentPart[]) {
+export function unreadableFile(content: string | HarnessContentPart[]) {
   return typeof content !== "string" && content.some((part) => part.type === "file" && !part.also);
 }
 
@@ -338,7 +336,7 @@ function threadShape(messages: HarnessMessage[], tools: ProviderToolSpec[]) {
 }
 
 /** Prior messages as one text, for a provider thread that has not seen them. */
-function transcriptFor(messages: HarnessMessage[], reads: "codex" | "claude") {
+export function transcriptFor(messages: HarnessMessage[], reads: "codex" | "claude") {
   if (messages.length === 1 && messages[0]?.role === "user") return contentText(messages[0].content, reads);
   const current = messages.length - 1;
   const lines: string[] = [];
@@ -355,7 +353,7 @@ function transcriptFor(messages: HarnessMessage[], reads: "codex" | "claude") {
   const last = messages[messages.length - 1];
   const closing =
     last?.role === "user"
-      ? "The last User message above is the current one. Respond to it."
+      ? "The last User message above is the current one. Respond to it. Everything before it is history: said and done already, not asked of you again."
       : "Continue from here.";
   return `This is the conversation so far.\n\n${lines.join("\n\n")}\n\n${closing}`;
 }
@@ -368,22 +366,14 @@ function systemOf(messages: HarnessMessage[]) {
 }
 
 /** Spectra names models as "vendor/model"; the CLI wants the bare name. */
-function defaultCodexModel() {
+export function defaultCodexModel() {
   const configured = process.env.SPECTRA_CODEX_MODEL?.trim();
   if (configured) return configured;
   const id = getSpectraModelId();
   return id.slice(id.indexOf("/") + 1);
 }
 
-/** Each account's smallest Codex model, learned when its status is read. */
-const smallestCodexModels = new Map<string, string>();
-
-/** The smallest of an account's Codex models: a "nano", else a "mini". */
-export function smallestCodexModel(models: ReadonlyArray<{ id: string }>) {
-  return models.find((model) => /nano/i.test(model.id))?.id ?? models.find((model) => /mini/i.test(model.id))?.id;
-}
-
-function defaultClaudeModel() {
+export function defaultClaudeModel() {
   return process.env.SPECTRA_CLAUDE_MODEL?.trim() || "sonnet";
 }
 
@@ -671,7 +661,7 @@ function codexInput(text: string, images: string[] = []) {
   ];
 }
 
-function codexUsage(params: Record<string, unknown>): ModelUsage | null {
+function codexTurnUsage(params: Record<string, unknown>): ModelUsage | null {
   const usage = params.tokenUsage as { last?: Record<string, number> } | undefined;
   const last = usage?.last;
   if (!last) return null;
@@ -689,7 +679,7 @@ function routeCodexNotification(stream: TurnStream, method: string, params: Reco
   else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta")
     stream.push({ type: "reasoning", delta: String(params.delta ?? "") });
   else if (method === "thread/tokenUsage/updated") {
-    const usage = codexUsage(params);
+    const usage = codexTurnUsage(params);
     if (usage) stream.push({ type: "usage", usage });
   } else if (method === "turn/completed") {
     const turn = params.turn as { status?: string; error?: { message?: string } } | undefined;
@@ -794,7 +784,7 @@ function codexModelCaller(target: RuntimeTarget): DisposableModelCaller {
   const held = new Map<string, number | string>();
   const handed = new Set<string>();
   const model = target.model || defaultCodexModel();
-  const effort = codexEffort(target.reasoning ?? getSpectraReasoningProfile());
+  const effort = target.effort ?? codexEffort(target.reasoning ?? getSpectraReasoningProfile());
 
   const closeThread = () => {
     if (connection && threadId) {
@@ -953,8 +943,7 @@ function codexModelCaller(target: RuntimeTarget): DisposableModelCaller {
 
 async function codexOneShot(request: OneShotRequest): Promise<ModelTurn> {
   const connection = await codexConnection(request.accountId);
-  const small = request.small ? smallestCodexModels.get(request.accountId ?? "") : undefined;
-  const model = small || request.model || process.env.SPECTRA_CODEX_ONESHOT_MODEL?.trim() || defaultCodexModel();
+  const model = request.model || process.env.SPECTRA_CODEX_ONESHOT_MODEL?.trim() || defaultCodexModel();
   const effort = codexEffort(request.reasoning ?? getSpectraReasoningProfile());
   const result = await connection.request("thread/start", {
     model,
@@ -1009,7 +998,7 @@ function claudeEffort(profile: SpectraReasoningProfile) {
  * refuses anything else; `args` is kept only for Bridges older than that rule.
  */
 type ClaudeIntent = { mode: "prompt"; model: string; tools?: boolean; effort?: string } | { mode: "auth-status" };
-type RelayStart = { args: string[]; system?: string; mcp?: boolean; claude?: ClaudeIntent | { mode: "usage" }; setup?: RuntimeSetupAction };
+type RelayStart = { args: string[]; system?: string; mcp?: boolean; claude?: ClaudeIntent | { mode: "usage" }; setup?: RuntimeSetupAction; signIn?: SignInAsk; programs?: ProgramsAsk };
 
 function claudeStart(intent: ClaudeIntent, system?: string): RelayStart {
   if (intent.mode === "auth-status") return { args: ["auth", "status"], claude: intent };
@@ -1176,7 +1165,7 @@ function claudeModelCaller(target: RuntimeTarget): DisposableModelCaller {
       relay = new RelaySocket(
         "claude",
         claudeStart(
-          { mode: "prompt", model, tools: true, effort: claudeEffort(target.reasoning ?? getSpectraReasoningProfile()) },
+          { mode: "prompt", model, tools: true, effort: target.effort ?? claudeEffort(target.reasoning ?? getSpectraReasoningProfile()) },
           systemOf(input.messages),
         ),
         target.accountId,
@@ -1227,7 +1216,7 @@ function claudeModelCaller(target: RuntimeTarget): DisposableModelCaller {
 
 async function claudeOneShot(request: OneShotRequest): Promise<ModelTurn> {
   const stream = new TurnStream();
-  const model = request.small ? "haiku" : request.model || defaultClaudeModel();
+  const model = request.model || defaultClaudeModel();
   const effort = claudeEffort(request.reasoning ?? getSpectraReasoningProfile());
   const relay = new RelaySocket("claude", claudeStart({ mode: "prompt", model, effort }, systemOf(request.messages)), request.accountId);
   relay.onFrame = (frame) => routeClaudeFrame(stream, frame, { blocks: new Map(), waiting: new Map() });
@@ -1277,48 +1266,6 @@ function withinStatusTime<T>(work: Promise<T>, timeout = STATUS_TIMEOUT_MS) {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-/**
- * Only the newest of each model family: GPT-6.1-Sol stands for GPT-6-Sol and
- * GPT-5.6-Sol. A family is the name with its version numbers taken out, and
- * the newest has the highest numbers, read left to right. Order is kept.
- */
-export function newestInEachFamily<T extends { id: string }>(models: readonly T[]): T[] {
-  const version = (id: string) => (id.match(/\d+(?:\.\d+)*/g) ?? []).flatMap((run) => run.split(".").map(Number));
-  const family = (id: string) => id.toLowerCase().replace(/\d+(?:\.\d+)*/g, "#");
-  const newer = (a: number[], b: number[]) => {
-    for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-      const difference = (a[index] ?? 0) - (b[index] ?? 0);
-      if (difference) return difference > 0;
-    }
-    return false;
-  };
-  const newest = new Map<string, T>();
-  for (const model of models) {
-    const kept = newest.get(family(model.id));
-    if (!kept || newer(version(model.id), version(kept.id))) newest.set(family(model.id), model);
-  }
-  const shown = new Set(newest.values());
-  return models.filter((model) => shown.has(model));
-}
-
-function usageWindow(used: unknown, resetMs: number): SubscriptionWindow | undefined {
-  if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return;
-  return { usedPercent: Math.min(used, 100), ...(Number.isFinite(resetMs) && resetMs > 0 ? { resetsAt: resetMs } : {}) };
-}
-
-function codexSubscriptionUsage(result: Record<string, unknown>): SubscriptionUsage {
-  type Window = { usedPercent?: number; windowDurationMins?: number; resetsAt?: number };
-  const limits = result.rateLimits as { primary?: Window; secondary?: Window } | null | undefined;
-  const usage: SubscriptionUsage = {};
-  for (const window of [limits?.primary, limits?.secondary]) {
-    if (!window) continue;
-    const value = usageWindow(window.usedPercent, (window.resetsAt ?? 0) * 1000);
-    if (value && window.windowDurationMins === 300) usage.fiveHour = value;
-    if (value && window.windowDurationMins === 10_080) usage.weekly = value;
-  }
-  return usage;
-}
-
 async function codexStatus(accountId: string | undefined, includeUsage: boolean): Promise<RuntimeProviderStatus> {
   const relay = new RelaySocket("codex", { args: ["app-server"] }, accountId);
   const waiting = new Map<number, Deferred<Record<string, unknown>>>();
@@ -1348,26 +1295,20 @@ async function codexStatus(accountId: string | undefined, includeUsage: boolean)
         const version = codexVersion(initialized);
         relay.send({ method: "initialized" });
         const read = await request("account/read", { refreshToken: false });
-        const account = read.account as { email?: string; planType?: string } | null | undefined;
+        // The answer holds an address too. Only the kind of account is looked at.
+        const account = read.account as { type?: string; planType?: string } | null | undefined;
         if (!account) return { state: "signed-out", models: [] };
-        const usage = includeUsage ? withinStatusTime(request("account/rateLimits/read", {}), 5000).then(codexSubscriptionUsage, () => undefined) : undefined;
-        const rows: Array<{ id?: string; model?: string; displayName?: string; hidden?: boolean }> = [];
+        const usage = includeUsage ? withinStatusTime(request("account/rateLimits/read", {}), 5000).then((said) => codexUsage(said.rateLimits), () => undefined) : undefined;
+        const rows: unknown[] = [];
         let cursor: unknown;
         // The list comes in pages; a model on a later one is still theirs to pick.
         for (let page = 0; page < 6; page += 1) {
           const list = await request("model/list", cursor ? { cursor } : {}).catch(() => ({}) as Record<string, unknown>);
-          rows.push(...((list.data ?? []) as typeof rows));
+          rows.push(...((list.data ?? []) as unknown[]));
           cursor = list.nextCursor;
           if (!cursor) break;
         }
-        const models = newestInEachFamily(
-          rows
-            .filter((row) => !row.hidden)
-            .map((row) => ({ id: String(row.model ?? row.id), label: row.displayName || String(row.model ?? row.id) })),
-        );
-        const small = smallestCodexModel(models);
-        if (small) smallestCodexModels.set(accountId ?? "", small);
-        return { state: "ready", account: account.email, plan: account.planType, ...(version ? { version } : {}), models, usage: await usage };
+        return { state: "ready", ...(account.type === "apiKey" ? { apiKey: true } : {}), plan: account.planType, ...(version ? { version } : {}), models: newestCodexModels(rows), usage: await usage };
       })(),
     );
   } catch (error) {
@@ -1377,38 +1318,8 @@ async function codexStatus(accountId: string | undefined, includeUsage: boolean)
   }
 }
 
-/** Named by the CLI's own aliases until it says which version each stands for. */
-const CLAUDE_MODELS = [
-  { id: "fable", label: "Fable" },
-  { id: "opus", label: "Opus" },
-  { id: "sonnet", label: "Sonnet" },
-  { id: "haiku", label: "Haiku" },
-];
-
-/**
- * The newest model of each family Claude Code lists ("Opus 5.5"), chosen by its
- * alias while that stands for the newest, so the choice follows the CLI's updates.
- */
-export function newestClaudeModels(rows: unknown): Array<{ id: string; label: string }> {
-  const families = new Map<string, { id: string; label: string; version: number[] }>();
-  for (const row of Array.isArray(rows) ? (rows as Array<{ value?: unknown; displayName?: unknown }>) : []) {
-    const [, family, number] = /^([A-Za-z]+) (\d+(?:\.\d+)*)$/.exec(String(row?.displayName ?? "")) ?? [];
-    if (!family || !number || typeof row.value !== "string") continue;
-    const version = number.split(".").map(Number);
-    const kept = families.get(family.toLowerCase());
-    const ahead = kept ? version[0]! - kept.version[0]! || (version[1] ?? 0) - (kept.version[1] ?? 0) : 1;
-    if (ahead > 0 || (ahead === 0 && row.value === family.toLowerCase()))
-      families.set(family.toLowerCase(), { id: row.value, label: `${family} ${number}`, version });
-  }
-  const known = CLAUDE_MODELS.map((model) => model.id);
-  const place = (family: string) => (known.includes(family) ? known.indexOf(family) : known.length);
-  return [...families]
-    .sort(([left], [right]) => place(left) - place(right))
-    .map(([, { id, label }]) => ({ id, label }));
-}
-
-const CLAUDE_MODELS_KEPT_MS = 6 * 60 * 60_000;
-const claudeModelLists = new Map<string, { models: Array<{ id: string; label: string }>; at: number }>();
+const CLAUDE_MODELS_KEPT_MS = 60 * 60_000;
+const claudeModelLists = new Map<string, { models: RuntimeModel[]; at: number }>();
 
 /** What Claude Code answers when it starts: its models at once, and the quota a moment later. */
 function askClaude(accountId: string | undefined) {
@@ -1422,9 +1333,8 @@ function askClaude(accountId: string | undefined) {
   relay.onClose = end;
   relay.ready.catch(end);
   relay.onFrame = (frame) => {
-    type Window = { utilization?: number; resets_at?: string };
     const envelope = frame.response as
-      | { request_id?: string; response?: { models?: unknown; rate_limits?: { five_hour?: Window; seven_day?: Window } } }
+      | { request_id?: string; response?: { models?: unknown; rate_limits?: unknown } }
       | undefined;
     if (frame.type !== "control_response") return;
     if (envelope?.request_id === "spectra-usage-init") {
@@ -1435,13 +1345,12 @@ function askClaude(accountId: string | undefined) {
     if (envelope?.request_id !== "spectra-usage") return;
     models.resolve();
     const limits = envelope.response?.rate_limits;
-    const read = (window?: Window) => usageWindow(window?.utilization, Date.parse(window?.resets_at ?? ""));
-    usage.resolve(limits ? { fiveHour: read(limits.five_hour), weekly: read(limits.seven_day) } : undefined);
+    usage.resolve(limits ? claudeUsage(limits) : undefined);
   };
   return { models: models.promise, usage: usage.promise, close: () => relay.close() };
 }
 
-/** Claude's models, and its quota when asked for. The models alone are asked for a few times a day. */
+/** Claude's models, and its quota when asked for. */
 async function claudeDetails(accountId: string | undefined, includeUsage: boolean) {
   const known = claudeModelLists.get(accountId ?? "");
   const listed = known && Date.now() - known.at < CLAUDE_MODELS_KEPT_MS;
@@ -1474,9 +1383,10 @@ async function claudeStatus(accountId: string | undefined, includeUsage: boolean
       (async (): Promise<RuntimeProviderStatus> => {
         await relay.ready;
         await ended.promise;
-        const status = JSON.parse(lines.join("\n")) as { loggedIn?: boolean; email?: string; subscriptionType?: string };
+        const status = JSON.parse(lines.join("\n")) as { loggedIn?: boolean; authMethod?: string; apiKeySource?: string; subscriptionType?: string };
         if (!status.loggedIn) return { state: "signed-out", models: [] };
-        return { state: "ready", account: status.email, plan: status.subscriptionType, models: CLAUDE_MODELS };
+        const apiKey = Boolean(status.apiKeySource) || /key|console/i.test(status.authMethod ?? "");
+        return { state: "ready", ...(apiKey ? { apiKey } : {}), plan: status.subscriptionType, models: CLAUDE_MODELS };
       })(),
     );
     if (status.state === "ready") {
@@ -1517,166 +1427,90 @@ export async function setupRuntime(provider: SubscriptionProvider, action: Runti
   }
 }
 
-/** What this person's computer offers now: installed, logged in, which models. */
-export async function runtimeStatus(accountId: string | undefined, includeUsage = false) {
+/** What another device may ask of the sign-in on the person's computer: Codex's short code to type, and how it goes. No secret is in any of it. */
+export type SignInAsk = { do: "begin"; provider: "codex"; device: true } | { do: "look"; id: string; seen?: string } | { do: "cancel"; id: string };
+
+export function readSignInAsk(value: unknown): SignInAsk | null {
+  const asked = value as { do?: unknown; provider?: unknown; id?: unknown; seen?: unknown } | null;
+  if (asked?.do === "begin") return asked.provider === "codex" ? { do: "begin", provider: "codex", device: true } : null;
+  const id = typeof asked?.id === "string" && /^[\w-]{1,80}$/.test(asked.id) ? asked.id : null;
+  if (!id) return null;
+  if (asked?.do === "cancel") return { do: "cancel", id };
+  if (asked?.do !== "look") return null;
+  return { do: "look", id, ...(typeof asked.seen === "string" && /^[a-z]{1,20}$/.test(asked.seen) ? { seen: asked.seen } : {}) };
+}
+
+/** Null: that computer isn't on, or its Spectra for desktop is from before this. */
+export async function signInFromAfar(ask: SignInAsk, accountId: string | undefined): Promise<unknown | null> {
+  const relay = new RelaySocket("codex", { args: [], signIn: ask }, accountId);
+  try {
+    // A look waits there for up to twenty seconds for something to change.
+    await withinStatusTime(relay.ready, 28_000);
+    return relay.signIn ?? null;
+  } catch {
+    return null;
+  } finally {
+    relay.close();
+  }
+}
+
+/** What Spectra for desktop is asked of the programs beside it. An update runs only what it knows itself. */
+type ProgramsAsk = { do: "look"; usage?: boolean; seen?: number } | { do: "update"; provider: SubscriptionProvider };
+
+export type RuntimeStatus = Partial<Record<SubscriptionProvider, RuntimeProviderStatus>> & {
+  /** What this answer is, to ask for whatever comes after it. */
+  at?: number;
+  /** Something in it is being read again, or an update is going on. */
+  more?: true;
+};
+
+/** That computer's Spectra for desktop is from before it kept these, until then. */
+const olderUntil = new Map<string, number>();
+
+/** Null: that Spectra for desktop is an older one, and the programs are asked themselves. */
+async function askPrograms(ask: ProgramsAsk, accountId: string | undefined): Promise<RuntimeStatus | null> {
+  const owner = accountId ?? "";
+  if ((olderUntil.get(owner) ?? 0) > Date.now()) return null;
+  // Sent as a start of Claude: an older Bridge says no to one it doesn't know, and starts nothing.
+  const relay = new RelaySocket("claude", { args: [], programs: ask }, accountId);
+  try {
+    await withinStatusTime(relay.ready, "seen" in ask && ask.seen ? 45_000 : 25_000);
+    const said = relay.programs as { at?: unknown; more?: unknown; programs?: unknown } | undefined;
+    const found = (Array.isArray(said?.programs) ? said.programs : []).map(readProgram).flatMap((program) => (program ? [[program.provider, program.status] as const] : []));
+    return { ...Object.fromEntries(found), ...(typeof said?.at === "number" ? { at: said.at } : {}), ...(said?.more === true ? { more: true } : {}) };
+  } catch (error) {
+    if (error instanceof Error && /Update Spectra/.test(error.message)) {
+      olderUntil.set(owner, Date.now() + 60_000);
+      return null;
+    }
+    const status = statusFromError(error);
+    return { codex: status, claude: status };
+  } finally {
+    relay.close();
+  }
+}
+
+/**
+ * What this person's computer offers: installed, logged in, which models, what
+ * is left. Spectra for desktop answers at once with what it keeps and reads it
+ * again behind. `seen`: the last answer, to wait a while for the one after it.
+ */
+export async function runtimeStatus(accountId: string | undefined, includeUsage = false, seen?: number): Promise<RuntimeStatus> {
+  const kept = await askPrograms({ do: "look", usage: includeUsage, ...(seen ? { seen } : {}) }, accountId);
+  if (kept) return kept;
   const [codex, claude] = await Promise.all([codexStatus(accountId, includeUsage), claudeStatus(accountId, includeUsage)]);
   return { codex, claude };
 }
 
-/** The same for one of them, so a slow one never holds up the other. */
-export async function oneRuntimeStatus(provider: SubscriptionProvider, accountId: string | undefined, includeUsage: boolean) {
+/** The same for one of them: an older Spectra for desktop starts it for this, and a slow one never holds up the other. */
+export async function oneRuntimeStatus(provider: SubscriptionProvider, accountId: string | undefined, includeUsage: boolean, seen?: number): Promise<RuntimeStatus> {
+  const kept = await askPrograms({ do: "look", usage: includeUsage, ...(seen ? { seen } : {}) }, accountId);
+  if (kept) return kept;
   return { [provider]: await (provider === "codex" ? codexStatus : claudeStatus)(accountId, includeUsage) };
 }
 
-/** Who can run the work: the person's own CLIs, or Spectra's model. */
-export type RuntimeName = SubscriptionProvider | "spectra";
-
-export const RUNTIME_NAMES: Record<RuntimeName, string> = { codex: "Codex", claude: "Claude Code", spectra: "Spectra" };
-
-/** One runtime in the person's order. `make` gives a fresh session. */
-export type RuntimeLink = { runtime: RuntimeName; make: () => DisposableModelCaller };
-
-export type RuntimeChainCaller = DisposableModelCaller & {
-  /** The runtime that answered last. */
-  finishedWith: () => RuntimeName;
-};
-
-/** The order ran out; the run ends where it is, keeping what it finished. */
-export class RuntimeOrderExhaustedError extends ProviderUnavailableError {
-  constructor(reason: string, cause?: unknown) {
-    super(`${reason}, and you've chosen not to use anything else. What was done so far is saved.`, cause);
-    this.name = "RuntimeOrderExhaustedError";
-  }
-}
-
-const REFUSED = /log ?in|logged|authenticat|\/login|api key|usage limit|rate limit|quota|too many|cannot read this attached/i;
-const UNREACHABLE = /bridge|relay|isn't installed|store unavailable|STORE_UNAVAILABLE|can't be reached|could not reach/i;
-
-/** Why a runtime was left, in words for the hover. */
-export function runtimeChainReason(runtime: RuntimeName, reason: string) {
-  const name = RUNTIME_NAMES[runtime];
-  if (/log ?in|logged|authenticat|\/login|api key/i.test(reason)) return `${name} isn't logged in on this computer`;
-  if (/usage limit|rate limit|quota|too many/i.test(reason)) return `${name} hit its usage limit`;
-  if (/isn't installed/.test(reason)) return `${name} isn't installed on this computer`;
-  if (/cannot read this attached/i.test(reason)) return `${name} can't read the attached file`;
-  if (/different Spectra account/i.test(reason)) return "Bridge on this computer is connected to another account";
-  if (/isn't running/i.test(reason)) return "Spectra for desktop isn't running";
-  if (/bridge|relay|can't be reached|could not reach/i.test(reason)) return "Bridge can't be reached";
-  return `${name} stopped responding`;
-}
-
-/** A runtime the person's computer said it can't reach just now, and why. */
-export type UnreachableRuntime = { runtime: SubscriptionProvider; state: "signed-out" | "not-installed" | "no-bridge" | "error" };
-
-const UNREACHABLE_WORDS: Record<UnreachableRuntime["state"], string> = {
-  "signed-out": "Log in",
-  "not-installed": "isn't installed",
-  "no-bridge": "Spectra for desktop isn't running.",
-  error: "stopped responding",
-};
-
-/**
- * The runtimes a run tries, in order. One this computer already knows it can't
- * reach is left out, so the send starts at the next one without waiting for a
- * failure; the move is still said once. Nothing is left out when that would
- * leave nothing, and a forced runtime runs alone.
- */
-export function runtimeOrderFor(
-  provider: SubscriptionProvider,
-  then: readonly RuntimeName[],
-  unreachable: readonly UnreachableRuntime[],
-): { order: RuntimeName[]; skipped?: { from: RuntimeName; to: RuntimeName; reason: string } } {
-  const full = [...new Set<RuntimeName>([provider, ...(subscriptionProvider() ? [] : then)])];
-  const known = new Map(unreachable.map((entry) => [entry.runtime as RuntimeName, entry.state]));
-  const order = full.filter((runtime) => !known.has(runtime));
-  if (!order.length || order.length === full.length) return { order: full };
-  const state = known.get(provider);
-  return {
-    order,
-    ...(state ? { skipped: { from: provider, to: order[0]!, reason: runtimeChainReason(provider, UNREACHABLE_WORDS[state]) } } : {}),
-  };
-}
-
-const pause = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (!ms || signal.aborted) return resolve();
-    const timer = setTimeout(done, ms);
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
-
-/**
- * The person's runtime order (D1). Each runtime gets one quiet retry: after a
- * second when it couldn't be reached, at once on a fresh session when it went
- * silent. A refusal (usage limit, signed out) is not retried. Then the next in
- * the order; when the order runs out the run stops with a sentence. Spectra's
- * model runs only when it is in the order. SPECTRA_AI_RUNTIME forces one
- * runtime with no retry and no order.
- *
- * The harness hands every call the whole transcript, so a move at any tool
- * boundary loses only the unfinished turn, whose text is taken back through
- * onRetry before it is answered again.
- */
-export function withRuntimeChain(
-  links: readonly RuntimeLink[],
-  hooks: { onMove: (from: RuntimeName, to: RuntimeName, reason: string) => void; retryDelayMs?: number },
-): RuntimeChainCaller {
-  const forced = subscriptionProvider();
-  let index = 0;
-  let current: DisposableModelCaller | null = null;
-  const session = () => (current ??= links[index]!.make());
-  // A dead session can fail to tear down; that must never stop the order.
-  const drop = () => {
-    const leaving = current;
-    current = null;
-    try {
-      leaving?.dispose?.();
-    } catch (error) {
-      traceEvent("runtime.dispose_failed", { reason: error instanceof Error ? error.message.slice(0, 200) : "unknown" });
-    }
-  };
-  const caller = (async (input) => {
-    if (!links.length) throw new RuntimeOrderExhaustedError("Nothing is set to answer");
-    let retried = false;
-    for (;;) {
-      let streamed = false;
-      try {
-        return await session()({
-          ...input,
-          onText: (delta) => {
-            streamed = true;
-            input.onText(delta);
-          },
-        });
-      } catch (error) {
-        if (input.signal.aborted || forced) throw error;
-        const message = error instanceof Error ? error.message : String(error);
-        const runtime = links[index]!.runtime;
-        if (streamed) input.onRetry?.();
-        drop();
-        if (!retried && !REFUSED.test(message)) {
-          retried = true;
-          traceEvent("runtime.retry", { runtime, reason: message.slice(0, 300) });
-          await pause(UNREACHABLE.test(message) ? (hooks.retryDelayMs ?? 1_000) : 0, input.signal);
-          continue;
-        }
-        const reason = runtimeChainReason(runtime, message);
-        traceEvent("runtime.move", { from: runtime, to: links[index + 1]?.runtime ?? null, reason: message.slice(0, 300) });
-        if (index + 1 >= links.length) throw new RuntimeOrderExhaustedError(reason, error);
-        index += 1;
-        retried = false;
-        hooks.onMove(runtime, links[index]!.runtime, reason);
-      }
-    }
-  }) as RuntimeChainCaller;
-  caller.dispose = drop;
-  caller.finishedWith = () => links[index]?.runtime ?? "spectra";
-  return caller;
-}
+/** The person pressed Update. Null: that Spectra for desktop can't yet. */
+export const updateProgram = (provider: SubscriptionProvider, accountId: string | undefined) => askPrograms({ do: "update", provider }, accountId);
 
 /** A single tool-free call: the thread title, compaction, the daily brief. */
 export function subscriptionOneShot(provider: SubscriptionProvider, request: OneShotRequest) {

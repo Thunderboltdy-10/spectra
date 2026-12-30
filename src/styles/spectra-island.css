@@ -73,9 +73,107 @@
     0 16px 32px -18px rgb(70 45 20 / 0.34);
 }
 
+/* The light that draws a card's border (card-light.ts): over the card, and only while it does. */
+.island-card-light {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: var(--z-composer-dock);
+  pointer-events: none;
+}
+.island-card-light path {
+  fill: none;
+  stroke: var(--brand-primary);
+}
+/* An answer lands: the border takes it, the tick is set, and the card goes. */
+[data-island-question-answered] {
+  animation: island-answered 620ms var(--ease-standard) 60ms;
+}
+.island-answered-check {
+  animation: island-answered-check 320ms cubic-bezier(0.2, 1.4, 0.4, 1) 80ms backwards;
+}
+@keyframes island-answered {
+  30% {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-primary) 20%, transparent), var(--shadow-lg);
+  }
+}
+@keyframes island-answered-check {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is([data-island-question-answered], .island-answered-check) {
+  animation: none;
+}
+/* The card floats a little over the island, as high over the icon as over the bar and its tabs. */
+:is([data-island-question], [data-island-question-answered], [data-island-peek]) {
+  margin-bottom: 14px;
+}
+[data-island-dock]:has(> .island-band[data-lowered]) :is([data-island-question], [data-island-question-answered], [data-island-peek]) {
+  margin-bottom: 30px;
+}
+@media (max-height: 560px) {
+  [data-island-dock] :is([data-island-question], [data-island-question-answered], [data-island-peek]) {
+    margin-bottom: 6px;
+  }
+}
+
+/* A card went home (card-life.ts): the tab, the icon or the rail's edge takes it in. */
+.island-rail-tab[data-received] {
+  animation: island-received 600ms var(--ease-standard);
+}
+.island-seal[data-received] {
+  animation: island-received-icon 600ms var(--ease-standard);
+}
+@keyframes island-received {
+  30% {
+    background-color: color-mix(in oklab, var(--brand-primary) 22%, var(--card-paper));
+  }
+}
+@keyframes island-received-icon {
+  30% {
+    scale: 1.14;
+  }
+}
+[data-received="edge"] {
+  background: radial-gradient(56px 90% at var(--received-at, 100%) 50%, color-mix(in oklab, var(--brand-primary) 34%, transparent), transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .island-seal[data-received] {
+    animation: none;
+  }
+}
+html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) .island-seal[data-received] {
+  animation: none;
+}
+
+/* A question waits on a tab past this side of the rail. */
+.island-rail-beyond {
+  position: absolute;
+  top: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--card-paper);
+  pointer-events: none;
+}
+.island-rail-beyond[data-side="start"] {
+  left: 44px;
+}
+.island-rail-beyond[data-side="end"] {
+  right: 4px;
+}
+
 /* The island that rests below the screen's edge rises with a little spring when
    reached for, and sinks the way it came. */
 .island-band {
+  /* The room under the bar: the tabs stand on the bar by it (.island-rail). */
+  --island-under: 16px;
+  padding-bottom: var(--island-under);
   transform-origin: 50% 100%;
   transition:
     translate 340ms cubic-bezier(0.2, 1.18, 0.36, 1),
@@ -94,26 +192,10 @@
   }
 }
 
-/* Its first entrance, in Setup (onboarding/island-entrance.ts): there but
-   unseen while light draws its edge; its paper opens inside the line; the
-   prism that drew it becomes its own, and its light comes up. */
+/* Its first entrance, in Setup (onboarding/island-entrance.ts): its icon is
+   there but unseen until the prism on its way down has reached it. */
 html[data-island-entrance] [data-island-dock] { animation: none; }
-html[data-island-entrance="wait"] [data-island-dock] :is([data-island-bar], .island-rail, .island-morph),
-html[data-island-entrance="wait"] .island-light { opacity: 0; }
-html[data-island-entrance="fill"] [data-island-bar] { animation: island-paper-opens 620ms cubic-bezier(0.3, 0.7, 0.2, 1) both; }
-html[data-island-entrance="fill"] .island-light { opacity: 0; }
-html:is([data-island-entrance="wait"], [data-island-entrance="fill"]) [data-agent-switch] { opacity: 0; }
-@keyframes island-paper-opens {
-  from { clip-path: inset(0 50% round 24px); opacity: 0.4; }
-  to { clip-path: inset(0 0% round 24px); opacity: 1; }
-}
-.island-drawing { position: fixed; inset: 0; z-index: calc(var(--z-composer-dock) + 1); overflow: visible; pointer-events: none; }
-.island-drawing > path { fill: none; stroke: url("#island-drawing-ink"); stroke-linecap: round; }
-.island-drawing-line { stroke-width: 2; }
-.island-drawing-glow { stroke-width: 9; opacity: 0.4; filter: blur(7px); }
-.island-drawing-head { fill: #fff; filter: drop-shadow(0 0 7px var(--brand-primary)) drop-shadow(0 0 18px var(--hue-blue)); }
-.island-drawing[data-met] { opacity: 0; transition: opacity 1.1s var(--ease-standard) 180ms; }
-.island-drawing[data-met] > .island-drawing-head { opacity: 0; }
+html[data-island-entrance="wait"] :is(.island-seal-seat, .island-light) { opacity: 0; }
 /* On Setup's stage a conversation's card leaves room for the words over it. */
 html[data-spectra-setup="stage"] [data-island-thread] { max-height: calc(100dvh - 340px); }
 html[data-spectra-setup="stage"]:has(.stage-try, .stage-choice) [data-island-thread] { max-height: max(240px, calc(100dvh - 530px)); }
@@ -429,8 +511,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   height: 35px;
   align-items: flex-end;
   gap: 3px;
-  padding: 0 6px;
-  translate: -50% calc(-1 * var(--rail-seat, 0px));
+  translate: -50% calc(-1 * (var(--rail-seat, 0px) + var(--island-under)));
   overflow: hidden;
   contain: layout paint;
   pointer-events: none;
@@ -460,8 +541,9 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   border: 1px solid var(--card-border);
   border-bottom: 0;
   border-radius: 10px 10px 0 0;
-  background: var(--card-paper-quiet);
-  padding: 0 12px;
+  /* Its state is its colour: the lip, and a breath of it in the paper. */
+  background: color-mix(in oklab, var(--tab-ink) 9%, var(--card-paper-quiet));
+  padding: 0 6px 0 10px;
   box-shadow:
     inset 0 2px 0 var(--tab-ink),
     inset 0 -1px 0 var(--card-border);
@@ -486,6 +568,14 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
     color 150ms var(--ease-standard);
 }
 
+/* As much of the title as there is room for: it runs out in a fade, not in dots. */
+.island-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 12px 2px 0;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent);
+}
+
 /* Questions put aside: a red count on the tab, and a red lip that shows even at rest. */
 .island-tab-waiting {
   display: inline-grid;
@@ -507,13 +597,13 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
 }
 
 /* What is put away has no lip: at rest only the threads in play show. */
-.island-rail:not([data-raised]) :is(.island-rail-tab[data-side="done"], .island-rail-threads) {
+.island-rail:not([data-raised]) .island-rail-tab[data-side="done"] {
   translate: 0 calc(100% + 1px);
 }
 
 /* The field open, the hand away (LAUNCH-REVIEW F6): a thread that wants nothing keeps its lip, or nothing if
    put away; working, asking, a problem or unread still stand. Hovering or focusing the island raises them all.
-   The ends (new thread, mark all read, every thread, where the island rests) always stand: they are how in. */
+   New thread always stands: it is how in. */
 .island-rail[data-raised][data-settled] :is(.island-rail-tab[data-state="seen"], .island-rail-tab[data-current]:is(span)) {
   translate: 0 calc(100% + 1px);
   transition-delay: 0ms;
@@ -600,7 +690,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
     inset 0 0 0 2px var(--focus-ring-color);
 }
 
-/* The two ends, new thread and every thread: a glyph each, so the rail keeps its room for threads. */
+/* New thread: a glyph, so the rail keeps its room for threads. */
 .island-rail-end {
   width: 31px;
   min-width: 31px;
@@ -609,10 +699,10 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   padding: 0;
 }
 
-/* More tabs to hold: the bar takes the room for five of them. */
+/* More tabs to hold: the bar takes the room for six of them. */
 [data-island-root][data-roomy] { --island-width: 900px; }
 
-/* Five tabs across the field at most; the rest run on to the right, the edge fading into them. */
+/* Six tabs across the field at most; the rest run on to the right, the edge fading into them. */
 .island-rail-scroller {
   display: flex;
   min-width: 0;
@@ -650,9 +740,258 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
 }
 
 
-.island-rail-threads {
-  margin-left: 3px;
+/* Where they would lie on each other, the question about cookies waits until nothing stands over the island. */
+@media (max-width: 1100px) {
+  body:has([data-island-root][data-front]) .cookie-ask {
+    display: none;
+  }
+}
+
+/* The menu on Spectra's icon (island-menu.tsx): a short list, and a panel in its place for each row that has one. */
+.island-menu {
+  width: min(19rem, calc(100vw - 16px));
+}
+
+.island-menu-back {
+  display: flex;
+  width: 100%;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-control, 8px);
+  padding: 0 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  outline: none;
+  transition: background-color 150ms var(--ease-standard);
+}
+
+.island-menu-back:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.island-menu-back:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+
+.island-menu-heading,
+.model-panel-heading {
+  padding: 8px 10px 4px;
   color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+
+.island-menu-link {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding: 4px 10px 0;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  outline: none;
+}
+
+.island-menu-link:is(:hover, :focus-visible) {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Choosing a model (ai/model-panel.tsx): the makers and a gear on a rail, and beside it one short column. */
+/* As tall for what is found as for a maker's models, so nothing moves while typing. */
+.model-panel {
+  display: grid;
+  min-height: 14.5rem;
+  grid-template-columns: 38px minmax(0, 1fr);
+}
+
+.model-panel-rail,
+.model-panel-makers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.model-panel-rail {
+  border-right: 1px solid var(--border-subtle);
+  padding-right: 5px;
+}
+
+.model-panel-maker {
+  position: relative;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-control, 8px);
+  outline: none;
+  transition: background-color 150ms var(--ease-standard);
+}
+
+.model-panel-maker:hover {
+  background: var(--bg-hover);
+}
+
+.model-panel-maker:is([aria-selected="true"], [aria-pressed="true"]) {
+  background: var(--bg-tertiary);
+}
+
+.model-panel-maker:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+
+.model-panel-back,
+.model-panel-gear {
+  color: var(--text-secondary);
+}
+
+.model-panel-gear {
+  margin-top: auto;
+}
+
+/* The one that answers now, whichever is being looked at. */
+.model-panel-maker[data-answers]::after {
+  position: absolute;
+  right: -6px;
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--text-primary);
+  content: "";
+}
+
+.model-panel-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding-left: 5px;
+}
+
+/* Four rows stand without scrolling, so the menu keeps its height from one maker to the next. */
+.model-panel-models {
+  min-height: 8rem;
+  max-height: min(16.5rem, 42dvh);
+  flex: 1;
+  overflow-y: auto;
+}
+
+.model-panel-models--setup {
+  max-height: min(19rem, 56dvh);
+}
+
+.model-panel :is([role="radio"], [data-setup-row]):not(.rounded-chip) {
+  height: 32px;
+}
+
+.model-panel-foot {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding: 6px 0 2px;
+}
+
+.model-panel-thinking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding-left: 10px;
+}
+
+/* What is left of a plan (ai/plan-left.tsx). */
+.plan-left {
+  display: flex;
+  gap: 14px;
+  padding: 0 4px 0 10px;
+}
+
+.plan-left-one {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+}
+
+.plan-left-bar {
+  height: 4px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+}
+
+.plan-left-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+/* A narrow page: the makers stand in a row on top, and everything is tall enough for a thumb. */
+@media (max-width: 560px) {
+  .model-panel {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .model-panel-rail,
+  .model-panel-makers {
+    flex-direction: row;
+  }
+
+  .model-panel-rail {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 4px;
+    padding: 0 0 5px;
+  }
+
+  .model-panel-maker {
+    width: 44px;
+    height: 40px;
+  }
+
+  .model-panel-gear {
+    margin-top: 0;
+    margin-left: auto;
+  }
+
+  .model-panel-maker[data-answers]::after {
+    right: 14px;
+    bottom: -6px;
+    width: 16px;
+    height: 2px;
+  }
+
+  .model-panel-body {
+    padding-left: 0;
+  }
+
+  .model-panel-models,
+  .model-panel-models--setup {
+    max-height: none;
+  }
+
+  .model-panel :is([role="radio"], [data-setup-row]):not(.rounded-chip) {
+    height: 42px;
+  }
+
+  .model-panel-thinking [role="radio"] {
+    height: 34px;
+    padding-inline: 12px;
+  }
 }
 
 /* In play on the left, put away on the right: the rule between them is where a dragged tab changes sides. */
@@ -752,6 +1091,29 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   color: color-mix(in oklab, var(--brand-primary) 90%, var(--text-primary));
 }
 
+.composer-there {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 6px 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  line-height: 20px;
+}
+.composer-there > span {
+  flex: 1;
+  min-width: 0;
+}
+.composer-there b {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
 .composer-heard {
   padding: 0 16px 10px;
   font-size: 13px;
@@ -768,12 +1130,16 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
 @keyframes island-preview-in {
   from {
     opacity: 0;
-    transform: translateX(-14px);
+    transform: translateX(var(--preview-from, -14px));
   }
 }
 
 .island-preview {
   animation: island-preview-in 220ms var(--ease-standard) both;
+}
+
+.island-preview[data-side="left"] {
+  --preview-from: 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -825,7 +1191,56 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   }
 }
 
-/* The works on a reply peek: small tabs in each work's colour, along its top. */
+/* "It's finished" (reply-peek.tsx): its name and words are one press, its works and Undo their own. */
+.peek-open {
+  display: block;
+  width: 100%;
+  padding: 11px 14px 10px;
+  text-align: left;
+  outline: none;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.peek-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.peek-undo {
+  height: 28px;
+  flex: none;
+  padding: 0 8px;
+  border-radius: var(--radius-control, 8px);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+}
+.peek-others {
+  margin: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--card-border-soft);
+  list-style: none;
+}
+.peek-others button {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 14px;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  outline: none;
+}
+:is(.peek-open, .peek-undo, .peek-others button):hover {
+  background: var(--bg-hover);
+}
+:is(.peek-open, .peek-undo, .peek-others button):focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+
+/* The works on it: small tabs in each work's colour. */
 .peek-work {
   display: inline-flex;
   min-width: 0;

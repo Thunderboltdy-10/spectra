@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSteady } from "@/components/ui/steady";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -103,7 +104,8 @@ export function useSuggestedEdits({ artifactId, type, on, settled, content, onCo
     void settle({ ids: said.ids as Id<"suggestedEdits">[], answer: "waiting" }).catch(() => undefined);
   }, [said, settle]);
 
-  const onAnswer = useCallback((id: string, given: SuggestionAnswer) => answer([id], given), [answer]);
+  // The document is not drawn again for every word written in it, only for what is suggested there.
+  const { onAnswer } = useSteady({ onAnswer: (id: string, given: SuggestionAnswer) => answer([id], given) });
   const document = useMemo<DocumentSuggestions | undefined>(
     () => (kind === "document" && on ? { changes: waiting, current: at, apply, onAnswer, onFits: setInDocument } : undefined),
     [at, kind, on, onAnswer, waiting],

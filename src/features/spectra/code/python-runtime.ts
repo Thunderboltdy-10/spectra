@@ -45,6 +45,7 @@ function workerSource(assetBase: string) {
     let outputCharacters = 0;
     let requestId = '';
     let pyodidePromise;
+    const bringing = self.fetch.bind(self);
     const send = (value) => self.postMessage({ ...value, requestId });
     const write = (type, value) => {
       const text = String(value ?? '');
@@ -108,6 +109,11 @@ function workerSource(assetBase: string) {
           },
           list_parameters() { return JSON.stringify(Object.keys(parameters)); },
         }));
+        // Packages come before the doors close: they are fetched like Python itself.
+        if (event.data.packages?.length) {
+          self.fetch = bringing;
+          await pyodide.loadPackage(event.data.packages);
+        }
         const deny = () => Promise.reject(new Error('Network access is disabled in the Spectra Python runtime.'));
         try { self.fetch = deny; } catch {}
         try { self.XMLHttpRequest = class { constructor() { throw new Error('Network access is disabled in the Spectra Python runtime.'); } }; } catch {}
@@ -120,7 +126,6 @@ function workerSource(assetBase: string) {
         try { self.RTCPeerConnection = class { constructor() { throw new Error('Peer connections are disabled in the Spectra Python runtime.'); } }; } catch {}
         try { Object.defineProperty(self, 'indexedDB', { value: undefined, configurable: false }); } catch {}
         try { Object.defineProperty(self, 'caches', { value: undefined, configurable: false }); } catch {}
-        if (event.data.packages?.length) await pyodide.loadPackage(event.data.packages);
         const projectRoot = '/home/pyodide/project/' + requestId.replace(/[^a-z0-9_-]/gi, '').slice(0, 80);
         pyodide.FS.mkdirTree(projectRoot);
         const assetPaths = {};

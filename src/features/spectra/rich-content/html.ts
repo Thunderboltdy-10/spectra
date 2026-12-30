@@ -1,3 +1,5 @@
+import { withoutTags } from "../../../../shared/markup";
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
 import {
   richContentAst,
   type RichAlign,
@@ -94,7 +96,7 @@ function trimmed(content: RichInline[]) {
   const first = content[0];
   if (first?.type === "text") first.text = first.text.replace(/^\s+/, "");
   const last = content[content.length - 1];
-  if (last?.type === "text") last.text = last.text.replace(/\s+$/, "");
+  if (last?.type === "text") last.text = last.text.trimEnd();
   return content.filter((inline) => inline.type !== "text" || inline.text);
 }
 
@@ -181,10 +183,9 @@ function blocksOf(nodes: Iterable<Node>): RichBlockDraft[] {
 }
 
 function fallbackText(html: string) {
-  return html
-    .replace(/<\s*br\s*\/?\s*>/gi, "\n")
-    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
+  return withoutTags(wordsWithoutEmbeds(html)
+    .replace(/<\s{0,20}br\s{0,20}\/?\s{0,20}>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, "\n"))
     .replace(/&nbsp;/gi, " ")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")

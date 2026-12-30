@@ -27,6 +27,57 @@ export function isOfficeHtml(html: string) {
   return /urn:schemas-microsoft-com:office|class="?Mso|mso-/i.test(html);
 }
 
+const SLICE = "data-pm-slice";
+
+/**
+ * What a copied piece says about the blocks around it, with only plain values
+ * left. An editor writes this note for itself and builds blocks from it
+ * without asking their own rules, so a web page that writes one could put in
+ * an address, markup or a whole element. Colours, names, sizes and levels stay.
+ */
+function plainContext(note: string) {
+  const parts = /^(\d{1,4} \d{1,4}(?: -\d{1,2})?) ([\s\S]*)$/.exec(note);
+  if (!parts) return "0 0 []";
+  const plain = (value: unknown) =>
+    value === null || typeof value === "boolean" || typeof value === "number" ||
+    (typeof value === "string" && /^[\w #.,%()-]{0,200}$/.test(value)) ||
+    (Array.isArray(value) && value.length <= 100 && value.every((entry) => entry === null || typeof entry === "number"));
+  try {
+    const context: unknown = JSON.parse(parts[2]!);
+    if (!Array.isArray(context) || context.length > 100) return `${parts[1]} []`;
+    const kept = context.map((entry: unknown, at) => {
+      if (at % 2 === 0) return typeof entry === "string" ? entry : "";
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+      return Object.fromEntries(Object.entries(entry).filter(([key, value]) => key !== "__proto__" && plain(value)));
+    });
+    return `${parts[1]} ${JSON.stringify(kept)}`;
+  } catch {
+    return `${parts[1]} []`;
+  }
+}
+
+/** Pasted HTML whose notes about its surroundings can hold nothing but plain values. */
+function withPlainContext(html: string): string {
+  let now = html;
+  // Written out and read again, broken HTML can turn into something else: looked at until it stays the same.
+  for (let round = 0; round < 3; round += 1) {
+    if (!now.toLowerCase().includes(SLICE)) return now;
+    // A template keeps loose table rows and runs nothing.
+    const template = new DOMParser().parseFromString("", "text/html").createElement("template");
+    template.innerHTML = now;
+    for (const element of Array.from(template.content.querySelectorAll(`[${SLICE}]`))) element.setAttribute(SLICE, plainContext(element.getAttribute(SLICE) ?? ""));
+    const next = template.innerHTML;
+    if (next === now) return next;
+    now = next;
+  }
+  return now.replace(/data-pm-slice/gi, "data-was-slice");
+}
+
+/** What every editor does with pasted HTML before reading it: Word's made plain, and no note from outside believed. */
+export function cleanOfficeHtml(html: string): string {
+  return typeof DOMParser === "undefined" ? html : withPlainContext(plainOfficeHtml(html));
+}
+
 /**
  * Word's HTML made plain HTML a document reads as Word meant it: its list
  * paragraphs (a paragraph per item, the bullet drawn as text) become real
@@ -34,8 +85,8 @@ export function isOfficeHtml(html: string) {
  * class names) goes. Bold, italics, colours, headings, tables and links stay.
  * Any other HTML comes back as it was.
  */
-export function cleanOfficeHtml(html: string): string {
-  if (!isOfficeHtml(html) || typeof DOMParser === "undefined") return html;
+function plainOfficeHtml(html: string): string {
+  if (!isOfficeHtml(html)) return html;
   const marked = html
     .replace(CONDITIONAL, "")
     .replace(WORD_MARKER, (_, marker: string) => {

@@ -2,11 +2,15 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
+import { helperForRun, helperRead, helpersJoin, helpersOf, helpedThread, mainThread } from "./helpers";
 import { mutation } from "./orgNodeMutation";
 import { trashGoesAt } from "../shared/trash";
-import { artifactSummaryFor, findPrimaryNode, purgeSourceNodes } from "./orgTreeShared";
+import { findPrimaryNode, purgeSourceNodes } from "./orgTreeShared";
 import { isActiveRunStatus } from "./spectraRunLifecycle";
+import { dropWrittenDown } from "./threadHistoryShared";
 import { ensureThreadWorkspacePlacement, requireSpectraActor } from "./spectraShared";
+import { forgetPlace } from "./placeForgetting";
+import { asPerson, keepForPerson, personOf, threadsInWork, workFor, type WorkOf } from "./workPeople";
 
 /*
  * The chat of a work (docs/product/WORK.md, "One chat"). A work has one chat
@@ -16,35 +20,27 @@ import { ensureThreadWorkspacePlacement, requireSpectraActor } from "./spectraSh
  * before stay readable as earlier chats.
  *
  * That chat does the work itself. Now and then it gives a separate job away to
- * a helper, a conversation of Spectra's own that nobody has to look at. Its
- * limits are kept here, not asked for in words: two at a time, none of their
- * own, and never two on one artifact.
+ * a helper (helpers.ts).
  */
 
-export const MAX_WORKING_HELPERS = 2;
-export const MAX_HELPERS = 8;
-/** Asked, and its run not there yet: held this long, so two asked at once are both counted. */
-const ASKED_HELD_MS = 60_000;
-const REPORT_CHARS = 6_000;
 const EARLIER_SHOWN = 20;
 
 type Thread = Doc<"spectraThreads">;
-type Unit = Doc<"workUnits">;
+type Unit = WorkOf;
 type Actor = Awaited<ReturnType<typeof requireSpectraActor>>;
-export type HelperState = "working" | "done" | "stopped";
 
 const isTheirs = (thread: Thread | null, actor: Actor): thread is Thread =>
   Boolean(thread && thread.ownerAccountId === actor.accountId && thread.schoolId === actor.schoolId && thread.status === "active");
 
-/** A conversation of the person's own: not a passport's reading, not a helper's job. */
-export const isOwnChat = (thread: Pick<Thread, "passport" | "workRole">) => !thread.passport && thread.workRole !== "helper";
+/** A conversation of the person's own: not a passport's reading, not a helper's job, not a schedule's run. */
+export const isOwnChat = (thread: Pick<Thread, "passport" | "workRole" | "scheduleRunId">) => !thread.passport && thread.workRole !== "helper" && !thread.scheduleRunId;
 
+/** The work as this person has it, theirs or shared with them: its chats are always their own. */
 async function ownUnit(ctx: QueryCtx | MutationCtx, workUnitId: Id<"workUnits">) {
   const actor = await requireSpectraActor(ctx);
-  const unit = await ctx.db.get(workUnitId);
-  if (!unit || unit.removedAt || unit.ownerAccountId !== actor.accountId || unit.schoolId !== actor.schoolId)
-    throw new Error("WORK_UNIT_NOT_FOUND: That work isn't here any more.");
-  return { actor, unit };
+  const found = await workFor(ctx, actor, workUnitId);
+  if (!found) throw new Error("WORK_UNIT_NOT_FOUND: That work isn't here any more.");
+  return { actor, unit: found.unit };
 }
 
 async function ownThread(ctx: QueryCtx | MutationCtx, threadId: Id<"spectraThreads">) {
@@ -53,19 +49,6 @@ async function ownThread(ctx: QueryCtx | MutationCtx, threadId: Id<"spectraThrea
   if (!isTheirs(thread, actor)) throw new Error("THREAD_NOT_FOUND: That conversation isn't here any more.");
   return { actor, thread };
 }
-
-/** The work's chat, when it is still there. */
-export async function mainThread(ctx: QueryCtx | MutationCtx, unit: Unit) {
-  const thread = unit.mainThreadId ? await ctx.db.get(unit.mainThreadId) : null;
-  return thread && thread.status === "active" && thread.workUnitId === unit._id && thread.workRole === "main" ? thread : null;
-}
-
-const threadsOf = (ctx: QueryCtx | MutationCtx, unit: Unit, role: "earlier" | "helper", limit: number) =>
-  ctx.db
-    .query("spectraThreads")
-    .withIndex("by_work", (q) => q.eq("workUnitId", unit._id).eq("workRole", role))
-    .order("desc")
-    .take(limit);
 
 /** The island shows a work's chat as the work. */
 async function markTabs(ctx: MutationCtx, threadId: Id<"spectraThreads">, patch: Partial<Doc<"spectraRunTabs">>) {
@@ -85,9 +68,10 @@ export async function becomeMain(ctx: MutationCtx, unit: Unit, thread: Thread) {
     else await becomeEarlier(ctx, unit, before);
   }
   await ctx.db.patch(thread._id, { workUnitId: unit._id, workRole: "main", title: unit.title, titleSetByOwner: true });
-  await ctx.db.patch(unit._id, { mainThreadId: thread._id });
+  await keepForPerson(ctx, unit, { mainThreadId: thread._id });
   await markTabs(ctx, thread._id, { workUnitId: unit._id });
   await purgeSourceNodes(ctx, "thread", thread._id);
+  await helpersJoin(ctx, thread, unit);
 }
 
 async function becomeEarlier(ctx: MutationCtx, unit: Unit, thread: Thread) {
@@ -114,6 +98,16 @@ async function letGo(ctx: MutationCtx, thread: Thread) {
   await ensureThreadWorkspacePlacement(ctx, { threadId: thread._id, ownerAccountId: thread.ownerAccountId, workspaceId: thread.workspaceId, pinned: thread.pinned });
 }
 
+/** Someone is no longer in a work that was shared with them: what they said about it stays theirs, as ordinary conversations. */
+export async function letChatsGo(ctx: MutationCtx, workUnitId: Id<"workUnits">, accountId: Id<"accounts">) {
+  const threads = await ctx.db.query("spectraThreads").withIndex("by_work_person", (q) => q.eq("workUnitId", workUnitId).eq("ownerAccountId", accountId)).take(100);
+  for (const thread of threads) {
+    // A helper's report is in the chat that asked for it.
+    if (thread.workRole === "helper") await ctx.db.patch(thread._id, { status: "deleted", workUnitId: undefined });
+    else await letGo(ctx, thread);
+  }
+}
+
 /** The work was taken away: its chat leaves the island with it, and is there again if the work comes back. */
 export async function putChatAway(ctx: MutationCtx, unit: Unit) {
   const main = await mainThread(ctx, unit);
@@ -134,10 +128,16 @@ export async function sweepEndedWorks(ctx: MutationCtx, now: number, budget: num
   };
   const due = await ctx.db.query("workUnits").withIndex("by_threads_end", (q) => q.gt("threadsEndAt", 0).lt("threadsEndAt", now)).take(10);
   for (const unit of due) {
-    for (;;) {
-      const aside = (workRole: "helper" | "earlier") => ctx.db.query("spectraThreads").withIndex("by_work", (q) => q.eq("workUnitId", unit._id).eq("workRole", workRole)).first();
+    // In a shared work everybody has chats of their own.
+    const members = await ctx.db.query("workMembers").withIndex("by_work", (q) => q.eq("workUnitId", unit._id)).take(200);
+    const left = [unit.ownerAccountId, ...members.map((member) => member.accountId)];
+    while (left.length) {
+      const aside = (workRole: "helper" | "earlier") => ctx.db.query("spectraThreads").withIndex("by_work_person", (q) => q.eq("workUnitId", unit._id).eq("ownerAccountId", left[0]!).eq("workRole", workRole)).first();
       const thread = (await aside("helper")) ?? (await aside("earlier"));
-      if (!thread) break;
+      if (!thread) {
+        left.shift();
+        continue;
+      }
       const messages = await ctx.db.query("spectraMessages").withIndex("by_thread", (q) => q.eq("threadId", thread._id)).take(budget);
       for (const message of messages) await ctx.db.delete(message._id);
       count("spectraMessages", messages.length);
@@ -145,14 +145,16 @@ export async function sweepEndedWorks(ctx: MutationCtx, now: number, budget: num
       const tabs = await ctx.db.query("spectraRunTabs").withIndex("by_thread", (q) => q.eq("threadId", thread._id)).take(100);
       for (const tab of tabs) await ctx.db.delete(tab._id);
       count("spectraRunTabs", tabs.length);
+      count("spectraThreadHistory", await dropWrittenDown(ctx, thread._id));
       count("orgNodes", await purgeSourceNodes(ctx, "thread", thread._id));
       await ctx.db.delete(thread._id);
       count("spectraThreads", 1);
       if (budget <= 0) return { removed, more: true };
     }
     if (unit.removedAt) {
+      count("workLog", await forgetPlace(ctx, "work", unit._id));
       const main = await mainThread(ctx, unit);
-      if (main) await ctx.db.patch(main._id, { workUnitId: undefined, workRole: undefined });
+      if (main) await letGo(ctx, main);
       await ctx.db.delete(unit._id);
       count("workUnits", 1);
     } else await ctx.db.patch(unit._id, { threadsEndAt: undefined });
@@ -171,15 +173,16 @@ export async function touchWork(ctx: MutationCtx, thread: Thread, now: number) {
   if (thread.workRole !== "main" || !thread.workUnitId) return;
   const unit = await ctx.db.get(thread.workUnitId);
   // Still talked about after it was finished: what is around its chat stays as long again.
-  if (unit && !unit.removedAt) await ctx.db.patch(unit._id, { updatedAt: now, ...(unit.threadsEndAt ? { threadsEndAt: trashGoesAt(now) } : {}) });
+  // Somebody else's chat about it is their own: their talking moves nothing for the others.
+  if (unit && !unit.removedAt && unit.ownerAccountId === thread.ownerAccountId) await ctx.db.patch(unit._id, { updatedAt: now, ...(unit.threadsEndAt ? { threadsEndAt: trashGoesAt(now) } : {}) });
 }
 
 /** Where what the chat makes is filed: the workspace the work's own things are in. */
 async function workspaceOf(ctx: MutationCtx, unit: Unit) {
   for (const link of unit.links.slice(0, 8)) {
-    const node = await findPrimaryNode(ctx, unit.ownerAccountId, "work", link.artifactId);
+    const node = await findPrimaryNode(ctx, personOf(unit), "work", link.artifactId);
     const workspace = node && node.deletedAt === undefined && node.workspaceContextId ? await ctx.db.get(node.workspaceContextId) : null;
-    if (workspace && workspace.ownerAccountId === unit.ownerAccountId && workspace.schoolId === unit.schoolId && workspace.status === "active") return workspace._id;
+    if (workspace && workspace.ownerAccountId === personOf(unit) && workspace.schoolId === unit.schoolId && workspace.status === "active") return workspace._id;
   }
   return undefined;
 }
@@ -196,7 +199,7 @@ export async function chatFor(ctx: MutationCtx, unit: Unit) {
   const known = beside ? await ctx.db.get(beside) : null;
   const linked = new Set(unit.links.map((link) => link.artifactId));
   if (
-    known && known.status === "active" && known.ownerAccountId === unit.ownerAccountId && known.schoolId === unit.schoolId &&
+    known && known.status === "active" && known.ownerAccountId === personOf(unit) && known.schoolId === unit.schoolId &&
     !known.workUnitId && !known.passport && !unit.mainThreadId &&
     [known.artifactId, ...(known.contextArtifactIds ?? [])].some((id) => id && linked.has(id))
   ) {
@@ -205,7 +208,7 @@ export async function chatFor(ctx: MutationCtx, unit: Unit) {
   }
   const now = Date.now();
   const threadId = await ctx.db.insert("spectraThreads", {
-    ownerAccountId: unit.ownerAccountId,
+    ownerAccountId: personOf(unit),
     schoolId: unit.schoolId,
     title: unit.title,
     titleSetByOwner: true,
@@ -219,7 +222,7 @@ export async function chatFor(ctx: MutationCtx, unit: Unit) {
     createdAt: now,
     updatedAt: now,
   });
-  await ctx.db.patch(unit._id, { mainThreadId: threadId });
+  await keepForPerson(ctx, unit, { mainThreadId: threadId });
   return (await ctx.db.get(threadId))!;
 }
 
@@ -277,8 +280,9 @@ export const undoMove = mutation({
   handler: async (ctx, { threadId, to, title }) => {
     const { thread } = await ownThread(ctx, threadId);
     if (!thread.workUnitId || !isOwnChat(thread)) return null;
-    const unit = await ctx.db.get(thread.workUnitId);
-    if (unit && unit.mainThreadId === thread._id) await ctx.db.patch(unit._id, { mainThreadId: undefined });
+    const kept = await ctx.db.get(thread.workUnitId);
+    const unit = kept && (await asPerson(ctx, kept, thread.ownerAccountId));
+    if (unit && unit.mainThreadId === thread._id) await keepForPerson(ctx, unit, { mainThreadId: undefined });
     await letGo(ctx, thread);
     await ctx.db.patch(thread._id, { title: title.trim().slice(0, 88) || thread.title });
     if (to) {
@@ -299,7 +303,7 @@ export const renew = mutation({
     const last = main.lastRunId ? await ctx.db.get(main.lastRunId) : null;
     if (last && isActiveRunStatus(last.status)) throw new Error("WORK_CHAT_BUSY: Spectra is still answering here. Stop it first.");
     await becomeEarlier(ctx, unit, main);
-    const thread = await chatFor(ctx, (await ctx.db.get(unit._id))!);
+    const thread = await chatFor(ctx, await asPerson(ctx, (await ctx.db.get(unit._id))!, personOf(unit)));
     return { threadId: thread._id, before: main._id };
   },
 });
@@ -316,88 +320,18 @@ export const bringBack = mutation({
   },
 });
 
-/* ------------------------------------------------------------ helpers */
-
-async function runOf(ctx: QueryCtx | MutationCtx, thread: Thread) {
-  if (!thread.lastRunId) return null;
-  const tab = await ctx.db
-    .query("spectraRunTabs")
-    .withIndex("by_account_run", (q) => q.eq("ownerAccountId", thread.ownerAccountId).eq("runId", thread.lastRunId!))
-    .first();
-  if (tab?.runSummary?._id === thread.lastRunId) return tab.runSummary;
-  return await ctx.db.get(thread.lastRunId);
-}
-
-/** Working, back with something, or ended without it. Read from its run, so a stopped or lost one never counts as working. */
-async function stateOf(ctx: QueryCtx | MutationCtx, thread: Thread, now: number): Promise<{ state: HelperState; runId?: Id<"spectraAiRuns">; executionId?: string }> {
-  const helper = thread.helper!;
-  const run = await runOf(ctx, thread);
-  const since = run && "createdAt" in run ? run.createdAt : 0;
-  if (run && isActiveRunStatus(run.status)) return { state: "working", runId: run._id, executionId: run.executionId };
-  if (since < helper.askedAt && !helper.reportedAt && now - helper.askedAt < ASKED_HELD_MS) return { state: "working" };
-  return { state: helper.reportedAt ? "done" : "stopped" };
-}
-
-async function helpersOf(ctx: QueryCtx | MutationCtx, unit: Unit, now: number) {
-  const threads = (await threadsOf(ctx, unit, "helper", 40)).filter((thread) => thread.helper && thread.status === "active");
-  return await Promise.all(threads.map(async (thread) => ({ thread, ...(await stateOf(ctx, thread, now)) })));
-}
-
-const helperRead = ({ thread, state, runId, executionId }: Awaited<ReturnType<typeof helpersOf>>[number]) => ({
-  threadId: thread._id,
-  name: thread.helper!.name,
-  task: thread.helper!.task,
-  about: thread.helper!.about,
-  state,
-  ...(runId ? { runId } : {}),
-  ...(executionId ? { executionId } : {}),
-  edits: thread.helper!.edits,
-  report: thread.helper!.report,
-  askedAt: thread.helper!.askedAt,
-  reportedAt: thread.helper!.reportedAt,
-});
-
-/** Who is helping in a work right now. Its tab carries them, so what shows them asks nothing more. */
-export async function workingHelpers(ctx: QueryCtx, workUnitId: Id<"workUnits">) {
-  const unit = await ctx.db.get(workUnitId);
-  if (!unit || unit.removedAt) return [];
-  return (await helpersOf(ctx, unit, Date.now())).flatMap((each) => (each.state === "working" ? [{ threadId: each.thread._id, name: each.thread.helper!.name, about: each.thread.helper!.about }] : []));
-}
-
-/** Who is helping a work's chat right now and what each is doing this moment, for the foot of that chat. */
-export const helping = query({
-  args: { threadId: v.string() },
-  handler: async (ctx, args) => {
-    const actor = await requireSpectraActor(ctx);
-    const id = ctx.db.normalizeId("spectraThreads", args.threadId);
-    const thread = id && (await ctx.db.get(id));
-    if (!thread || !isTheirs(thread, actor) || thread.workRole !== "main" || !thread.workUnitId) return [];
-    const unit = await ctx.db.get(thread.workUnitId);
-    if (!unit || unit.removedAt) return [];
-    const working = (await helpersOf(ctx, unit, Date.now())).filter((each) => each.state === "working");
-    return await Promise.all(
-      working.map(async ({ thread: helper, runId }) => ({
-        threadId: helper._id,
-        name: helper.helper!.name,
-        about: helper.helper!.about,
-        doing: runId ? (await ctx.db.get(runId))?.dockSummary?.checkpointSummary : undefined,
-      })),
-    );
-  },
-});
-
 /** The work's chat, who is helping, and the conversations from before: what its page shows, folded. */
 export const about = query({
   args: { workUnitId: v.string() },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const id = ctx.db.normalizeId("workUnits", args.workUnitId);
-    const unit = id && (await ctx.db.get(id));
-    if (!unit || unit.removedAt || unit.ownerAccountId !== actor.accountId || unit.schoolId !== actor.schoolId) return null;
+    const unit = id && (await workFor(ctx, actor, id))?.unit;
+    if (!unit) return null;
     const [main, helpers, kept, ...aboutLinks] = await Promise.all([
       mainThread(ctx, unit),
-      helpersOf(ctx, unit, Date.now()),
-      threadsOf(ctx, unit, "earlier", EARLIER_SHOWN),
+      helpersOf(ctx, { unit }, Date.now()),
+      threadsInWork(ctx, unit, "earlier", EARLIER_SHOWN),
       ...unit.links.map((link) => ctx.db.query("spectraThreads").withIndex("by_artifact", (q) => q.eq("artifactId", link.artifactId)).order("desc").take(10)),
     ]);
     // Those kept in it, and those from before works had a chat that are about something in it.
@@ -421,16 +355,12 @@ export const about = query({
 /** What a run needs of the work its conversation belongs to (workUnits.chatForRun): the record as `read` reads it, who is helping, and how many chats came before. */
 export async function chatInWork<Work>(ctx: QueryCtx, threadId: Id<"spectraThreads">, read: (actor: Awaited<ReturnType<typeof ownThread>>["actor"], unit: Unit) => Promise<Work>) {
   const { actor, thread } = await ownThread(ctx, threadId);
-  if (!thread.workUnitId || !thread.workRole) return null;
-  const unit = await ctx.db.get(thread.workUnitId);
-  if (!unit || unit.removedAt || unit.ownerAccountId !== actor.accountId) return null;
+  if (!thread.workUnitId || !thread.workRole) return await helpedThread(ctx, thread);
+  const unit = (await workFor(ctx, actor, thread.workUnitId))?.unit;
+  if (!unit) return null;
   const work = await read(actor, unit);
-  if (thread.workRole === "helper") {
-    const helper = thread.helper!;
-    const titles = await Promise.all(helper.edits.map(async (id) => ({ id, title: String((await artifactSummaryFor(ctx, id))?.projection?.title ?? "Untitled") })));
-    return { role: "helper" as const, work, helper: { name: helper.name, task: helper.task, edits: titles } };
-  }
-  const [helpers, earlier] = await Promise.all([helpersOf(ctx, unit, Date.now()), threadsOf(ctx, unit, "earlier", EARLIER_SHOWN)]);
+  if (thread.workRole === "helper") return { role: "helper" as const, work, helper: await helperForRun(ctx, thread) };
+  const [helpers, earlier] = await Promise.all([helpersOf(ctx, { unit }, Date.now()), threadsInWork(ctx, unit, "earlier", EARLIER_SHOWN)]);
   return {
     role: thread.workRole,
     work,
@@ -457,182 +387,11 @@ export async function heardIn(ctx: QueryCtx, unit: Unit) {
   if (!main?.messageCount) return null;
   const [messages, helpers] = await Promise.all([
     ctx.db.query("spectraMessages").withIndex("by_thread_ordinal", (q) => q.eq("threadId", main._id)).order("desc").take(HEARD_MESSAGES),
-    threadsOf(ctx, unit, "helper", 4),
+    threadsInWork(ctx, unit, "helper", 4),
   ]);
   return {
     notes: (main.summaryLong ?? "").slice(-HEARD_NOTES),
     last: messages.reverse().flatMap((message) => (message.role === "user" || message.role === "assistant") && !message.metadata?.helper && message.content.trim() ? [{ who: message.role, said: message.content.replace(/\s+/g, " ").trim().slice(0, HEARD_CHARS) }] : []),
     reports: helpers.flatMap((thread) => (thread.helper?.report ? [{ name: thread.helper.name, said: thread.helper.report.slice(0, HEARD_CHARS) }] : [])),
   };
-}
-
-const vHelperAsk = {
-  runId: v.id("spectraAiRuns"),
-  executionId: v.string(),
-  name: v.string(),
-  task: v.string(),
-  about: v.optional(v.string()),
-  edits: v.optional(v.array(v.string())),
-  then: v.optional(v.string()),
-};
-
-async function askingRun(ctx: MutationCtx, runId: Id<"spectraAiRuns">, executionId: string) {
-  const actor = await requireSpectraActor(ctx);
-  const run = await ctx.db.get(runId);
-  const thread = run?.threadId ? await ctx.db.get(run.threadId) : null;
-  if (!run || run.ownerAccountId !== actor.accountId || run.executionId !== executionId || !thread) throw new Error("AI run not found");
-  if (thread.workRole === "helper") throw new Error("HELPER_NESTED: A helper does its own job and has no helpers.");
-  const unit = thread.workRole === "main" && thread.workUnitId ? await ctx.db.get(thread.workUnitId) : null;
-  if (!unit || unit.removedAt) throw new Error("HELPER_NEEDS_WORK: Helpers belong to a work's own chat. Do this yourself here.");
-  return { actor, run, thread, unit };
-}
-
-/**
- * Gives a job away. A name the work already knows is the same helper again,
- * with what it learned; one still working takes the words into what it is
- * doing. Every limit is checked here, whatever the asking chat was told.
- */
-/** Whoever watches the work's tab hears that someone else, or one fewer, is helping. */
-async function tellTab(ctx: MutationCtx, main: Id<"spectraThreads">, now: number) {
-  const tab = await ctx.db.query("spectraRunTabs").withIndex("by_thread", (q) => q.eq("threadId", main)).order("desc").first();
-  if (tab) await ctx.db.patch(tab._id, { updatedAt: now });
-}
-
-export const ask = mutation({
-  args: vHelperAsk,
-  handler: async (ctx, args) => {
-    const { actor, run, unit } = await askingRun(ctx, args.runId, args.executionId);
-    const name = args.name.replace(/\s+/g, " ").trim().slice(0, 40);
-    const task = args.task.trim().slice(0, 6_000);
-    if (!name || !task) throw new Error("HELPER_INVALID: Give the helper a short name and a whole job.");
-    const now = Date.now();
-    const helpers = await helpersOf(ctx, unit, now);
-    const known = helpers.find((each) => each.thread.helper!.name.toLocaleLowerCase() === name.toLocaleLowerCase());
-    if (known?.state === "working") {
-      if (!known.runId || !known.executionId) throw new Error(`HELPER_BUSY: ${name} is only just starting. It has its job already.`);
-      return { threadId: known.thread._id, name: known.thread.helper!.name, joined: { runId: known.runId, executionId: known.executionId }, task };
-    }
-    const working = helpers.filter((each) => each.state === "working");
-    if (working.length >= MAX_WORKING_HELPERS)
-      throw new Error(`HELPER_LIMIT: ${working.map((each) => each.thread.helper!.name).join(" and ")} are still working, and two at a time is the most. Do this yourself, or once one is back.`);
-    if (!known && helpers.length >= MAX_HELPERS)
-      throw new Error(`HELPER_LIMIT: This work has had ${MAX_HELPERS} helpers. Ask one of them again: ${helpers.map((each) => each.thread.helper!.name).join(", ")}.`);
-    const edits: Id<"spectraArtifacts">[] = [];
-    for (const value of args.edits ?? []) {
-      const id = ctx.db.normalizeId("spectraArtifacts", value);
-      if (!id) throw new Error("HELPER_INVALID: One of the artifacts it would change isn't there. Use ids from search or the work.");
-      const holder = working.find((each) => each.thread.helper!.edits.includes(id));
-      if (holder) throw new Error(`HELPER_HOLDS: ${holder.thread.helper!.name} is changing that artifact now, and only one at a time may.`);
-      edits.push(id);
-    }
-    const then = args.then?.trim().slice(0, 600);
-    const about = args.about?.replace(/\s+/g, " ").trim().slice(0, 120);
-    const helper = { name: known?.thread.helper!.name ?? name, task, ...(about ? { about } : {}), edits: edits.slice(0, 6), askedAt: now, askedByRunId: run._id, ...(then ? { then } : {}) };
-    await tellTab(ctx, unit.mainThreadId!, now);
-    if (known) {
-      await ctx.db.patch(known.thread._id, { helper });
-      return { threadId: known.thread._id, name: helper.name, joined: null, task };
-    }
-    const main = (await mainThread(ctx, unit))!;
-    const threadId = await ctx.db.insert("spectraThreads", {
-      ownerAccountId: actor.accountId,
-      schoolId: actor.schoolId,
-      title: name,
-      titleSetByOwner: true,
-      origin: "chat",
-      workspaceId: main.workspaceId,
-      workUnitId: unit._id,
-      workRole: "helper",
-      helper,
-      ...(main.runtime ? { runtime: main.runtime } : {}),
-      status: "active",
-      messageCount: 0,
-      readSchemaVersion: 1,
-      createdAt: now,
-      updatedAt: now,
-    });
-    return { threadId, name, joined: null, task };
-  },
-});
-
-/** Its run could not start: it holds no place. */
-export const unask = mutation({
-  args: { threadId: v.id("spectraThreads") },
-  handler: async (ctx, { threadId }) => {
-    const { thread } = await ownThread(ctx, threadId);
-    if (!thread.helper) return null;
-    if (!thread.messageCount) await ctx.db.patch(thread._id, { status: "deleted" });
-    else await ctx.db.patch(thread._id, { helper: { ...thread.helper, askedAt: 0 } });
-    return null;
-  },
-});
-
-/** Who is changing this artifact right now, when a helper of this work is: the chat leaves it alone until then. */
-export const heldBy = query({
-  args: { threadId: v.id("spectraThreads"), artifactId: v.string() },
-  handler: async (ctx, { threadId, artifactId }) => {
-    const { thread } = await ownThread(ctx, threadId);
-    const unit = thread.workUnitId ? await ctx.db.get(thread.workUnitId) : null;
-    if (!unit) return null;
-    const holder = (await helpersOf(ctx, unit, Date.now())).find((each) => each.state === "working" && each.thread._id !== thread._id && each.thread.helper!.edits.some((id) => id === artifactId));
-    return holder ? holder.thread.helper!.name : null;
-  },
-});
-
-/**
- * A helper is back. What it found is always kept in the chat as a folded
- * message, so no answer that was only just starting or ending can lose it. A
- * chat that is answering hears it in the middle of that too, and one at rest
- * goes on with what was to come after (`goOn`), which the caller starts.
- */
-export const report = mutation({
-  args: { runId: v.id("spectraAiRuns"), executionId: v.string(), report: v.string(), failed: v.optional(v.boolean()) },
-  handler: async (ctx, args) => {
-    const actor = await requireSpectraActor(ctx);
-    const run = await ctx.db.get(args.runId);
-    const thread = run?.threadId ? await ctx.db.get(run.threadId) : null;
-    if (!run || run.ownerAccountId !== actor.accountId || run.executionId !== args.executionId || !thread?.helper || !thread.workUnitId) throw new Error("AI run not found");
-    if (thread.helper.reportedAt && thread.helper.reportedAt >= thread.helper.askedAt) return { goOn: null };
-    const now = Date.now();
-    const unit = await ctx.db.get(thread.workUnitId);
-    const main = unit && !unit.removedAt ? await mainThread(ctx, unit) : null;
-    const said = args.report.trim().slice(0, REPORT_CHARS) || (args.failed ? "It stopped before it had anything." : "Done.");
-    await ctx.db.patch(thread._id, { helper: { ...thread.helper, report: said, reportedAt: now } });
-    if (main) await tellTab(ctx, main._id, now);
-    if (!main) return { goOn: null };
-    const { name, then } = thread.helper;
-    const heard = `[Spectra] Your helper ${name} ${args.failed ? "stopped before finishing" : "is back"}. The person has not seen this:\n${said}${then ? `\n\nYou meant to go on with: ${then}` : ""}`;
-    const last = main.lastRunId ? await ctx.db.get(main.lastRunId) : null;
-    if (last && (last.status === "running" || last.status === "queued")) {
-      const row = await ctx.db.query("spectraHarnessStates").withIndex("by_run", (q) => q.eq("runId", last._id)).unique();
-      if (row && row.executionId === last.executionId) {
-        await ctx.db.patch(row._id, { steers: [...(row.steers ?? []), { text: heard, createdAt: now }].slice(-10), updatedAt: now });
-        await ctx.db.patch(last._id, { steerWaiting: true });
-      }
-    }
-    if (then && !args.failed && !(last && isActiveRunStatus(last.status))) return { goOn: { threadId: main._id, prompt: heard, workspaceId: main.workspaceId } };
-    const lastMessage = await ctx.db.query("spectraMessages").withIndex("by_thread_ordinal", (q) => q.eq("threadId", main._id)).order("desc").first();
-    await ctx.db.insert("spectraMessages", {
-      threadId: main._id,
-      schoolId: main.schoolId,
-      role: "assistant",
-      // Its report names what it made by id, which means nothing to a reader.
-      content: said.replace(/\s*\((?:artifact )?id:?\s*`?[a-z0-9]{24,}`?\)/gi, ""),
-      metadata: { helper: { threadId: thread._id, name, ...(args.failed ? { failed: true } : {}) } },
-      createdAt: now,
-      ordinal: (lastMessage?.ordinal ?? 0) + 1,
-    });
-    await ctx.db.patch(main._id, { ...(main.messageCount === undefined ? {} : { messageCount: main.messageCount + 1 }), lastMessageAt: now, updatedAt: now });
-    return { goOn: null };
-  },
-});
-
-/** The helpers a run asked for that still work: stopping the chat stops them. */
-export async function helpersAskedBy(ctx: MutationCtx, run: Doc<"spectraAiRuns">) {
-  const thread = run.threadId ? await ctx.db.get(run.threadId) : null;
-  const unit = thread?.workRole === "main" && thread.workUnitId ? await ctx.db.get(thread.workUnitId) : null;
-  if (!unit) return [];
-  return (await helpersOf(ctx, unit, Date.now())).flatMap((each) =>
-    each.state === "working" && each.runId && each.executionId && each.thread.helper!.askedByRunId === run._id ? [{ runId: each.runId, executionId: each.executionId }] : [],
-  );
 }

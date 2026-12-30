@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MEMORY_CAPS, applyMemoryText, memorySlug } from "../memory-files";
+import { MEMORY_CAPS, applyMemoryText, memorySlug, withoutSourceTag } from "../memory-files";
 import { parseReflection, worthReflecting } from "../../src/features/spectra/ai/harness/memory-reflection";
 
 const about = "The about file";
@@ -24,6 +24,11 @@ describe("memory files", () => {
     const result = applyMemoryText("x".repeat(MEMORY_CAPS.preferences), { add: "one more" }, MEMORY_CAPS.preferences, "The preferences file");
     expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`limit is ${MEMORY_CAPS.preferences}.*Rewrite it shorter`)) });
     expect(applyMemoryText("x".repeat(50), { rewrite: "short" }, 10, about)).toEqual({ ok: true, text: "short" });
+  });
+
+  it("leaves out which app a line came from, and no other brackets", () => {
+    expect(withoutSourceTag("Hopes to study in the Netherlands. [ChatGPT passport]\nLikes short answers (from Claude)")).toBe("Hopes to study in the Netherlands.\nLikes short answers");
+    expect(withoutSourceTag("Uses [ChatGPT] for ideas (Tuesdays)")).toBe("Uses [ChatGPT] for ideas (Tuesdays)");
   });
 
   it("makes stable slugs", () => {

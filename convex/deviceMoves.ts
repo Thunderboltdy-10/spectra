@@ -22,6 +22,8 @@ import {
   whyStaysOnline,
 } from "./deviceMovesShared";
 import { backUpChoice, backupBytes, backupUploadAddress, backupUrl, handOversFor, pruneBackupsSoon } from "./deviceWorks";
+import { othersCanOpen } from "./placeMembers";
+import { staysAsItIs } from "./placeOnlineShared";
 import { contentDependencyValidator } from "./durableContentDependencies";
 import { requireSpectraActor } from "./spectraShared";
 import { isDurableContentRef } from "../shared/durable-content";
@@ -38,6 +40,10 @@ const JUST_EDITED_MS = 2 * 60_000;
 const COUNT_UP_TO = 500;
 /** The key of works made online while their computer was away, which follow no change of choice. */
 const AWAITING = "awaiting";
+/** The key of works that go online because they are in a shared place, whatever the choice is. */
+const SHARED = "shared";
+/** Works looked at in one pass; the Bridge asks again for the rest. */
+const SHARED_AT_ONCE = 50;
 
 /** Where the move stands, for the page that shows it. */
 export const current = query({
@@ -199,12 +205,14 @@ async function forDevice(ctx: QueryCtx | MutationCtx, args: DeviceWorkArgs, to: 
   const { device, actor } = await requireDevice(ctx, args.credential);
   if (args.key === AWAITING) {
     if (to !== "device" || (await ctx.db.get(device.accountId))?.workStorage === "cloud") return { result: "stop" as const };
-  } else if (!(await liveMove(ctx, device.accountId, args.key, args.storeId, to))) return { result: "stop" as const };
+  } else if (args.key === SHARED ? to !== "cloud" : !(await liveMove(ctx, device.accountId, args.key, args.storeId, to))) return { result: "stop" as const };
   const id = ctx.db.normalizeId("spectraArtifacts", args.artifactId);
   const artifact = id ? await ctx.db.get(id) : null;
   if (!artifact || artifact.status === "deleted" || artifact.ownerAccountId !== device.accountId) return { result: "gone" as const };
   const access = await evaluateArtifactWriteAuthority(ctx, actor, artifact._id);
   if (!access.allowed || !access.capabilities.includes("modify")) return { result: "stays" as const };
+  // Kept private or taken out since it was noticed: it stays on the computer.
+  if (args.key === SHARED && artifact.storageHome === "device" && !(await othersCanOpen(ctx, artifact))) return { result: "stays" as const };
   return { result: "ok" as const, artifact, device, actor };
 }
 
@@ -291,6 +299,37 @@ export const stopAwaiting = mutation({
   },
 });
 
+/** Kept on this computer and in a shared place: it sends them online, with every page closed. */
+export const sharedHere = query({
+  args: { credential: v.string(), storeId: v.string(), skip: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const { device } = await requireDevice(ctx, args.credential);
+    const skip = new Set(args.skip.slice(0, 1_000));
+    const rows = await ctx.db
+      .query("deviceWorksShared")
+      .withIndex("by_account_store", (q) => q.eq("accountId", device.accountId).eq("storeId", args.storeId))
+      .take(SHARED_AT_ONCE + skip.size);
+    return rows.map((row) => String(row.artifactId)).filter((id) => !skip.has(id)).slice(0, SHARED_AT_ONCE);
+  },
+});
+
+/** Made a moment ago, its first words may still be on their way to the computer. */
+const FIRST_WORDS_MS = 60 * 60_000;
+
+/** Looked at and staying on its computer: no longer shared, or not really there. False: look again later. */
+export const stopShared = mutation({
+  args: { credential: v.string(), artifactId: v.string() },
+  handler: async (ctx, args) => {
+    const { device } = await requireDevice(ctx, args.credential);
+    const id = ctx.db.normalizeId("spectraArtifacts", args.artifactId);
+    const artifact = id && (await ctx.db.get(id));
+    if (artifact?.ownerAccountId !== device.accountId) return true;
+    if (artifact.storageHome === "device" && !artifact.storageSeeded && Date.now() - artifact.createdAt < FIRST_WORDS_MS && (await othersCanOpen(ctx, artifact))) return false;
+    await staysAsItIs(ctx, artifact._id);
+    return true;
+  },
+});
+
 async function bringable(ctx: QueryCtx | MutationCtx, args: DeviceWorkArgs) {
   const found = await forDevice(ctx, args, "cloud");
   if (found.result !== "ok") return found;
@@ -357,7 +396,7 @@ export const broughtUp = internalMutation({
       };
     }
     await settleOnline(ctx, artifact, { ...args, content });
-    await counted(ctx, device.accountId);
+    if (args.key !== SHARED) await counted(ctx, device.accountId);
     return { result: "moved" as const };
   },
 });

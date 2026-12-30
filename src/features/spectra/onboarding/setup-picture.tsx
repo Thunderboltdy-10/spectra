@@ -18,7 +18,7 @@ import { cardLook } from "./setup-picture-look";
 type Paper = { type: PresentedWorkType; title: string; preview: WorkPreview };
 const ESSAY: Paper = { type: "document", title: "Sugar tax commentary", preview: { kind: "text", lines: ["In March the government raised the tax on sugary drinks by a third.", "A tax like this moves the supply curve up, and part of it falls on the buyer."] } };
 const FIGURES: Paper = { type: "sheets", title: "Price data", preview: { kind: "grid", rows: [["Month", "Price", "Sold"], ["Jan", "1.20", "840"], ["Feb", "1.45", "702"], ["Mar", "1.60", "655"]] } };
-const CARDS: Paper = { type: "flashcard_deck", title: "Cell respiration", preview: { kind: "cards", count: 12, fronts: ["Where does glycolysis happen?", "What does NADH carry?"] } };
+const STATEMENT: Paper = { type: "document", title: "Personal statement", preview: { kind: "text", lines: ["The summer I spent counting birds in a wetland, I learnt how slowly good data comes.", "I want to study how places like it recover."] } };
 
 function Loose({ paper, className }: { paper: Paper; className: string }) {
   return (
@@ -40,13 +40,13 @@ function Cover({ name, ink, holds }: { name: string; ink: string; holds: string 
 
 export function WorkspacePicture() {
   return (
-    <div className="setup-picture" data-of="workspace" role="img" aria-label="An essay and its figures go into Economics, and flashcards into Biology">
+    <div className="setup-picture" data-of="workspace" role="img" aria-label="An essay and its figures go into Economics, and a personal statement into University">
       <Loose paper={ESSAY} className="setup-paper--a" />
       <Loose paper={FIGURES} className="setup-paper--b" />
-      <Loose paper={CARDS} className="setup-paper--c" />
+      <Loose paper={STATEMENT} className="setup-paper--c" />
       <div className="setup-covers">
         <Cover name="Economics" ink="var(--hue-blue)" holds="2 artifacts, 3 tasks" />
-        <Cover name="Biology" ink="var(--hue-green)" holds="1 artifact, 1 test" />
+        <Cover name="University" ink="var(--hue-green)" holds="1 artifact, 2 deadlines" />
       </div>
     </div>
   );

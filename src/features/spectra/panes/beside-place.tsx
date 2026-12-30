@@ -23,6 +23,9 @@ export function besideRoom() {
   return room;
 }
 
+/** How wide a thread or page of the side's own stands there (components/route-side-panel-host.tsx). */
+export const sideHostRoom = () => document.querySelector<HTMLElement>(".pane-side[data-pane='side']:not([hidden])")?.offsetWidth ?? 0;
+
 export function BesidePlace({ over, children }: { over: boolean; children: ReactNode }) {
   const page = useRef<HTMLDivElement>(null);
   // One element for as long as it is open: moved between its two places, what is in it stays as it is.

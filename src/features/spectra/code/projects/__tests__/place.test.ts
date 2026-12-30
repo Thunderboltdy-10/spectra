@@ -108,12 +108,12 @@ describe("an open file", () => {
     expect(it.saves[0]!.text).toBe("a\r\nc\r\n");
   });
 
-  it("is watched only while its place is in front", async () => {
+  it("is watched, with the tree beside it, only while its place is in front", async () => {
     const it = setup({ now: text("one", "1") });
     await it.open();
     expect(it.shown).not.toHaveBeenCalled();
     it.place.setFront(true);
-    expect(it.shown).toHaveBeenLastCalledWith({ at: { project: "p" }, known: { "a.ts": "s1" } });
+    expect(it.shown).toHaveBeenLastCalledWith({ at: { project: "p" }, known: { "": "f", "a.ts": "s1" } });
     it.place.setFront(false);
     expect(it.shown).toHaveBeenLastCalledWith(null);
   });

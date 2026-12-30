@@ -46,7 +46,8 @@ import { SNIPPET_CHARS, SORT_BACKLOG, SORT_BATCH, sortable } from "../sorting";
 import { sendLabel } from "../when-words";
 import { MailCompose, plainWords } from "./mail-compose";
 import { BulkBar, Empty, EnvelopeRows, ListSection, MailGhost, MailRows, NewDraftButton, type QuickAction } from "./mail-list";
-import { EmailFrame, MailReader, useThemeLook, type ReaderAction } from "./mail-reader";
+import { EmailFrame, MailReader, useThemeLook, type ReaderAction, type ReadyReply } from "./mail-reader";
+import { MailAsk } from "./mail-ask";
 import { MailSettings } from "./mail-settings";
 import { RAIL_ADD, RAIL_TAB_BODY, RAIL_TAB_CLOSE, railTabClass } from "../../components/rail-tabs";
 import { MailSide, SPECTRA_HELD, STANDARD, sameFolder, type Folder } from "./mail-side";
@@ -133,6 +134,10 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   const keepOlder = useMutation(api.mailStore.keepOlder);
   const createEmail = useMutation(api.mail.createEmail);
   const unsend = useMutation(api.mail.unsend);
+  const replies = useQuery(api.mailWork.readyReplies, useAuthedArgs({}, "account"));
+  const openReply = useMutation(api.mailWork.openReply);
+  const dismissReply = useMutation(api.mailWork.dismissReply);
+  const readyIds = useMemo(() => new Set((replies ?? []).map((reply) => reply.messageId)), [replies]);
   const [scope, setScopeState] = useState("all");
   const [collapsed, setCollapsedState] = useState(false);
   /** The kept fold is in place: only after it do the sidebar's widths animate (as Calendar's). */
@@ -242,7 +247,8 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
 
   // Only what arrived since sorting was switched on, and the newest few already there: older pages are never sent.
   const sortNew = useCallback((box: MailboxWire, items: MailSummary[], older: boolean) => {
-    if (!box.sorting) return;
+    // An inbox Spectra keeps the words of is sorted by itself, with or without this page (convex/mailWork.ts).
+    if (!box.sorting || box.kept || !box.alone) return;
     const unsorted = items.filter((item) => !sorted.current.has(item.id));
     const fresh = sortable(unsorted, box.sortingSince ?? 0, older ? 0 : SORT_BACKLOG).slice(0, SORT_BATCH);
     if (!fresh.length) return;
@@ -606,6 +612,16 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     }
   }
 
+  /** The answer that is ready becomes a draft of theirs, open to change and send. */
+  async function takeReply(reply: ReadyReply, message: MailMessage) {
+    try {
+      const { emailId } = await openReply({ id: reply.id, quoteHtml: cleanEmail(message.html, { showImages: false }).html.slice(0, 200_000) });
+      show({ kind: "compose", id: emailId });
+    } catch (error) {
+      toast.error(words(error));
+    }
+  }
+
   function quick(action: QuickAction, item: MailSummary) {
     if (action === "archive") void moveAway([item], "archive", "Archived");
     else if (action === "delete") void moveAway([item], standard === "deleteditems" ? "inbox" : "deleteditems", standard === "deleteditems" ? "Moved to Inbox" : "Moved to Trash");
@@ -772,6 +788,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
           selected={selected}
           leaving={leaving}
           needs={needs}
+          ready={readyIds}
           canArchive={canArchive}
           onOpen={(item) => show({ kind: "mail", id: item.id, connectionId: item.connectionId })}
           onSelect={pick}
@@ -909,7 +926,10 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
               </header>
               {selected.size ? <BulkBar count={selected.size} canArchive={canArchive} onAction={bulk} onClear={() => setSelected(new Set())} /> : null}
 
-              <div className="mail-list-scroll">{list}</div>
+              <div className="mail-list-scroll">
+                <MailAsk boxes={boxes ?? []} />
+                {list}
+              </div>
             </div>
 
             <div className="mail-pane">
@@ -947,6 +967,9 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
                         folders={(folders[summary.connectionId]?.list ?? []).filter((entry) => !entry.well)}
                         onAction={(action, message) => void act(action, message)}
                         onMove={(message, to, name) => void moveAway([message], to, `Moved to ${name}`)}
+                        ready={(replies ?? []).find((reply) => reply.messageId === summary.id)}
+                        onUseReply={(reply, message) => void takeReply(reply, message)}
+                        onDropReply={(reply) => void dismissReply({ id: reply.id }).catch((error) => toast.error(words(error)))}
                         onRead={(id) => {
                           patchItem(id, { unread: false });
                           const box = boxOf(summary.connectionId);

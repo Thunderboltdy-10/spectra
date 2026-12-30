@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { textEmbeds, wordsWithoutEmbeds } from "../shared/text-embeds";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -181,8 +182,13 @@ async function rowOne(ctx: MutationCtx, move: Doc<"taskMoves">, item: Doc<"calen
     oldNodeName: primary?.name,
     oldParentId: primary?.parentId ?? undefined,
   });
-  const notes = typeof content.description === "string" ? content.description.trim().slice(0, 20_000) : "";
-  const links = (Array.isArray(content.linkedArtifactIds) ? content.linkedArtifactIds : []).filter(
+  // Embedded among its words before, they stay beside it as links.
+  const embedded = textEmbeds(content.description).flatMap(({ workId }) => {
+    const linked = workId && ctx.db.normalizeId("spectraArtifacts", workId);
+    return linked ? [String(linked)] : [];
+  });
+  const notes = typeof content.description === "string" ? wordsWithoutEmbeds(content.description).trim().slice(0, 20_000) : "";
+  const links = [...(Array.isArray(content.linkedArtifactIds) ? content.linkedArtifactIds : []), ...embedded].filter(
     (id): id is string => typeof id === "string" && id !== artifact._id,
   );
   // The row first, so the work's archiving no longer finds it as its own.

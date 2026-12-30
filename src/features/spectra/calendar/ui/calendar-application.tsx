@@ -13,9 +13,7 @@ import { PanelResizer } from "@/components/ui/panel-resizer";
 import { PhonePanelTab } from "@/components/ui/side-panel";
 import { isPhone, usePhone } from "../../shell/phone";
 import { WeekStrip } from "./week-strip";
-import { life } from "../../life/life";
-import { prismPoint, useLifeArrival, useLifeDeparture } from "../../life/use-life";
-import { getAiSurfaceLocation, subscribeFollowAi } from "../../collaboration/follow-ai";
+import { useLifeArrival, useLifeDeparture } from "../../life/use-life";
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
@@ -62,7 +60,7 @@ import { CalendarSchoolChanges } from "../../school/school-change";
 import { useOpenSchoolTask } from "../../school/open-school-task";
 import { formatClock, formatTime, hourLabel, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
 import { CalendarItemCard, type OpenedCalendarItem } from "./calendar-item-card";
-import { CalendarComposer, type CalendarDraft, type ComposerPlace } from "./calendar-composer";
+import { CalendarComposer, createIn, type CalendarDraft, type ComposerPlace } from "./calendar-composer";
 import type { CalendarView } from "../domain/views";
 import { Icon } from "@/components/icons";
 import { Segmented } from "@/components/ui/segmented";
@@ -74,7 +72,7 @@ import { useCalendarPicks } from "./calendar-filter";
 import { CalendarSidebar } from "./calendar-sidebar";
 import { MonthGrid, TimetableGrid } from "./calendar-views";
 import { CalendarTabs } from "./calendar-frame";
-import { useCalendarLayers, useOutsideItems } from "../data/use-calendar-layers";
+import { dayThere, useCalendarLayers, useOutsideItems } from "../data/use-calendar-layers";
 
 const HOUR = 60 * 60_000;
 // Tall enough that a school day, 07:00 to about 20:00, fills the grid and a lesson has room for its title.
@@ -940,7 +938,22 @@ export function CalendarApplication({
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   // Other calendars lie beside Spectra's own, each in its layer's colour (04, "Layers and their truth").
   const layers = useCalendarLayers();
-  const outsideItems = useOutsideItems(visibleRange.from, visibleRange.to, still ? undefined : layers.state?.layers);
+  const outsideRead = useOutsideItems(visibleRange.from, visibleRange.to, still ? undefined : layers.state?.layers);
+  // Where one was just let go, until its own calendar has it.
+  const [outsideMoves, setOutsideMoves] = useState<Record<string, { startAt: number; endAt: number }>>({});
+  const outsideItems = useMemo(
+    () => (Object.keys(outsideMoves).length ? outsideRead.map((item) => (outsideMoves[item.id] ? { ...item, ...outsideMoves[item.id] } : item)) : outsideRead),
+    [outsideRead, outsideMoves],
+  );
+  // The open card follows its event, except while a change of its own is on the way.
+  const outsideChanging = useRef(0);
+  useEffect(() => {
+    if (outsideChanging.current) return;
+    setOpened((current) => {
+      const now = current?.item.outside ? outsideRead.find((item) => item.id === current.item.id) : undefined;
+      return current && now && now !== current.item ? { ...current, item: now } : current;
+    });
+  }, [outsideRead]);
   // A deadline, and time given to one, wears its class's ink; so does a lesson.
   const classOf = useDeadlineClasses();
   const book = useClassBook();
@@ -1135,7 +1148,58 @@ export function CalendarApplication({
     };
   }
 
+  /** Something changed in Google Calendar or Outlook, and then here. A repeating one asks which dates are meant, on its card. */
+  async function changeOutside(item: CalendarItem, change: Record<string, unknown>, which: "this" | "all" = "this") {
+    const { event, layerId } = item.outside!;
+    const onCard = (next: CalendarItem) => setOpened((current) => (current?.item.id === item.id ? { ...current, item: next } : current));
+    // The card shows it at once, and a second press counts from there.
+    onCard({
+      ...item,
+      ...(typeof change.title === "string" ? { title: change.title } : {}),
+      ...(!item.allDay && typeof change.startAt === "number" ? { startAt: change.startAt } : {}),
+      ...(!item.allDay && typeof change.endAt === "number" ? { endAt: change.endAt } : {}),
+      ...(typeof change.notes === "string" ? { outside: { ...item.outside!, description: change.notes } } : {}),
+    });
+    outsideChanging.current += 1;
+    try {
+      await calendarPost({ action: "changeOutside", layerId, providerId: event!.providerId, date: event!.date, which, timezone, ...change });
+    } catch (error) {
+      onCard(item);
+      throw error;
+    } finally {
+      outsideChanging.current -= 1;
+    }
+  }
+
+  async function moveOutside(item: CalendarItem, startAt: number, endAt: number) {
+    if (pendingItemIds.has(item.id)) return;
+    setOutsideMoves((current) => ({ ...current, [item.id]: { startAt, endAt } }));
+    setPendingItemIds((current) => new Set(current).add(item.id));
+    try {
+      await changeOutside(item, item.allDay ? { startAt: dayThere(startAt), endAt: dayThere(endAt) } : { startAt, endAt });
+    } catch (nextError) {
+      toast.error(nextError instanceof Error ? nextError.message : "That didn't save. Try again.");
+    } finally {
+      setOutsideMoves(({ [item.id]: _moved, ...rest }) => rest);
+      setPendingItemIds((current) => new Set([...current].filter((id) => id !== item.id)));
+      setGesturePreview(null);
+    }
+  }
+
+  async function removeOutside(item: CalendarItem, which: "this" | "all") {
+    const { event, layerId } = item.outside!;
+    try {
+      await calendarPost({ action: "removeOutside", layerId, providerId: event!.providerId, date: event!.date, which });
+    } catch (nextError) {
+      toast.error(nextError instanceof Error ? nextError.message : "That wasn't removed. Try again.");
+      return false;
+    }
+    setOpened(null);
+    return true;
+  }
+
   async function commitWorkGesture(item: CalendarItem, startAt: number, endAt: number) {
+    if (item.outside) return moveOutside(item, startAt, endAt);
     if (pendingItemIds.has(item.id)) return;
     const optimistic = { ...item, startAt, endAt };
     upsertItem(optimistic);
@@ -1952,8 +2016,9 @@ export function CalendarApplication({
           at={composerAt}
           onDraft={setComposerDraft}
           onClose={() => setComposerOpen(false)}
-          onCreate={async (draft) => {
-            await calendarPost({ action: "createPersonalItem", ...draft, timezone });
+          places={layers.state?.layers}
+          onCreate={async ({ layerId, ...draft }) => {
+            await createIn(layerId, draft, timezone);
             setComposerOpen(false);
             void load("merge", visibleRange.from, visibleRange.to, true);
           }}
@@ -1991,6 +2056,8 @@ export function CalendarApplication({
         timezone={timezone}
         onCommit={commit}
         onRemove={removeItem}
+        onChangeOutside={changeOutside}
+        onRemoveOutside={removeOutside}
         onMerge={mergeBack}
         onPlan={makePlan}
         onClose={() => setOpened(null)}
@@ -2082,6 +2149,9 @@ function WeekGrid(props: WeekGridProps) {
 
 const MemoWeekGrid = memo(WeekGridBody);
 
+/** How many rows a day's things without a time take over the hours, the line for the rest included. */
+const UNDATED_SHOWN = 4;
+
 function WeekGridBody({
   days,
   caption,
@@ -2156,6 +2226,8 @@ function WeekGridBody({
     return () => window.clearInterval(timer);
   }, []);
   const todayShown = days.includes(startOfLocalDay(now));
+  /** One full day would push the hours out of sight on all of them, so a day shows its first few until asked. */
+  const [allUndated, setAllUndated] = useState(false);
   // Each day's timed blocks, grouped once rather than filtered per day.
   const timedByDay = useMemo(() => {
     const groups = new Map<string, CalendarItem[]>();
@@ -2200,6 +2272,7 @@ function WeekGridBody({
               ? zonedDayKey(item.startAt, timezone) <= localDayKey(day.getTime()) && zonedDayKey(item.endAt - 1, timezone) >= localDayKey(day.getTime())
               : zonedDayKey(item.startAt, timezone) === localDayKey(day.getTime())),
           );
+          const crowded = items.length > UNDATED_SHOWN;
           return (
             <div
               key={`${day.toISOString()}-allday`}
@@ -2214,7 +2287,7 @@ function WeekGridBody({
                 onCreateAt(day, null);
               }}
             >
-              {items.map((item) => {
+              {(crowded && !allUndated ? items.slice(0, UNDATED_SHOWN - 1) : items).map((item) => {
                 const continues = item.allDay && item.startAt !== undefined && zonedDayKey(item.startAt, timezone) < localDayKey(day.getTime());
                 return (
                   <button
@@ -2244,6 +2317,11 @@ function WeekGridBody({
                   </button>
                 );
               })}
+              {crowded ? (
+                <button type="button" className="cal-month-more text-left" aria-expanded={allUndated} onClick={() => setAllUndated((all) => !all)}>
+                  {allUndated ? "Show less" : `${items.length - UNDATED_SHOWN + 1} more`}
+                </button>
+              ) : null}
             </div>
           );
         })}
@@ -2468,38 +2546,6 @@ function timedBlockDuration(item: CalendarItem) {
   return Math.max(30 * 60_000, item.endAt! - item.startAt!);
 }
 
-/** How long after Spectra puts a block in the week it still arrives out of its light. */
-const SPECTRA_PLACED_MS = 6_000;
-
-/**
- * A block Spectra has just put in the week arrives the way Spectra's work
- * does: light leaves the prism and settles where the block is. The block
- * itself is there at once; this is only how it comes.
- */
-function useSpectraPlacement(ref: React.RefObject<HTMLElement | null>, itemId: string | undefined) {
-  useEffect(() => {
-    if (!itemId) return;
-    const mounted = Date.now();
-    let landed = false;
-    const check = () => {
-      const surface = getAiSurfaceLocation();
-      if (landed || surface?.route !== "calendar" || surface.target !== itemId) return;
-      if (Math.abs(surface.updatedAt - mounted) > SPECTRA_PLACED_MS) return;
-      landed = true;
-      const box = ref.current?.getBoundingClientRect();
-      if (!box || !box.width || !life.on) return;
-      void life.send(prismPoint(), { x: box.left, y: box.top, width: box.width, height: box.height }, { colour: "spectrum", strength: 0.8, absorb: true });
-    };
-    check();
-    const stop = subscribeFollowAi(check);
-    const expire = window.setTimeout(stop, SPECTRA_PLACED_MS);
-    return () => {
-      stop();
-      window.clearTimeout(expire);
-    };
-  }, [ref, itemId]);
-}
-
 function TimedBlock({
   item,
   ink,
@@ -2549,7 +2595,6 @@ function TimedBlock({
   // A new event forms where it was placed; a removed one parts there.
   useLifeArrival(ref, placed ? item.id : undefined, "human");
   useLifeDeparture(ref, () => placed && !daysLeaving, undefined, placed ? item.id : undefined);
-  useSpectraPlacement(ref, placed ? item.id : undefined);
   const top = (minutesOnDay(item.startAt!, timezone) / 60) * HOUR_PX;
   const duration = timedBlockDuration(item);
   // A block never runs past midnight: what goes on into the next day (or a source's broken end) stops at the day's foot.

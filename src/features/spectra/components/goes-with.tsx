@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation } from "convex/react";
+import { useQuery } from "../data/use-kept-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { ChevronRight, Link2, Loader2, Plus, Search, X } from "@/components/icons/glyph-icons";
+import { Link2, Loader2, Plus, Search, X } from "@/components/icons/glyph-icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { LifeKey } from "@/components/ui/life-moments";
@@ -24,6 +25,7 @@ import {
   type SpectraArtifactLink,
 } from "../data/api";
 import { spectraBus } from "../events";
+import { embedRegion } from "../references/embed-region";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { useRelated, useSemanticSearch } from "../semantic/use-semantic";
 import { AboutAction, AboutSection } from "./about-row";
@@ -32,10 +34,12 @@ import { workTypeMeta } from "./artifact-card";
 import { presentWork } from "../artifacts/presentation";
 import { useArtifactEmbedContainer } from "./artifact-embed-host";
 import { rankEmbedCandidates } from "./embed-candidates";
+import { useFindableArtifacts } from "./use-findable-artifacts";
 import { artifactPlacements } from "./spectra-view-model";
-import { useAddReference } from "./use-add-reference";
-import { EmbedShowChooser } from "./embed-show-chooser";
-import { hasSections, type EmbedShown } from "../../../../shared/embed-sections";
+import { TEXT_HOLDS_EMBEDS } from "../../../../shared/text-embeds";
+import { HOLDS_EMBEDS, useAddReference } from "./use-add-reference";
+import { EmbedShowChooser, hasChoice } from "./embed-show-chooser";
+import { type EmbedShown } from "../../../../shared/embed-sections";
 import { usePinVersionPicker } from "./use-pin-version-picker";
 
 /*
@@ -229,6 +233,28 @@ function PlacedReference({
   );
 }
 
+/** The artifacts this one stands in; a press opens each at that place. */
+function ShownIn({ artifactId }: { artifactId: string }) {
+  const places = useQuery(api.artifactEmbeds.shownIn, { artifactId: artifactId as Id<"spectraArtifacts"> });
+  if (!places?.length) return null;
+  return (
+    <>
+      <p className="about-note">Shown in</p>
+      <ul aria-label="Where this is shown">
+        {places.map((place) => (
+          <ReferenceRow
+            key={place.embedId}
+            title={place.title || "Untitled"}
+            detail={workTypeMeta[place.blueprintKey as keyof typeof workTypeMeta]?.label}
+            type={place.blueprintKey}
+            onOpen={() => void spectraBus.command("work.open", { workId: place.hostId, surface: "panel", region: embedRegion(place.embedId) })}
+          />
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function GoesWith({
   containerType = "artifact",
   containerId,
@@ -318,15 +344,16 @@ export function GoesWith({
     openItemIds: containerType === "artifact" ? [containerId] : undefined,
     enabled: searching,
   });
+  const findable = useFindableArtifacts(artifacts, searching ? query : "", semantic.results);
   const candidates = useMemo(() => {
     return rankEmbedCandidates({
-      artifacts,
+      artifacts: findable,
       containerId,
       query,
       searchIds: semantic.results.map(workIdOf),
       relatedIds: related.results.map(workIdOf),
     }).slice(0, searching ? 12 : 8);
-  }, [artifacts, containerId, query, related.results, searching, semantic.results]);
+  }, [findable, containerId, query, related.results, searching, semantic.results]);
 
   async function place(source: SpectraArtifact, shown?: EmbedShown) {
     setAdding(source._id);
@@ -373,7 +400,7 @@ export function GoesWith({
 
   async function removeEmbed(embed: SpectraArtifactEmbed) {
     try {
-      if (containerType === "artifact" && (containerWorkType === "document" || containerWorkType === "whiteboard")) {
+      if (containerType === "artifact" && containerWorkType && (HOLDS_EMBEDS.has(containerWorkType) || TEXT_HOLDS_EMBEDS.has(containerWorkType))) {
         const dispatched = await spectraBus.commandAsyncResults("reference.remove", { hostWorkId: containerId, embedId: embed.embedId });
         const outcome = [...dispatched.results].reverse().find(
           (value): value is SpectraCommandOutcome =>
@@ -425,7 +452,7 @@ export function GoesWith({
   }
 
   const placedIds = new Set(embeds.map((embed) => embed.sourceArtifactId));
-  const canPlace = canConfigure && !nativeOnly;
+  const canPlace = canConfigure && !nativeOnly && (containerType === "thread" || Boolean(containerWorkType && HOLDS_EMBEDS.has(containerWorkType)));
   const canAdd = canPlace || canLink;
   const loading = live === undefined || links === null;
   const linkedRows = (links ?? []).filter((entry) => !placedIds.has(entry.artifact?.id ?? ""));
@@ -467,7 +494,7 @@ export function GoesWith({
             {searching ? <IconButton icon={<X className="size-4" />} size="compact" label="Clear the search" onClick={() => setQuery("")} /> : null}
           </div>
           <p className="about-note">
-            {canPlace ? "A press puts it in the page, where it stays live. The link beside it keeps it here only." : nativeOnly && canConfigure ? "This file stays as its own app writes it, so what you add is linked here, not put in the page." : "What you add is linked here."}
+            {canPlace ? "A press puts it in the page, where it stays live. The link icon keeps it here only." : nativeOnly && canConfigure ? "This file stays as its own app writes it, so what you add is linked here, not put in the page." : "What you add is linked here."}
           </p>
           <ul aria-label={canPlace ? "Artifacts you can put in the page" : "Artifacts you can link"}>
             {shown.map((candidate) =>
@@ -481,15 +508,12 @@ export function GoesWith({
                   title={candidate.title}
                   detail={placedIds.has(candidate._id) ? "In the page" : linkedIds.has(candidate._id) ? "Linked" : workTypeMeta[candidate.blueprintKey]?.label}
                   type={candidate.blueprintKey}
-                  onOpen={canPlace ? () => void place(candidate) : () => void link(candidate)}
+                  onOpen={!canPlace ? () => void link(candidate) : hasChoice(candidate) ? () => setParts(candidate) : () => void place(candidate)}
                 >
                   {adding === candidate._id ? (
                     <Loader2 className="mr-1.5 size-3.5 animate-spin text-[var(--text-tertiary)]" />
                   ) : (
                     <>
-                      {canPlace && hasSections(candidate.blueprintKey) ? (
-                        <IconButton icon={<ChevronRight className="size-4" />} size="compact" label={`Choose what of ${candidate.title} to show`} onClick={() => setParts(candidate)} />
-                      ) : null}
                       {canPlace && canLink ? (
                         <IconButton icon={<Link2 className="size-4" />} size="compact" label={`Link ${candidate.title} without putting it in the page`} onClick={() => void link(candidate)} />
                       ) : (
@@ -536,6 +560,7 @@ export function GoesWith({
       ) : opened ? null : (
         <p className="about-note">{canAdd ? "Notes, a quiz, the sheet with the data: add what belongs with this one." : "Nothing goes with this one yet."}</p>
       )}
+      {containerType === "artifact" ? <ShownIn artifactId={containerId} /> : null}
     </AboutSection>
   );
 }

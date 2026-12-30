@@ -2,7 +2,8 @@
 
 import { SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
 import { ReplyProposals } from "../proposals/proposal-list";
-import { nextStepsOf, withoutNextSteps } from "../ai/next-steps";
+import { freshSteps, nextStepsOf, withoutNextSteps } from "../ai/next-steps";
+import { openScheduleDraft } from "../schedules/open-schedule";
 import { NextStepPills } from "./next-step-pills";
 import { SAID_BUBBLE } from "./said-bubble";
 import { FreshWorkChat, HelperReport, HelpersAtWork, helperJobOf, helperOf, HelperJob, ThreadPlace } from "../work-units/helpers-in-chat";
@@ -12,6 +13,7 @@ import { useClosedNotice } from "@/components/ui/closed-notices";
 import { ReplyVisualDrafts } from "./live-visual-draft";
 import { cachedThread, readThread } from "../data/thread-cache";
 import { buttonVariants } from "@/components/ui/button";
+import { AnswerPair } from "../questions/answer-pair";
 import {
   Fragment,
   useCallback,
@@ -37,7 +39,7 @@ import { SelectField } from "@/components/ui/select";
 import { useSpectraRun, type SpectraLiveExchange } from "../ai/use-spectra-run";
 import { isSettledAiRunStatus, isWorkingAiRunStatus } from "../core";
 import { operationCounts, useRunLedger } from "../collaboration/run-ledger";
-import { finishedWithLabel, openTraceWhenShown, ProgressTrace, WorkedForReveal } from "./progress-trace";
+import { openTraceWhenShown, ProgressTrace, WorkedForReveal } from "./progress-trace";
 import {
   clearSpectraRunAgent,
   getSpectraOperationConflict,
@@ -64,7 +66,7 @@ import { CatalogProgress } from "./catalog-progress";
 import { ResultCardStack } from "./result-card";
 import { presentArtifact, rememberNativeFormat } from "../artifacts/presentation";
 import { ArtifactEmbedList, useArtifactEmbedContainer } from "./artifact-embed-host";
-import { isReplyEmbedRegion, replyEmbedRegion } from "../../../../shared/artifact-embed";
+import { isReplyEmbedRegion, replyWorks } from "../../../../shared/artifact-embed";
 import { filesOfMessage, MessageFiles } from "./message-files";
 import { UserPromptText } from "./user-prompt-text";
 import { publicSpectraFailureText } from "../runs/live-dock";
@@ -77,9 +79,13 @@ import { runTabCard, useRunTabs } from "../island/run-tabs";
 import { AnsweredInputs, HarnessInputPanel, type ChangedAnswer, WorkTouchCards, messageTouches } from "./harness-run-parts";
 import { HarnessWidgets, messageWidgets } from "./thread-widget";
 import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
-import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveHandoff, type LiveWidget } from "../ai/harness-exchange";
+import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type PlacedWork, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveHandoff, type LiveWidget } from "../ai/harness-exchange";
 import { AgentMark } from "../agents/agent-mark";
-import { RuntimeMark, runtimeMarks, useRuntimeProblem, useThreadRuntime } from "../ai/thread-runtime";
+import { LimitWaitLine, SwitchNowLine, useLimitWait } from "../ai/limit-wait";
+import { MoveLines } from "../ai/move-line";
+import { moveLines, movesWithin, replyBy } from "../ai/reply-moves";
+import { useNextAnswerer } from "../ai/use-next-answerer";
+import { readMoves, type Answerer, type Move } from "../../../../shared/model-switch";
 import { agentAtEnd, agentFill, agentInk } from "../agents/agent-identity";
 import { parseSpectraStreamEvent, type HarnessArtifactTouchView } from "../ai/stream-events";
 
@@ -118,7 +124,7 @@ function operationLabel(
   if (operation.type === "workspaceItem.setPinned")
     return proposed ? "Update important item" : "Updated important item";
   if (operation.type === "workspace.create")
-    return `${proposed ? "Create" : "Created"} ${title ?? "workspace"}`;
+    return `${proposed ? "Create" : "Created"} ${title ?? "space"}`;
   return operation.type.replaceAll(".", " ");
 }
 
@@ -529,26 +535,15 @@ export function ArtifactConflictResolution({
             {reviewBoth ? "Hide the original" : "Review both"}
           </button>
         ) : null}
-        <button
-          type="button"
-          disabled={Boolean(busy)}
-          onClick={() => void resolve("keep_current")}
-          className={buttonVariants({ variant: "secondary" })}
-        >
-          {busy === "keep_current" ? "Keeping…" : "Keep the saved version"}
-        </button>
-        <button
-          type="button"
-          disabled={!available || Boolean(busy)}
-          onClick={() => void resolve("apply")}
-          className="min-h-8 rounded-control bg-[var(--accent-cyan)] px-3 text-micro font-semibold text-white shadow-soft disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {busy === "apply"
-            ? "Applying…"
-            : available
-              ? "Use Spectra’s change"
-              : "Waiting for the other edit"}
-        </button>
+        <AnswerPair
+          busy={Boolean(busy)}
+          yes={{
+            label: busy === "apply" ? "Applying…" : available ? "Use Spectra’s change" : "Waiting for the other edit",
+            disabled: !available,
+            onPress: () => void resolve("apply"),
+          }}
+          no={{ label: busy === "keep_current" ? "Keeping…" : "Keep the saved version", onPress: () => void resolve("keep_current") }}
+        />
       </footer>
     </section>
   );
@@ -756,10 +751,21 @@ function CodeProposalReview({
   );
 }
 
+/** Works shown live at one point of a reply. */
+function ShownWorks({ threadId, embedIds, onOpen }: { threadId: string; embedIds: readonly string[]; onOpen?: (artifactId: string) => void }) {
+  return <ArtifactEmbedList containerType="thread" containerId={threadId} className="reply-works" onOpenSource={onOpen} only={embedIds} />;
+}
+
+/** The works a reply shows that know where among its words they stand. */
+function placedWorks(embeds: Parameters<typeof replyWorks>[0], runId: string | undefined): PlacedWork[] {
+  return replyWorks(embeds, runId).flatMap(({ embed, textAt }) => (textAt === undefined ? [] : [{ embedId: String(embed.embedId), textAt }]));
+}
+
 /**
- * The work one reply made or showed: the works Spectra placed live under it
- * (show_work), then a card for each other work it touched. A work shown live
- * needs no card as well. Every reply shares the thread's one embed subscription.
+ * The work one reply made or showed: any works shown live that don't say where
+ * among its words they stand (older replies), then a card for each other work it
+ * touched. A work shown live needs no card as well. Every reply shares the
+ * thread's one embed subscription.
  */
 function ReplyWork({
   threadId,
@@ -779,22 +785,13 @@ function ReplyWork({
   /** Offered when the run can still be reversed. */
   onUndo?: () => void;
 }) {
-  const region = runId ? replyEmbedRegion(runId) : undefined;
-  const container = useArtifactEmbedContainer("thread", threadId ?? "", Boolean(threadId && region));
-  const shown = new Set(
-    container?.embeds.filter((embed) => embed.containerRegionId === region).map((embed) => String(embed.sourceArtifactId)),
-  );
+  const container = useArtifactEmbedContainer("thread", threadId ?? "", Boolean(threadId && runId));
+  const works = replyWorks(container?.embeds, runId);
+  const shown = new Set(works.map(({ embed }) => String(embed.sourceArtifactId)));
+  const after = works.filter((work) => work.textAt === undefined).map(({ embed }) => String(embed.embedId));
   return (
     <>
-      {threadId && region ? (
-        <ArtifactEmbedList
-          containerType="thread"
-          containerId={threadId}
-          className="mt-4 space-y-3"
-          onOpenSource={onOpen}
-          region={(regionId) => regionId === region}
-        />
-      ) : null}
+      {threadId && after.length ? <ShownWorks threadId={threadId} embedIds={after} onOpen={onOpen} /> : null}
       <WorkTouchCards touches={shown.size ? touches.filter((touch) => !shown.has(touch.id)) : touches} onOpen={onOpen} currentTitles={currentTitles} undone={undone} />
       {onUndo ? (
         <button type="button" onClick={onUndo} className="reply-undo">
@@ -1216,6 +1213,9 @@ function ChronologicalReply({
   answers,
   widgets,
   handoffs,
+  moves,
+  works,
+  renderWorks,
   renderWidgets,
   active,
   hasOutput,
@@ -1223,7 +1223,7 @@ function ChronologicalReply({
   startedAt,
   endedAt,
   workedMs,
-  finishedWith,
+  by,
   renderText,
   onChangeAnswer,
 }: {
@@ -1234,6 +1234,11 @@ function ChronologicalReply({
   widgets?: readonly LiveWidget[];
   /** Where the conversation changed hands. */
   handoffs?: readonly LiveHandoff[];
+  /** Where another AI went on with it. */
+  moves?: readonly Move[];
+  /** Artifacts shown live among the words. */
+  works?: readonly PlacedWork[];
+  renderWorks?: (embedIds: readonly string[]) => ReactNode;
   renderWidgets?: (widgets: readonly LiveWidget[]) => ReactNode;
   active: boolean;
   hasOutput: boolean;
@@ -1241,13 +1246,13 @@ function ChronologicalReply({
   startedAt?: number;
   endedAt?: number;
   workedMs?: number;
-  /** Who wrote it, as the saved reply says; its steps only know when the run moved. */
-  finishedWith?: string;
+  /** Who wrote it, or by whom it ended. */
+  by?: Answerer | null;
   renderText: (text: string, last: boolean) => ReactNode;
   /** Takes a new answer to a question answered before, while one still counts. */
   onChangeAnswer?: (changed: ChangedAnswer) => void;
 }) {
-  const blocks = replyBlocks(withoutNextSteps(content), steps, answers, renderWidgets ? widgets : undefined, handoffs);
+  const blocks = replyBlocks(withoutNextSteps(content), steps, answers, renderWidgets ? widgets : undefined, handoffs, renderWorks ? works : undefined, moves);
   const lastIndex = blocks.length - 1;
   return (
     <>
@@ -1258,8 +1263,12 @@ function ChronologicalReply({
           <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} onChange={onChangeAnswer} />
         ) : block.kind === "widgets" ? (
           <Fragment key={index}>{renderWidgets?.(block.widgets)}</Fragment>
+        ) : block.kind === "works" ? (
+          <Fragment key={index}>{renderWorks?.(block.embedIds)}</Fragment>
         ) : block.kind === "handoff" ? (
           <AgentMark key={index} agentId={block.handoff.id} title={block.handoff.title} reason={block.handoff.reason} />
+        ) : block.kind === "move" ? (
+          <div key={index} className="move-line-within"><MoveLines moves={[block.move]} /></div>
         ) : (
           <ProgressTrace
             key={index}
@@ -1270,7 +1279,7 @@ function ChronologicalReply({
             startedAt={index === 0 ? startedAt : undefined}
             endedAt={index === 0 ? endedAt : undefined}
             workedMs={index === 0 ? workedMs : undefined}
-            finishedWith={index === 0 ? (finishedWith ?? finishedWithLabel(steps)) : undefined}
+            by={index === 0 ? by : undefined}
             continuation={index > 0}
             current={index === lastIndex}
           />
@@ -1280,7 +1289,7 @@ function ChronologicalReply({
   );
 }
 
-function PersistedProgressTrace({ trace, workedMs, finishedWith }: { trace: SpectraThreadTrace; workedMs?: number; finishedWith?: string }) {
+function PersistedProgressTrace({ trace, workedMs, by }: { trace: SpectraThreadTrace; workedMs?: number; by?: Answerer | null }) {
   const harness = harnessTraceFields(trace);
   if (harness)
     return (
@@ -1292,7 +1301,7 @@ function PersistedProgressTrace({ trace, workedMs, finishedWith }: { trace: Spec
         persistKey={trace.run._id}
         {...traceTiming(trace)}
         workedMs={workedMs}
-        finishedWith={finishedWith ?? finishedWithLabel(harness.steps)}
+        by={by ?? harness.answeredBy}
       />
     );
   return <LegacyProgressTrace trace={trace} />;
@@ -1329,14 +1338,8 @@ function messageWorkedMs(metadata: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-const RUNTIME_LABEL: Record<string, string> = { spectra: "Spectra", codex: "Codex", claude: "Claude Code" };
-
-/** Who wrote the saved reply: Spectra, Codex or Claude Code (the last one, when the run moved). */
-function messageFinishedWith(metadata: unknown) {
-  const value = metadata && typeof metadata === "object" ? (metadata as { finishedWith?: unknown; answeredWith?: unknown }) : undefined;
-  if (typeof value?.finishedWith === "string" && value.finishedWith) return value.finishedWith;
-  return typeof value?.answeredWith === "string" ? RUNTIME_LABEL[value.answeredWith] : undefined;
-}
+/** Where another AI took over while a saved reply was being written. */
+const savedMovesWithin = (metadata: unknown) => movesWithin(readMoves((metadata as { moves?: unknown } | null | undefined)?.moves));
 
 /** When a stored run began and settled: its last event, or its last change. */
 function traceTiming(trace: SpectraThreadTrace) {
@@ -1954,6 +1957,9 @@ export function ConversationSurface({
   onEditMessage?: (messageId: string, text: string) => Promise<boolean> | boolean;
 }) {
   const observedThreadId = threadId ?? detail?.thread._id;
+  const threadEmbeds = useArtifactEmbedContainer("thread", observedThreadId ?? "", Boolean(observedThreadId));
+  const renderWorks = (embedIds: readonly string[]) =>
+    observedThreadId ? <ShownWorks threadId={observedThreadId} embedIds={embedIds} onOpen={onOpenArtifact} /> : null;
   const workChat = useWorkChat();
   // Approvals and retries the thread can act on. The open question of the
   // run shown live is answered in its own panel, not repeated as a card.
@@ -1982,7 +1988,7 @@ export function ConversationSurface({
   const observedActiveExecution = useQuery(
     api.spectraThreads.getActiveExecution,
     useAuthedArgs(
-      observedThreadId && !isPracticeId(observedThreadId)
+      observedThreadId && !observedThreadId.startsWith("pending:") && !isPracticeId(observedThreadId)
         ? { threadId: observedThreadId as Id<"spectraThreads"> }
         : "skip",
     ),
@@ -2168,14 +2174,14 @@ export function ConversationSurface({
     const rows = [...olderMessages, ...(renderedDetail?.messages ?? [])];
     return [...new Map(rows.map((message) => [message._id, message])).values()].filter((message) => !takenBack.has(message._id));
   }, [renderedDetail?.messages, olderMessages, takenBack]);
-  // Where the conversation changed runtime, and the switch just made in its header.
-  const threadRuntime = useThreadRuntime(observedThreadId);
-  // A runtime that can't answer from here marks nothing: the chip says so and offers Spectra.
-  const runtimeProblem = useRuntimeProblem(threadRuntime.runtime.provider);
-  const chosenRuntime = threadRuntime.own && !runtimeProblem ? threadRuntime.runtime.provider : undefined;
-  const runtimeMarksShown = useMemo(
-    () => runtimeMarks(displayedMessages.filter((message) => message.role === "user" || message.role === "assistant"), chosenRuntime),
-    [chosenRuntime, displayedMessages],
+  // The quiet lines where another AI or model took over, and the one for a change just made.
+  const nextAnswerer = useNextAnswerer(observedThreadId);
+  const limitWait = useLimitWait(observedThreadId);
+  const liveBy = liveExchange?.answeredBy;
+  const liveMoves = liveExchange?.moves;
+  const lines = useMemo(
+    () => moveLines(displayedMessages, nextAnswerer, liveBy ? { answeredBy: liveBy, moves: liveMoves } : null),
+    [displayedMessages, liveBy, liveMoves, nextAnswerer],
   );
   // Who the thread is with now, for the island's edge: the live reply's agent, else the last saved reply's.
   const savedAgent = useMemo(() => {
@@ -2306,7 +2312,7 @@ export function ConversationSurface({
           className={cn("mx-auto", compact ? "max-w-[760px]" : "max-w-[820px]")}
         >
           {/* A message just sent already stands here: no ghost of a conversation above it while the thread loads. */}
-          {renderedDetail?.thread.workUnitId ? <ThreadPlace thread={renderedDetail.thread} /> : null}
+          {renderedDetail?.thread.workUnitId || renderedDetail?.thread.helperOf ? <ThreadPlace thread={renderedDetail.thread} /> : null}
           {loading && !liveExchange ? (
             <ConversationGhost />
           ) : null}
@@ -2456,7 +2462,7 @@ export function ConversationSurface({
                   key={message._id}
                   className={cn("group relative", compact ? "mb-7" : "mb-10")}
                 >
-                  {runtimeMarksShown.before.get(message._id) ? <RuntimeMark provider={runtimeMarksShown.before.get(message._id)!} /> : null}
+                  <MoveLines moves={lines.above.get(message._id)} />
                   {message.role === "user" && editingMessageId === message._id && onEditMessage ? (
                     <MessageEditor
                       initial={message.content}
@@ -2525,14 +2531,10 @@ export function ConversationSurface({
                         const start = messageAgentStart(message.metadata);
                         const before = visibleMessages.slice(0, messageIndex).reverse().find((other) => other.role === "assistant");
                         const previous = before ? agentAtEnd(messageAgentStart(before.metadata), messageHandoffs(before.metadata)) : "spectra";
-                        return (
-                          <>
-                            {start && start.id !== previous ? <AgentMark agentId={start.id} title={start.title} start /> : null}
-                          </>
-                        );
+                        return start && start.id !== previous ? <AgentMark agentId={start.id} title={start.title} start /> : null;
                       })()}
                       {replyWork ? null : trace ? (
-                        <PersistedProgressTrace trace={trace} workedMs={messageWorkedMs(message.metadata)} finishedWith={messageFinishedWith(message.metadata)} />
+                        <PersistedProgressTrace trace={trace} workedMs={messageWorkedMs(message.metadata)} by={replyBy(message.metadata)} />
                       ) : !activeRun && message.runId ? (
                         (() => {
                           const asked = visibleMessages.find((other) => other.role === "user" && other.runId === message.runId);
@@ -2541,7 +2543,7 @@ export function ConversationSurface({
                           return (
                             <WorkedForReveal
                               durationMs={messageWorkedMs(message.metadata) ?? message.createdAt - asked.createdAt}
-                              finishedWith={messageFinishedWith(message.metadata)}
+                              by={replyBy(message.metadata)}
                               loading={traceState?.loading === true}
                               error={traceState?.error}
                               onReveal={() => {
@@ -2559,13 +2561,16 @@ export function ConversationSurface({
                           answers={replyWork.answers?.length ? replyWork.answers : messageAnswers(message.metadata)}
                           widgets={placedWidgets(messageWidgets(message.metadata))}
                           handoffs={messageHandoffs(message.metadata)}
+                          moves={savedMovesWithin(message.metadata)}
+                          works={placedWorks(threadEmbeds?.embeds, message.runId)}
+                          renderWorks={renderWorks}
                           renderWidgets={(widgets) => (
                             <HarnessWidgets widgets={widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                           )}
                           active={replyWork.active}
                           hasOutput
                           persistKey={message.runId!}
-                          finishedWith={messageFinishedWith(message.metadata)}
+                          by={replyBy(message.metadata)}
                           startedAt={replyWork.startedAt}
                           endedAt={replyWork.endedAt}
                           workedMs={messageWorkedMs(message.metadata)}
@@ -2583,13 +2588,17 @@ export function ConversationSurface({
                           )}
                         />
                       ) : (
-                        replyBlocks(message.content, [], messageAnswers(message.metadata), placedWidgets(messageWidgets(message.metadata)), messageHandoffs(message.metadata)).map((block, index) =>
+                        replyBlocks(message.content, [], messageAnswers(message.metadata), placedWidgets(messageWidgets(message.metadata)), messageHandoffs(message.metadata), message.role === "assistant" ? placedWorks(threadEmbeds?.embeds, message.runId) : [], savedMovesWithin(message.metadata)).map((block, index) =>
                           block.kind === "handoff" ? (
                             <AgentMark key={index} agentId={block.handoff.id} title={block.handoff.title} reason={block.handoff.reason} />
+                          ) : block.kind === "move" ? (
+                            <div key={index} className="move-line-within"><MoveLines moves={[block.move]} /></div>
                           ) : block.kind === "answers" ? (
                             <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} onChange={message._id === changeableReply ? changeAnswer : undefined} />
                           ) : block.kind === "widgets" ? (
                             <HarnessWidgets key={index} widgets={block.widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
+                          ) : block.kind === "works" ? (
+                            <Fragment key={index}>{renderWorks(block.embedIds)}</Fragment>
                           ) : block.kind === "text" ? (
                             <SpectraRichContent
                               key={index}
@@ -2620,11 +2629,12 @@ export function ConversationSurface({
                       observedThreadId &&
                       !(liveExchange && (!liveExchange.runId || !persistedAssistantRunIds.has(liveExchange.runId))) ? (
                         <NextStepPills
-                          steps={nextStepsOf(message.metadata)}
-                          onPick={({ text, workId }) => {
+                          steps={freshSteps(nextStepsOf(message.metadata), visibleMessages.slice(0, messageIndex))}
+                          onPick={({ text, workId, kind }) => {
                             // Another work's: the question goes on in that one's chat, as it was asked.
                             const asked = visibleMessages.findLast((other) => other.role === "user" && !other.metadata?.fromSpectra)?.content;
-                            if (workId) return void workChat.ask(workId, asked ?? text, Boolean(asked));
+                            if (workId) return void workChat.ask(workId, asked ?? text);
+                            if (kind === "schedule") return openScheduleDraft({ words: text, asked: asked ?? text, threadId: observedThreadId });
                             spectraBus.emit("island.compose", {
                               text,
                               send: true,
@@ -2642,7 +2652,7 @@ export function ConversationSurface({
                         currentTitles={currentTitles}
                         undone={undone}
                         // With no slips, only a loaded trace supplies a result card with this control.
-                        onUndo={undoable && (touches.length || !trace) ? () => onCardAction?.(undoable, "revert") : undefined}
+                        onUndo={undoable && (touches.length || !trace || undoable.actions.some((action) => action.key === "revert" && action.targetType === "thread")) ? () => onCardAction?.(undoable, "revert") : undefined}
                       />
                       {(() => {
                         const choices = messageChoices(
@@ -2823,7 +2833,7 @@ export function ConversationSurface({
                 </article>
               );
             })}
-          {runtimeMarksShown.atEnd ? <RuntimeMark provider={runtimeMarksShown.atEnd} fresh /> : null}
+          <MoveLines moves={lines.coming} />
           {liveExchange ? (
             <>
               {(!liveExchange.runId ||
@@ -2846,6 +2856,7 @@ export function ConversationSurface({
                 <article className={cn("relative", compact ? "mb-7" : "mb-10")}>
                   <div className="relative">
                     {liveExchange.agentStart ? <AgentMark agentId={liveExchange.agentStart.id} title={liveExchange.agentStart.title} start /> : null}
+                    <MoveLines moves={liveExchange.moves?.filter((move) => move.at === 0 && move.why !== "chosen")} />
                     {rememberWatchedRun(liveExchange)}
                     <ChronologicalReply
                       content={liveExchange.content}
@@ -2853,6 +2864,10 @@ export function ConversationSurface({
                       answers={liveExchange.answers}
                       widgets={placedWidgets(liveExchange.widgets)}
                       handoffs={liveExchange.handoffs}
+                      moves={movesWithin(liveExchange.moves)}
+                      by={liveExchange.answeredBy}
+                      works={placedWorks(threadEmbeds?.embeds, liveExchange.runId)}
+                      renderWorks={renderWorks}
                       renderWidgets={(widgets) => (
                         <HarnessWidgets widgets={widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                       )}
@@ -2911,6 +2926,7 @@ export function ConversationSurface({
               ) : null}
             </>
           ) : null}
+          {lines.after && observedThreadId && (liveExchange?.status === "starting" || liveExchange?.status === "streaming") ? <SwitchNowLine threadId={observedThreadId} move={lines.after} /> : null}
           {!liveExchange
             ? unresolvedTraces
                 .filter(
@@ -2960,12 +2976,13 @@ export function ConversationSurface({
                   </div>
                 ))
             : null}
+          {limitWait && observedThreadId ? <LimitWaitLine threadId={observedThreadId} wait={limitWait} /> : null}
           {threadId ? (
             <ArtifactEmbedList
               containerType="thread"
               containerId={threadId}
               className="mb-8 space-y-3"
-              onOpenSource={onOpenArtifact}
+              onOpenSource={onOpenArtifact && ((artifactId, part) => onOpenArtifact(artifactId, part?.id))}
               region={(regionId) => !isReplyEmbedRegion(regionId)}
             />
           ) : null}
@@ -2978,7 +2995,7 @@ export function ConversationSurface({
               onRevise={onCardRevise}
             />
           ) : null}
-          {observedThreadId && renderedDetail?.thread.workRole === "main" ? <HelpersAtWork threadId={observedThreadId} /> : null}
+          {observedThreadId && (renderedDetail?.thread.workRole === "main" || renderedDetail?.thread.hasHelpers) ? <HelpersAtWork threadId={observedThreadId} /> : null}
         </div>
       </div>
       {!following && renderedDetail ? (

@@ -10,7 +10,7 @@ import {
   type CodeFile,
 } from "../code/model";
 import { loadCodeRuntimeAssets } from "../code/runtime-assets-client";
-import { requestSpectra } from "../data/request";
+import { buildCodePreview } from "../code/build-on-device";
 import {
   runPythonInIsolatedWorker,
   type PythonRuntimeEvent,
@@ -124,61 +124,10 @@ export function LiveCodeRuntime({
         );
         return;
       }
-      const response = await requestSpectra("/api/spectra/runtime/build", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          runtime: buildContent.runtime,
-          entryFileId: buildContent.entryFileId,
-          files: buildContent.files,
-          check: false,
-        }),
-      });
-      const payload = (await response.json().catch(() => null)) as {
-        build?: {
-          files?: CodeFile[];
-          js?: string;
-          css?: string;
-        };
-        errors?: Array<{ message?: string }>;
-        error?: { message?: string } | string;
-      } | null;
-      if (!response.ok || !payload?.build) {
-        const detail =
-          payload?.errors?.[0]?.message ||
-          (typeof payload?.error === "string"
-            ? payload.error
-            : payload?.error?.message) ||
-          "The live preview could not be built safely.";
-        throw new Error(detail);
-      }
+      const built = await buildCodePreview(buildContent, controller.signal);
       if (controller.signal.aborted || generation !== generationRef.current)
         return;
-      setPreviewFiles(
-        buildContent.runtime === "browser"
-          ? (payload.build.files ?? [])
-          : [
-              {
-                id: "spectra-live-root",
-                path: "index.html",
-                language: "html",
-                source: '<main id="root"></main>',
-              },
-              {
-                id: "spectra-live-css",
-                path: "spectra-build.css",
-                language: "css",
-                source: payload.build.css ?? "",
-              },
-              {
-                id: "spectra-live-js",
-                path: "spectra-build.js",
-                language: "javascript",
-                source: payload.build.js ?? "",
-              },
-            ],
-      );
+      setPreviewFiles(built);
       setStaleNote(null);
       setState("ready");
       setMessage("Live preview rebuilt from your latest code.");

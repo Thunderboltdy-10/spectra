@@ -54,7 +54,7 @@ import {
  * tools call only these; each type's authoring format lives in its module.
  */
 
-export { AuthoringError } from "./shared";
+export { AuthoringError, idsOfCall } from "./shared";
 
 export const AUTHORED_TYPES = [
   "document",

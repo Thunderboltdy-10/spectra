@@ -1,4 +1,5 @@
 import { callSpectraModel, type ModelRequest } from "./model";
+import { spectraMayAnswer } from "./who-answers";
 
 /*
  * Names a new thread and, when it is unfiled, picks the workspace it clearly
@@ -77,7 +78,7 @@ export function parseThreadTitle(raw: string): ThreadTitle | null {
 
 /** Spectra's own model answers in a moment, where the person's order has it. */
 function directRuntime(runtime: ThreadTitleRequest["runtime"]) {
-  return !process.env.SPECTRA_AI_RUNTIME && Boolean(process.env.OPENROUTER_API_KEY?.trim()) && Boolean(runtime?.then?.includes("spectra"));
+  return !process.env.SPECTRA_AI_RUNTIME && Boolean(process.env.OPENROUTER_API_KEY?.trim()) && Boolean(runtime?.order) && spectraMayAnswer(runtime);
 }
 
 /** The production writer: no reasoning, and the smallest model on a subscription. */

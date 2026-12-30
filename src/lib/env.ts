@@ -2,6 +2,7 @@ import * as z from "zod";
 
 const envSchema = z.object({
   NEXT_PUBLIC_CONVEX_URL: z.string().url().optional(),
+  ANTHROPIC_API_KEY: z.string().optional(),
   OPENROUTER_API_KEY: z.string().min(1).optional(),
   OPENROUTER_APP_NAME: z.string().optional(),
   OPENROUTER_SITE_URL: z.string().optional(),

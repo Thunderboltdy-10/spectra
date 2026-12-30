@@ -4,6 +4,7 @@ import { SHARED_TEXT_COLORS } from "../commands/shared/text-format";
 import { SHEETS_FILL_COLORS } from "../commands/office/sheets-commands";
 import { StudioToolPane } from "./studio-pane";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
+import { exportNow } from "../files/export-now";
 import { conditionalCellCss, conditionalFormatStyles } from "../sheets/conditional-format";
 
 import {
@@ -75,11 +76,9 @@ import { exportOds, importOds } from "../sheets/ods";
 import { xlsxLens } from "../lenses/xlsx-lens";
 import {
   xlsxArtifactContent,
-  xlsxProjectionFromContent,
 } from "../lenses/office-content";
 import {
   downloadDocumentBlob,
-  downloadDocumentText,
   artifactBlobSha256,
 } from "./artifact-studio-file-utils";
 import {
@@ -400,10 +399,6 @@ function usedBounds(sheet: WorkbookSheet) {
     rows: Math.max(sheet.rowCount ?? 100, maxRow),
     columns: Math.max(sheet.columnCount ?? 26, maxColumn),
   };
-}
-
-function csvEscape(value: string) {
-  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
 function occupiedBounds(sheet: WorkbookSheet) {
@@ -2631,35 +2626,6 @@ export const SheetsStudio = memo(function SheetsStudio({
       /[<>:"/\\|?*]/g,
       "-",
     );
-    if (format === "csv") {
-      const extent = occupiedBounds(activeSheet);
-      const lines: string[] = [];
-      for (let row = 0; row < extent.rows; row += 1) {
-        const columns: string[] = [];
-        for (let column = 0; column < extent.columns; column += 1) {
-          const address = coordinateToAddress({ row, column });
-          const cell = activeSheet.cells[address];
-          columns.push(
-            csvEscape(
-              formatCalculatedCell(
-                cell,
-                calculated.get(`${activeSheet.id}:${address}`),
-                workbook.workbook.locale,
-                workbook.workbook.date1904,
-              ),
-            ),
-          );
-        }
-        lines.push(columns.join(","));
-      }
-      downloadDocumentText(
-        `${safeTitle}.csv`,
-        "text/csv;charset=utf-8",
-        lines.join("\n"),
-      );
-      setImportNotice(`Exported ${activeSheet.name} as CSV.`);
-      return;
-    }
     if (format === "ods") {
       downloadDocumentBlob(
         `${safeTitle}.ods`,
@@ -2672,38 +2638,7 @@ export const SheetsStudio = memo(function SheetsStudio({
       );
       return;
     }
-    // Export through the same projection/delta/native package writer used by
-    // linked XLSX files. A fresh workbook is only the empty native carry; the
-    // editor content then enters through the ordinary semantic boundary.
-    const empty = await xlsxLens.open(
-      await (await import("@ariadng/office/xlsx")).Workbook.create().save(),
-      "enhanced",
-    );
-    // Workbook.create() supplies one native worksheet as the seed. Give that
-    // seed the editor's first identity so a fresh export replaces it instead
-    // of leaving an accidental blank Sheet1 beside the requested sheets.
-    const firstNativeId = empty.projection.sheets[0]?.id;
-    const exportContent = firstNativeId
-      ? {
-          ...workbook,
-          sheets: workbook.sheets.map((sheet, index) => index === 0 ? { ...sheet, id: firstNativeId } : sheet),
-          activeSheetId: workbook.activeSheetId === workbook.sheets[0]?.id ? firstNativeId : workbook.activeSheetId,
-        }
-      : workbook;
-    const projection = xlsxProjectionFromContent(exportContent, empty.projection);
-    const buffer = await xlsxLens.materialize({
-      projection,
-      carry: empty.preservedCarry,
-    });
-    downloadDocumentBlob(
-      `${safeTitle}.xlsx`,
-      new Blob([buffer as unknown as BlobPart], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      }),
-    );
-    setImportNotice(
-      `Exported ${workbook.sheets.length} sheet${workbook.sheets.length === 1 ? "" : "s"} as Excel.`,
-    );
+    await exportNow({ artifactId, title: "", kind: "sheets" }, format === "csv" ? "csv" : "excel");
   }
 
   const scrollingRows = visibleRowIndices
@@ -3990,7 +3925,7 @@ export const SheetsStudio = memo(function SheetsStudio({
         ? {}
         : { strictReason: "Finish synchronizing before importing." }),
     },
-    print: () => window.print(),
+    print: () => void exportNow({ artifactId, title: "", kind: "sheets" }, "print"),
   };
 
   const actions: CommandBinding[] = sheetsCommandBindings(commandHandlers);

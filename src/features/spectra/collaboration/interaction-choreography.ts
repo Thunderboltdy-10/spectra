@@ -803,13 +803,19 @@ function setAtPathSafe(value: ArtifactLiveValue, path: string, next: unknown) {
   (current as Record<string | number, unknown>)[last as string | number] = next;
 }
 
+/** Whether an item stands at a place of its own, rather than in a row of others. */
+function isPlaced(item: unknown) {
+  const at = item as { x?: unknown; y?: unknown } | null | undefined;
+  return typeof at?.x === "number" && typeof at.y === "number";
+}
+
 function spatialNodeChange(change: LeafChange) {
   const key = pathKey(change.path);
-  const match = key.match(/^\/content\/nodes\/(\d+)\/(x|y|width|height)$/);
+  const match = key.match(/^(\/content\/(?:nodes|slides\/\d+\/objects)\/\d+)\/(x|y|width|height)$/);
   return match &&
     typeof change.before === "number" &&
     typeof change.after === "number"
-    ? { index: Number(match[1]), field: match[2]!, key }
+    ? { place: match[1]!, field: match[2]!, key }
     : null;
 }
 
@@ -817,24 +823,26 @@ function spatialBeats(
   current: ArtifactLiveValue,
   changes: LeafChange[],
 ): AiStreamBeat[] {
-  const grouped = new Map<number, LeafChange[]>();
+  const grouped = new Map<string, LeafChange[]>();
   for (const change of changes) {
     const spatial = spatialNodeChange(change);
     if (!spatial) continue;
-    const rows = grouped.get(spatial.index) ?? [];
+    const rows = grouped.get(spatial.place) ?? [];
     rows.push(change);
-    grouped.set(spatial.index, rows);
+    grouped.set(spatial.place, rows);
   }
   const beats: AiStreamBeat[] = [];
   let value = structuredClone(current) as ArtifactLiveValue;
-  for (const [index, nodeChanges] of grouped) {
+  // What moves goes first: it makes room for what only grows.
+  const moves = (changes: LeafChange[]) => changes.some((change) => /\/(?:x|y)$/.test(pathKey(change.path)));
+  const inOrder = [...grouped].sort(([, one], [, other]) => Number(moves(other)) - Number(moves(one)));
+  for (const [focusPath, nodeChanges] of inOrder) {
     const position = nodeChanges.filter((change) =>
       /\/(?:x|y)$/.test(pathKey(change.path)),
     );
     const size = nodeChanges.filter((change) =>
       /\/(?:width|height)$/.test(pathKey(change.path)),
     );
-    const focusPath = `/content/nodes/${index}`;
     const perform = (
       kind: "dragging" | "resizing",
       activeChanges: LeafChange[],
@@ -982,7 +990,9 @@ function buildArtifactLivePreviewBeatsFromDiff(
   const onwards = (beats: AiStreamBeat[], from: ArtifactLiveValue, to: ArtifactLiveValue) =>
     buildArtifactLivePreviewBeatsFromDiff(from, to, pacing, lastFocus(beats) ?? handAt);
   // The hand works down the page: what changes above a new or removed item is written before it.
-  const above = structuralChange && settledAbove(before, after, structuralChange);
+  // Things placed freely (on a slide, a board) are cleared away first, or what takes their room would be drawn over them.
+  const clearsRoom = structuralChange?.kind === "remove" && isPlaced(structuralChange.item);
+  const above = structuralChange && !clearsRoom && settledAbove(before, after, structuralChange);
   if (above) {
     const beats = onwards([], before, above);
     return [...beats, ...onwards(beats, above, after)];

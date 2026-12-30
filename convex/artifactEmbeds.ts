@@ -1,4 +1,4 @@
-import { withEmbedShown } from "../shared/embed-sections";
+import { withEmbedShown, withEmbedSize } from "../shared/embed-sections";
 import { internalMutation, mutation, query } from "./functions";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -9,6 +9,8 @@ import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identity
 import { requireArtifactCapability } from "./spectraShared";
 import { loadVersionAfter, releaseVersionIfUnpinned } from "./artifactSnapshots";
 import { isSurvivingEmbed } from "./artifactEmbedOwnership";
+import { carriedEmbed, copiedEmbed } from "./embedCopies";
+import { isDurableContentRef } from "../shared/durable-content";
 import {
   projectArtifactForAccess,
   projectQuizSnapshotForLearner,
@@ -23,6 +25,7 @@ import {
   type ArtifactEmbedReference,
 } from "../shared/artifact-embed";
 import { sheetCellEntries } from "../shared/sheet-cells";
+import { TEXT_HOLDS_EMBEDS, textEmbedIds } from "../shared/text-embeds";
 
 type EmbedCtx = QueryCtx | MutationCtx;
 type EmbedActor = NonNullable<
@@ -215,9 +218,14 @@ async function codeRuntimeResources(
 /**
  * The computer a work is kept on when Spectra holds only its name: a work set
  * to stay on one device, or one Bridge has not uploaded. Its contents cannot
- * show anywhere else, so an embed of it says where it lives instead.
+ * show anywhere else, so an embed of it says where it lives instead. Someone
+ * else's is on their computer, which is theirs to name: only whose it is.
  */
-async function keptOnDevice(ctx: QueryCtx, workId: Id<"spectraArtifacts">) {
+async function keptOnDevice(ctx: QueryCtx, actorValue: EmbedActor, source: Doc<"spectraArtifacts">) {
+  const workId = source._id;
+  const theirs = source.ownerAccountId !== actorValue.accountId;
+  const owner = async () => ({ owner: (await ctx.db.get(source.ownerAccountId))?.name || "its owner" });
+  if (source.storageHome === "device") return theirs ? await owner() : undefined;
   const cloud = await ctx.db
     .query("workReplicas")
     .withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "cloud"))
@@ -228,8 +236,9 @@ async function keptOnDevice(ctx: QueryCtx, workId: Id<"spectraArtifacts">) {
     .withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local"))
     .first();
   if (!local) return undefined;
+  if (theirs) return await owner();
   const device = local.deviceId ? await ctx.db.get(local.deviceId) : null;
-  return { deviceName: device?.name ?? "another computer" };
+  return { ...(device?.name ? { deviceName: device.name } : {}), nameOnly: true as const };
 }
 
 async function projection(
@@ -491,7 +500,7 @@ async function projection(
     },
     version,
     keptOn:
-      version || retainedAccess?.allowed ? undefined : await keptOnDevice(ctx, source._id),
+      version || retainedAccess?.allowed ? undefined : await keptOnDevice(ctx, actorValue, source),
     runtimeBuild,
     runtimeResources,
   };
@@ -656,7 +665,11 @@ export const create = mutation({
       );
       if (same) {
         if (args.displayPreferences !== undefined)
-          await ctx.db.patch(same._id, { displayPreferences: args.displayPreferences, updatedAt: now });
+          await ctx.db.patch(same._id, {
+            // Shown again further down the same reply, it stays where it first stood.
+            displayPreferences: { ...args.displayPreferences, ...(typeof same.displayPreferences?.textAt === "number" ? { textAt: same.displayPreferences.textAt } : {}) },
+            updatedAt: now,
+          });
         return { embedId: same._id, idempotent: true };
       }
     }
@@ -808,6 +821,12 @@ function containsCanonicalPlacement(value: unknown, embedId: string, operationId
   return Object.values(record).some((entry) => containsCanonicalPlacement(entry, embedId, operationId, regionId, depth + 1));
 }
 
+/** Whether a saved version of its host holds this embed. In a question, a card or a task it stands in the words, by its id. */
+function holdsPlacement(content: unknown, hostType: string | undefined, embed: Doc<"artifactEmbeds">, operationId: string) {
+  if (hostType && TEXT_HOLDS_EMBEDS.has(hostType)) return textEmbedIds(content).includes(String(embed._id));
+  return containsCanonicalPlacement(content, String(embed._id), operationId, embed.containerRegionId);
+}
+
 /**
  * Called by the canonical change-group writer in the same transaction as the
  * version insert. This is the only path that turns an editor intent into a
@@ -819,10 +838,11 @@ export async function confirmCanonicalPlacements(ctx: MutationCtx, versionId: Id
   const content = await loadVersionAfter(ctx, version).catch(() => undefined);
   if (content === undefined) return 0;
   const embeds = await ctx.db.query("artifactEmbeds").withIndex("by_placement_operation", (q) => q.eq("containerType", "artifact").eq("containerId", String(version.artifactId))).collect();
+  const hostType = (await ctx.db.get(version.artifactId))?.blueprintKey;
   let confirmed = 0;
   for (const embed of embeds) {
     if (!isSurvivingEmbed(embed) || embed.placementState !== "provisional" || !embed.placementOperationId) continue;
-    if (!containsCanonicalPlacement(content, String(embed._id), embed.placementOperationId, embed.containerRegionId)) continue;
+    if (!holdsPlacement(content, hostType, embed, embed.placementOperationId)) continue;
     await ctx.db.patch(embed._id, { placementState: "confirmed", placementReceipt: `canonical-version:${String(version._id)}`, placementExpiresAt: undefined, updatedAt: Date.now() });
     confirmed++;
   }
@@ -851,7 +871,7 @@ export const confirmPlacement = mutation({
     if (!decision.allowed || !decision.capabilities.includes("read")) throw new Error("EMBED_SOURCE_ACCESS_REVOKED");
     if (!args.canonicalVersionId) throw new Error("EMBED_CANONICAL_RECEIPT_REQUIRED");
     const version = await ctx.db.get(args.canonicalVersionId);
-    if (!version || embed.containerType !== "artifact" || String(version.artifactId) !== embed.containerId || !containsCanonicalPlacement(await loadVersionAfter(ctx, version), String(embed._id), embed.placementOperationId, embed.containerRegionId)) throw new Error("EMBED_CANONICAL_RECEIPT_INVALID");
+    if (!version || embed.containerType !== "artifact" || String(version.artifactId) !== embed.containerId || !holdsPlacement(await loadVersionAfter(ctx, version), (await ctx.db.get(version.artifactId))?.blueprintKey, embed, embed.placementOperationId)) throw new Error("EMBED_CANONICAL_RECEIPT_INVALID");
     if (args.canonicalChangeGroupId) {
       const group = await ctx.db.get(args.canonicalChangeGroupId);
       if (!group || group.versionId !== version._id || group.artifactId !== version.artifactId) throw new Error("EMBED_CANONICAL_RECEIPT_INVALID");
@@ -875,7 +895,11 @@ export const update = mutation({
     shown: v.optional(v.object({
       show: v.union(v.literal("one"), v.literal("all"), v.literal("section")),
       sections: v.optional(v.array(v.string())),
+      range: v.optional(v.string()),
+      chart: v.optional(v.string()),
     })),
+    /** The size it was dragged to; a side left out follows from what it shows. */
+    size: v.optional(v.object({ width: v.optional(v.number()), height: v.optional(v.number()) })),
     contextPolicy: v.optional(artifactEmbedContextPolicyValidator),
   },
   handler: async (ctx, args) => {
@@ -914,17 +938,22 @@ export const update = mutation({
         throw new Error("EMBED_PINNED_VERSION_INVALID");
       await loadVersionAfter(ctx, version);
     }
+    let displayPreferences = args.displayPreferences ?? embed.displayPreferences;
+    if (args.shown)
+      displayPreferences = withEmbedShown(displayPreferences, {
+        show: args.shown.show,
+        sections: args.shown.sections?.slice(0, 400),
+        range: args.shown.range?.slice(0, 300),
+        chart: args.shown.chart?.slice(0, 200),
+      });
+    if (args.size) displayPreferences = withEmbedSize(displayPreferences, args.size);
     await ctx.db.patch(embed._id, {
       containerRegionId: nextContainerRegionId,
       mode: args.mode ?? embed.mode,
       interaction: nextInteraction,
       versionPolicy: nextVersionPolicy,
       pinnedVersionId: nextPinnedVersionId,
-      displayPreferences: args.shown
-        ? withEmbedShown(args.displayPreferences ?? embed.displayPreferences, { show: args.shown.show, sections: args.shown.sections?.slice(0, 400) })
-        : args.displayPreferences === undefined
-          ? embed.displayPreferences
-          : args.displayPreferences,
+      displayPreferences,
       contextPolicy: args.contextPolicy ?? embed.contextPolicy,
       updatedAt: Date.now(),
     });
@@ -975,7 +1004,8 @@ export const remove = mutation({
 });
 
 export const removeMany = mutation({
-  args: { embedIds: v.array(v.id("artifactEmbeds")) },
+  // `containerId`: only those of this artifact. A copy of a whole artifact names the first one's until it has its own.
+  args: { embedIds: v.array(v.id("artifactEmbeds")), containerId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const actorValue = await actor(ctx);
     const ids = [...new Set(args.embedIds)];
@@ -983,7 +1013,7 @@ export const removeMany = mutation({
       throw new Error("Remove at most 64 linked objects at a time.");
     const embeds = (
       await Promise.all(ids.map((embedId) => ctx.db.get(embedId)))
-    ).filter((embed): embed is Doc<"artifactEmbeds"> => Boolean(embed));
+    ).filter((embed): embed is Doc<"artifactEmbeds"> => Boolean(embed) && (args.containerId === undefined || embed!.containerId === args.containerId));
     for (const embed of embeds) {
       if (embed.removedAt) continue;
       await requireContainer(
@@ -1074,6 +1104,48 @@ export const restore = mutation({
   },
 });
 
+const COPIED_AT_ONCE = 60;
+
+/**
+ * Embeds copied along with what holds them, in the same artifact or another
+ * one: each copy is an embed of its own, showing the same, so changing or
+ * removing one leaves the other alone. Answers in the order asked; null for one
+ * that can't stand here, whose copy is left out.
+ */
+export const copyInto = mutation({
+  args: {
+    containerId: v.string(),
+    copies: v.array(v.object({ embedId: v.string(), containerRegionId: v.string() })),
+  },
+  handler: async (ctx, args): Promise<Array<Id<"artifactEmbeds"> | null>> => {
+    if (args.copies.length > COPIED_AT_ONCE) throw new Error(`EMBED_TOO_MANY: Copy at most ${COPIED_AT_ONCE} embedded artifacts at a time.`);
+    const actorValue = await actor(ctx);
+    const container = await requireContainer(ctx, actorValue, "artifact", args.containerId, "modify");
+    const now = Date.now();
+    const made: Array<Id<"artifactEmbeds"> | null> = [];
+    for (const copy of args.copies) {
+      const embedId = ctx.db.normalizeId("artifactEmbeds", copy.embedId);
+      const embed = embedId ? await ctx.db.get(embedId) : null;
+      const { source, decision } = embed ? await sourceDecision(ctx, actorValue, embed.sourceArtifactId) : { source: null, decision: null };
+      if (
+        !embed || !source || !decision?.capabilities.includes("read") || source.schoolId !== container.schoolId ||
+        (await wouldCreateArtifactCycle(ctx, args.containerId, embed.sourceArtifactId))
+      ) {
+        made.push(null);
+        continue;
+      }
+      made.push(await ctx.db.insert("artifactEmbeds", copiedEmbed(await carriedEmbed(ctx, actorValue, embed), {
+        actor: actorValue,
+        containerId: args.containerId,
+        containerRegionId: copy.containerRegionId.trim().slice(0, 240) || "artifact:structure",
+        mayModify: decision.capabilities.includes("modify"),
+        now,
+      })));
+    }
+    return made;
+  },
+});
+
 export const listForContainer = query({
   args: {
     containerType: artifactEmbedContainerTypeValidator,
@@ -1114,12 +1186,56 @@ export const listForContainer = query({
       canConfigure: container.canConfigure,
       embeds: await Promise.all(
         rows
-          .filter((embed) => !embed.removedAt)
+          // One the AI is still placing is not in the artifact until a saved version holds it.
+          .filter((embed) => !embed.removedAt && (args.containerType === "thread" || embed.placementState !== "provisional"))
           .map((embed) =>
             projection(ctx, actorValue, embed, container.canConfigure),
           ),
       ),
     };
+  },
+});
+
+const PLACES_READ = 200;
+const PLACES_SHOWN = 30;
+
+/**
+ * Where an artifact is shown: the artifacts it stands in that this person can
+ * open, latest first, one row for each place.
+ */
+export const shownIn = query({
+  args: { artifactId: v.id("spectraArtifacts") },
+  handler: async (ctx, args) => {
+    const actorValue = await getOptionalAuthenticatedActor(ctx);
+    if (!actorValue) return [];
+    const { decision } = await sourceDecision(ctx, actorValue, args.artifactId);
+    if (!decision?.capabilities.includes("read")) return [];
+    const rows = await ctx.db
+      .query("artifactEmbeds")
+      .withIndex("by_source", (q) => q.eq("sourceArtifactId", args.artifactId))
+      .order("desc")
+      .take(PLACES_READ);
+    const hosts = new Map<string, { title: string; blueprintKey: string; nativeFormat?: string } | null>();
+    // A question, a card or a task can lose an embed with its words, however they were changed: its record stays for an undo.
+    const written = new Map<string, Set<string>>();
+    const places: Array<{ embedId: Id<"artifactEmbeds">; hostId: string; title: string; blueprintKey: string; nativeFormat?: string }> = [];
+    for (const embed of rows) {
+      if (places.length === PLACES_SHOWN) break;
+      if (embed.removedAt || embed.containerType !== "artifact" || embed.placementState === "provisional") continue;
+      if (!hosts.has(embed.containerId)) {
+        const hostId = ctx.db.normalizeId("spectraArtifacts", embed.containerId);
+        const host = hostId ? await sourceDecision(ctx, actorValue, hostId) : null;
+        hosts.set(embed.containerId, host?.source && host.decision?.capabilities.includes("read")
+          ? { title: host.source.title, blueprintKey: host.source.blueprintKey, ...(host.source.nativeFormat ? { nativeFormat: host.source.nativeFormat } : {}) }
+          : null);
+        if (host?.source && TEXT_HOLDS_EMBEDS.has(host.source.blueprintKey) && host.source.storageHome !== "device" && !isDurableContentRef(host.source.content))
+          written.set(embed.containerId, new Set(textEmbedIds(host.source.content)));
+      }
+      const host = hosts.get(embed.containerId);
+      if (written.get(embed.containerId)?.has(String(embed._id)) === false) continue;
+      if (host) places.push({ embedId: embed._id, hostId: embed.containerId, ...host });
+    }
+    return places;
   },
 });
 
@@ -1135,7 +1251,7 @@ export const getPlacementReceipt = query({
     if (embed.placementState !== "confirmed" || !embed.placementReceipt?.startsWith("canonical-version:")) return null;
     const versionId = ctx.db.normalizeId("spectraArtifactVersions", embed.placementReceipt.slice("canonical-version:".length));
     const version = versionId ? await ctx.db.get(versionId) : null;
-    if (!version || String(version.artifactId) !== embed.containerId || !containsCanonicalPlacement(await loadVersionAfter(ctx, version), String(embed._id), args.placementOperationId, embed.containerRegionId))
+    if (!version || String(version.artifactId) !== embed.containerId || !holdsPlacement(await loadVersionAfter(ctx, version), (await ctx.db.get(version.artifactId))?.blueprintKey, embed, args.placementOperationId))
       throw new Error("EMBED_CANONICAL_RECEIPT_INVALID");
     return { phase: "canonical_write" as const, embedId: embed._id, operationId: args.placementOperationId, versionId: version._id };
   },
@@ -1149,7 +1265,9 @@ export const getProjection = query({
     // A reference node can outlive a legacy embed row (for example after an
     // older cleanup job).  Missing reference metadata is a normal unavailable
     // state for the reader, not a reason to take down the whole document.
-    if (!embed || embed.removedAt) return null;
+    // One that was removed says so, with nothing of its source: a page that still
+    // holds it (an undone delete) puts the record back.
+    if (!embed) return null;
     let container: Awaited<ReturnType<typeof requireContainer>>;
     try {
       container = await requireContainer(

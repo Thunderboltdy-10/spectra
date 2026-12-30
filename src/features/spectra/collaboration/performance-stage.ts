@@ -34,12 +34,15 @@ const SETTLE_MS = 300;
 const FAST_SETTLE_MS = 60;
 /** How long the last frame may wait for the commit to reach this document. */
 const COMMIT_WAIT_MS = 4_000;
+/** How long the hand waits where a new paragraph goes for it to reach this document. A refused write is withdrawn, so it is only ever slow. */
+const BLOCK_WAIT_MS = 20_000;
 /** How often the hand looks whether the edit has reached this document. */
 const COMMIT_POLL_MS = 60;
 /** Out of sight and later than this, the hand skips to where it should be. */
 const CATCH_UP_MS = 500;
-/** In sight, one stop of the page (an editor opening) counts for no more than this: what is written is still seen being written. */
-const STUMBLE_MS = 250;
+/** The cursor and the page have this long to get to a place before the work there goes on without them. */
+const ARRIVE_MS = 2_600;
+const ARRIVE_POLL_MS = 32;
 const SEEN_LIMIT = 400;
 const stages = new Set<PerformanceStage>();
 
@@ -55,8 +58,6 @@ type Playing = {
   /** Where its blocks are in this document; none for anything but a document. */
   place: PerformancePlace | null;
   index: number;
-  /** How far a page that draws slowly has fallen behind the beats. */
-  behind: number;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -76,6 +77,8 @@ export class PerformanceStage {
     private readonly onChange: () => void,
     private readonly now: () => number = () => Date.now(),
     private readonly speed: () => WorkSpeed = () => "slow",
+    /** The run's cursor is still on its way: nothing happens where it is going yet. */
+    private readonly arriving: (runId: string) => boolean = () => false,
   ) { stages.add(this); }
 
   hasRun(runId: string): boolean {
@@ -86,6 +89,7 @@ export class PerformanceStage {
   /** Every performance an awareness entry lists; repeats are ignored. */
   ingest(performances: readonly AiPerformance[]) {
     if (this.destroyed) return;
+    const arrived = new Set<string>();
     for (const performance of performances) {
       if (performance.withdrawn) {
         this.remember(performance.id);
@@ -98,8 +102,12 @@ export class PerformanceStage {
       const key = this.queueKey(performance);
       const queue = this.queues.get(key) ?? [];
       queue.push(performance);
-      queue.sort((left, right) => left.startAt - right.startAt);
+      queue.sort((left, right) => (left.madeAt ?? left.startAt) - (right.madeAt ?? right.startAt));
       this.queues.set(key, queue);
+      arrived.add(key);
+    }
+    // All of them are in line before the first begins.
+    for (const key of arrived) {
       if (!this.playing.has(key)) this.next(key);
       else this.hold(key);
     }
@@ -254,9 +262,9 @@ export class PerformanceStage {
       const paced = beatsAtSpeed(performanceBeats(performance, live), speed, performance.typeKey);
       // More in line: each goes by quicker, so the screen never trails the work for long.
       const inLine = speed === "fast" ? (this.queues.get(key)?.length ?? 0) : 0;
-      const beats = inLine ? paced.map((beat) => ({ ...beat, delayMs: beat.delayMs * Math.max(0.4, 1 / (1 + inLine * 0.4)) })) : paced;
+      const beats = inLine ? paced.map((beat) => ({ ...beat, delayMs: beat.delayMs * Math.max(0.5, 1 / (1 + inLine * 0.2)) })) : paced;
       if (!beats.length) return this.next(key);
-      const playing: Playing = { performance: placed, beats, base, place: performancePlace(performance, live), index: 0, behind: 0 };
+      const playing: Playing = { performance: placed, beats, base, place: performancePlace(performance, live), index: 0 };
       this.playing.set(key, playing);
       // Joining late: skip the beats whose time has passed.
       let elapsed = this.now() - startAt;
@@ -267,7 +275,7 @@ export class PerformanceStage {
       this.show(key, playing);
     };
     // Reserve the slot now so a second performance queues behind this one.
-    this.playing.set(key, { performance, beats: [], base: {} as ArtifactLiveValue, place: null, index: 0, behind: 0 });
+    this.playing.set(key, { performance, beats: [], base: {} as ArtifactLiveValue, place: null, index: 0 });
     if (wait > 8) {
       const holder = this.playing.get(key)!;
       holder.timer = setTimeout(begin, wait);
@@ -286,23 +294,27 @@ export class PerformanceStage {
     const following = beats[playing.index + 1];
     if (following) {
       if (awaitedBlock(following, playing.place)) return this.awaitBlock(key, playing, following, this.now());
-      const due = this.now() + Math.max(0, following.delayMs);
-      playing.timer = setTimeout(() => {
+      const since = this.now();
+      const due = since + Math.max(0, following.delayMs);
+      const go = () => {
         if (this.destroyed) return;
+        if (this.now() - since < ARRIVE_MS && this.arriving(playing.performance.runId)) {
+          playing.timer = setTimeout(go, ARRIVE_POLL_MS);
+          return;
+        }
         playing.index += 1;
-        // Timers slow down in a tab nobody is looking at, and drawing takes time in one they are: what is already past is not played out.
-        const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-        const late = this.now() - due;
-        playing.behind = hidden ? late : playing.behind + Math.min(late, STUMBLE_MS);
-        while (playing.index < beats.length - 1) {
+        // In a tab nobody is looking at timers slow down: what is already past is not played out.
+        // In one they are, a page that draws slowly is not made up for: skipped words would come in a burst.
+        let late = typeof document !== "undefined" && document.visibilityState === "hidden" ? this.now() - due : 0;
+        while (late > CATCH_UP_MS && playing.index < beats.length - 1) {
           const next = beats[playing.index + 1]!;
-          const passed = hidden ? playing.behind > CATCH_UP_MS : playing.behind >= Math.max(1, next.delayMs) && playing.index < beats.length - 2 && !next.press;
-          if (!passed || awaitedBlock(next, playing.place)) break;
+          if (awaitedBlock(next, playing.place)) break;
           playing.index += 1;
-          playing.behind -= Math.max(0, next.delayMs);
+          late -= Math.max(0, next.delayMs);
         }
         this.show(key, playing);
-      }, Math.max(0, following.delayMs));
+      };
+      playing.timer = setTimeout(go, Math.max(0, following.delayMs));
       return;
     }
     this.finish(key, playing, this.now());
@@ -340,7 +352,7 @@ export class PerformanceStage {
       if (this.destroyed) return;
       this.locate(playing);
       if (awaitedBlock(following, playing.place)) {
-        if (this.now() - since < COMMIT_WAIT_MS) return this.awaitBlock(key, playing, following, since);
+        if (this.now() - since < BLOCK_WAIT_MS) return this.awaitBlock(key, playing, following, since);
         return this.release(key);
       }
       playing.index += 1;
@@ -382,6 +394,9 @@ export class PerformanceStage {
   }
 }
 
+/** A list's items may be saved on lines of their own or run together. */
+const unlined = (text: string) => text.replace(/\n/g, "");
+
 const BLOCKS_PATH = /^\/content\/blocks(?:\/|$)/;
 
 /**
@@ -391,8 +406,15 @@ const BLOCKS_PATH = /^\/content\/blocks(?:\/|$)/;
 function hasLanded(sent: AiPerformance, place: PerformancePlace | null, live: ArtifactLiveValue): boolean {
   const performance = performanceOn(sent, live);
   const patches = place ? performance.after.filter((patch) => !BLOCKS_PATH.test(patch.path)) : performance.after;
+  if (!place) {
+    // Something later may already have gone over it: then it is no longer as it was before, and there is nothing left to wait for.
+    const was = new Map(performance.before.map((patch) => [patch.path, patch.value]));
+    return patches.every((patch) => {
+      const now = valueAtPath(live, patch.path);
+      return holds(now, patch.value) || (was.has(patch.path) && !sameValue(now, was.get(patch.path)));
+    });
+  }
   if (!patches.every((patch) => holds(valueAtPath(live, patch.path), patch.value))) return false;
-  if (!place) return true;
   const { edit } = place;
   const { names } = performancePlace(performance, live, edit)!;
   const room = new Map(blocksOf(live).map((block) => [block.id, block]));
@@ -402,7 +424,7 @@ function hasLanded(sent: AiPerformance, place: PerformancePlace | null, live: Ar
     const now = room.get(id);
     // Gone since, by someone else's hand: there is nothing left to wait for.
     if (!now) return true;
-    if (before.text !== after.text) return now.text === after.text;
+    if (before.text !== after.text) return unlined(now.text) === unlined(after.text);
     return [...new Set([...Object.keys(before.record), ...Object.keys(after.record)])]
       .some((field) => !sameValue(before.record[field], after.record[field]) && !sameValue(now.record[field], before.record[field]));
   });

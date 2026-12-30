@@ -1,3 +1,5 @@
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
+
 /**
  * The words a person sees in one part of a work (paragraph or slide text,
  * cell values, a title), read from a region value. Never ids, region markers,
@@ -16,7 +18,7 @@ const IDENTIFIER = /^[a-z0-9_-]{16,}$/i;
  * Markdown with run styles, so pictures, tags and markers are dropped.
  */
 export function plainWords(value: string) {
-  return value
+  return wordsWithoutEmbeds(value)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/<\/?(?:span|u|mark|sub|sup|br)\b[^>]*>/gi, "")

@@ -3,7 +3,7 @@
 import { ShelfSection } from "./shelf-fold";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useState } from "react";
-import { Copy, ExternalLink } from "@/components/icons/glyph-icons";
+import { Copy, ExternalLink, X } from "@/components/icons/glyph-icons";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -12,6 +12,8 @@ import { describeFailure } from "@/components/ui/truthful-state";
 import { copySpectraArtifact } from "../data/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { spectraBus } from "../events";
+import { PutHere } from "../places/put-here";
+import { usePlaceActions } from "../places/use-places";
 import { LibraryNote, pickable, type WorkPicking } from "./library-note";
 import type { TreeNode } from "./tree-client";
 
@@ -28,7 +30,9 @@ type SharedGroup = {
   title: string;
   author: string;
   level: "read" | "modify";
-  works: Array<TreeNode & { author: string; accessLevel: "read" | "modify" }>;
+  /** The reader's own space: what the others put in it. */
+  own: boolean;
+  works: Array<TreeNode & { author: string; mine: boolean; accessLevel: "read" | "modify" }>;
 };
 
 export function useSharedWorks(workspaceId: string | undefined) {
@@ -66,7 +70,8 @@ export function SharedWorkGroups({
   onOpen: (node: TreeNode) => void;
   picking?: WorkPicking;
 }) {
-  const [menu, setMenu] = useState<{ x: number; y: number; node: TreeNode } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; node: SharedGroup["works"][number]; group: SharedGroup } | null>(null);
+  const { takeOut } = usePlaceActions();
   return (
     <>
       {menu ? (
@@ -79,10 +84,16 @@ export function SharedWorkGroups({
               <ExternalLink className="size-3.5 text-[var(--text-tertiary)]" />
               Open
             </DropdownMenuItem>
-            {menu.node.sourceId ? (
+            {menu.node.sourceId && !menu.node.mine ? (
               <DropdownMenuItem onSelect={() => void copyWorkHere(menu.node.sourceId as string, { workspaceId })}>
                 <Copy className="size-3.5 text-[var(--text-tertiary)]" />
                 Make a copy
+              </DropdownMenuItem>
+            ) : null}
+            {menu.node.sourceId && (menu.node.mine || menu.group.own) ? (
+              <DropdownMenuItem onSelect={() => void takeOut("space", { id: menu.group.workspaceId, name: menu.group.title }, { id: menu.node.sourceId as string, title: menu.node.name, mine: menu.node.mine })}>
+                <X className="size-3.5 text-[var(--text-tertiary)]" />
+                Take out of this space
               </DropdownMenuItem>
             ) : null}
           </DropdownMenuContent>
@@ -92,29 +103,32 @@ export function SharedWorkGroups({
         <ShelfSection
           key={group.workspaceId}
           foldKey={`shared:${group.workspaceId}`}
-          label={`From ${group.author}`}
+          label={group.own ? "From the others" : `From ${group.author}`}
           className="shared-works"
           level={3}
-          title={`From ${group.author}`}
+          title={group.own ? "From the others" : `From ${group.author}`}
           count={group.works.length}
         >
-          <p className="shared-works-note">
-            {group.title !== place ? `Shared in ${group.title}. ` : ""}
-            {group.level === "modify" ? "You can edit what is shared here." : "Read only."}
-          </p>
+          {group.own ? null : (
+            <div className="shared-works-note">
+              {group.title !== place ? `Shared in ${group.title}. ` : ""}
+              {group.level === "modify" ? "You can edit what is shared here." : "Read only."}
+              {group.level === "modify" ? <PutHere type="space" id={group.workspaceId} name={group.title} held={new Set(group.works.flatMap((node) => node.sourceId ?? []))} /> : null}
+            </div>
+          )}
           {group.works.length ? (
-            <ul className="library-notes">
+            <ul className="library-notes" data-shared-with={`space:${group.workspaceId}`}>
               {group.works.map((node) => (
                 <li key={node.nodeId}>
                   <LibraryNote
                     node={node}
                     place={null}
-                    where={node.accessLevel === "modify" ? "You can edit" : undefined}
+                    where={node.mine ? "From you" : node.author !== group.author || group.own ? `From ${node.author}` : node.accessLevel === "modify" ? "You can edit" : undefined}
                     now={now}
                     onOpen={picking && pickable(node) ? picking.toggle : onOpen}
-                    onMenu={(event, node) => {
+                    onMenu={(event) => {
                       event.preventDefault();
-                      setMenu({ x: event.clientX, y: event.clientY, node });
+                      setMenu({ x: event.clientX, y: event.clientY, node, group });
                     }}
                     picked={picking && pickable(node) ? picking.has(node) : undefined}
                   />

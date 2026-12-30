@@ -1,5 +1,6 @@
 "use client";
 
+import { computerOf, onAfarFiles, storeOf } from "./afar/computers";
 import { askCode, atKey, type CodeAt, type CodeEntry, type CodeOpened, type CodeTerminal } from "./protocol";
 import { codeStore } from "./store";
 
@@ -43,11 +44,10 @@ export type PlaceView = {
   /** Shows what git leaves out as well. */
   all: boolean;
   files: readonly OpenFile[];
-  /** What the panel beside the thread shows: the tree, the changes, or an open file's path. */
-  side: null | "files" | "changes" | { path: string };
+  /** What the panel beside the chat shows: the tree, an open file, the changes, the app running, or the terminals. */
+  side: null | "files" | "changes" | "app" | "terminal" | { path: string };
   terminals: readonly CodeTerminal[];
   terminal: string | null;
-  drawer: boolean;
 };
 
 export type PlaceWorld = { ask: typeof askCode; show: typeof codeStore.show };
@@ -61,13 +61,16 @@ export function plainLines(text: string): { text: string; crlf: boolean } {
 }
 
 export class Place {
-  private view: PlaceView = { folders: {}, spread: new Set([""]), all: false, files: [], side: null, terminals: [], terminal: null, drawer: false };
+  private view: PlaceView = { folders: {}, spread: new Set([""]), all: false, files: [], side: null, terminals: [], terminal: null };
   private listeners = new Set<() => void>();
   private held = new Map<string, Held>();
   private front = false;
   private told = "";
 
   constructor(readonly at: CodeAt, private readonly world: PlaceWorld) {}
+
+  /** The other computer it is on, or null. */
+  computer = () => computerOf(projectIn(this.at));
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -96,7 +99,7 @@ export class Place {
   private tell() {
     if (!this.front) return;
     const known: Record<string, string> = {};
-    if (this.view.side === "files") {
+    if (this.filesShown()) {
       for (const path of this.shownFolders()) {
         const folder = this.view.folders[path];
         if (folder && folder.trouble === undefined) known[path] = folder.stamp;
@@ -108,6 +111,9 @@ export class Place {
     this.told = words;
     this.world.show(words === "{}" ? null : { at: this.at, known });
   }
+
+  /** The tree is there, alone or beside a file. */
+  private filesShown = () => this.view.side === "files" || typeof this.view.side === "object" && this.view.side !== null;
 
   private shownFolders() {
     return [...this.view.spread].filter((path) => {
@@ -149,9 +155,9 @@ export class Place {
   find = (query: string) => this.world.ask("find", { at: this.at, query, all: this.view.all }).then(({ paths }) => paths);
 
   turnTo = (side: PlaceView["side"]) => {
-    const tree = side === "files" && this.view.side !== "files";
+    const before = this.filesShown();
     this.set({ side });
-    if (tree) for (const path of this.shownFolders()) void this.list(path);
+    if (this.filesShown() && !before) for (const path of this.shownFolders()) void this.list(path);
   };
 
   /* ------------------------------------------------------------------- Files */
@@ -167,7 +173,7 @@ export class Place {
       const file: OpenFile = { path, is: "reading", text: "", version: null, stamp: "", size: 0, trouble: "", crlf: false, dirty: false, saving: false, clash: null };
       this.set({ files: [...this.view.files, file] });
     }
-    this.set({ side: { path } });
+    this.turnTo({ path });
     if (!there || there.is === "trouble") void this.look(path);
   };
 
@@ -276,7 +282,6 @@ export class Place {
 
   /* --------------------------------------------------------------- Terminals */
 
-  setDrawer = (drawer: boolean) => this.set({ drawer });
   pick = (terminal: string) => this.set({ terminal });
 
   /** The ones still open from before, as after a reload. */
@@ -299,17 +304,19 @@ export class Place {
     if (index < 0) return;
     const terminals = this.view.terminals.toSpliced(index, 1);
     const terminal = this.view.terminal === id ? (terminals[Math.min(index, terminals.length - 1)]?.id ?? null) : this.view.terminal;
-    this.set({ terminals, terminal, drawer: this.view.drawer && terminals.length > 0 });
-    if (!ended) void this.world.ask("close-terminal", { terminal: id }).catch(() => undefined);
+    this.set({ terminals, terminal });
+    if (!ended) void this.world.ask("close-terminal", { terminal: id }, { computer: this.computer() }).catch(() => undefined);
   };
 }
+
+const projectIn = (at: CodeAt) => ("project" in at ? at.project : at.copy.projectId);
 
 const places = new Map<string, Place>();
 
 export function placeOf(at: CodeAt): Place {
   const key = atKey(at);
   let place = places.get(key);
-  if (!place) places.set(key, (place = new Place(at, { ask: askCode, show: codeStore.show })));
+  if (!place) places.set(key, (place = new Place(at, { ask: askCode, show: (shown) => storeOf(projectIn(at)).show(shown) })));
   return place;
 }
 
@@ -318,4 +325,6 @@ export const forgetPlace = (at: CodeAt) => void places.delete(atKey(at));
 
 export const anythingUnsaved = () => [...places.values()].some((place) => place.unsaved().length > 0);
 
-codeStore.onFiles = (at, now) => places.get(at)?.moved(now);
+const moved = (at: string, now: Record<string, string>) => places.get(at)?.moved(now);
+codeStore.onFiles = moved;
+onAfarFiles(moved);

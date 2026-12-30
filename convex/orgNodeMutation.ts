@@ -20,6 +20,10 @@ import {
   upsertResultCardSummary,
 } from "./spectraRunProjection";
 import { deleteArtifactSummary, upsertArtifactSummary } from "./orgTreeShared";
+import { artifactsInPlace, bumpArtifacts, pushPolicyChange } from "./authorityShared";
+import { sharedFoldersAbove } from "./placeAccess";
+import { forgetPlace } from "./placeForgetting";
+import { homeChanged, joinedSpace, linkedInWork, placedSomewhere, sendOnline } from "./placeOnlineShared";
 import { enqueueNativeOutbox } from "./nativeOutbox";
 import { noteCloudChange } from "./cloudSyncShared";
 import { settleForCopy } from "./agreedConflicts";
@@ -54,9 +58,12 @@ import { syncSchoolRecordSummary } from "./schoolRecordSummaries";
 import { syncExternalRecordHead, unsettleForProjection } from "./externalRecordHeads";
 import { needsYouForBridgeWrite, needsYouForCloudBinding, needsYouForConflict, needsYouForFolderOp, needsYouForNativeOutbox } from "./needsYou";
 import { sourceDeleteRestored } from "./sourceDeletesShared";
+import { forgetWithThread } from "./agentForgetting";
 import { stampLibraryChange } from "./libraryIndexShared";
 import { tuckEmptiedSyncedRoot } from "./syncedRootTuck";
 import { contentSize, payloadSize, setNodeSize } from "./nodeSize";
+import { noteArtifactNews, noteItemNews, noteNews } from "./backgroundWork";
+import { WRITING_SETTLE_MS } from "../shared/background-work";
 
 const triggers = new Triggers<DataModel>();
 triggers.register("externalRecords", async (ctx, change) => {
@@ -157,6 +164,44 @@ triggers.register("orgNodes", async (ctx, change) => {
   if (id) await sourceDeleteRestored({ db: ctx.innerDb }, id);
 });
 
+// Moved out of a shared folder, kept private in one or put in Trash: who can
+// open it changed, and whoever has it open hears of it now (placeAccess.ts).
+triggers.register("orgNodes", async (ctx, change) => {
+  const { oldDoc, newDoc } = change;
+  const node = newDoc ?? oldDoc;
+  if (!oldDoc || !node || (node.kind !== "work" && node.kind !== "folder")) return;
+  const db = { ...ctx, db: ctx.innerDb };
+  if (!newDoc) {
+    if (oldDoc.kind === "folder" && oldDoc.sharedAt !== undefined) await forgetPlace(db, "folder", oldDoc._id);
+    return;
+  }
+  if (oldDoc.parentId === newDoc.parentId && oldDoc.deletedAt === newDoc.deletedAt && (oldDoc.accessProjection === false) === (newDoc.accessProjection === false)) return;
+  const shared = new Set([...(await sharedFoldersAbove(db, oldDoc.parentId, node.accountId)), ...(await sharedFoldersAbove(db, newDoc.parentId, node.accountId))].map((folder) => folder._id));
+  if (newDoc.sharedAt !== undefined) shared.add(newDoc._id);
+  if (!shared.size) return;
+  const artifactId = node.kind === "work" && node.sourceId ? ctx.innerDb.normalizeId("spectraArtifacts", node.sourceId) : null;
+  await bumpArtifacts(db, node.kind === "folder" ? await artifactsInPlace(db, "folder", node._id) : artifactId ? [artifactId] : [], node.accountId);
+  await pushPolicyChange(db, [], [...shared].map((id) => `folder:${id}`));
+});
+
+// In a shared place now, whoever put it there: what is kept on a computer goes
+// online for the others (placeOnlineShared.ts).
+triggers.register("orgNodes", async (ctx, change) => {
+  await placedSomewhere({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.oldDoc, change.newDoc);
+});
+triggers.register("workUnits", async (ctx, change) => {
+  await linkedInWork({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.oldDoc, change.newDoc);
+});
+triggers.register("sharedPlaceItems", async (ctx, change) => {
+  if (change.newDoc && !change.oldDoc) await sendOnline({ db: ctx.innerDb }, [change.newDoc.artifactId]);
+});
+triggers.register("accessGrants", async (ctx, change) => {
+  await joinedSpace({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.oldDoc, change.newDoc);
+});
+triggers.register("spectraArtifacts", async (ctx, change) => {
+  await homeChanged({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.id, change.oldDoc, change.newDoc);
+});
+
 // Trashing or restoring a task's place takes its calendar entry with it.
 triggers.register("orgNodes", async (ctx, change) => {
   const node = change.newDoc ?? change.oldDoc;
@@ -242,6 +287,7 @@ triggers.register("spectraAiRuns", async (ctx, change) => {
 });
 
 triggers.register("spectraThreads", async (ctx, change) => {
+  await forgetWithThread({ ...ctx, db: ctx.innerDb }, change.oldDoc, change.newDoc);
   if (!change.newDoc) return;
   const threadTitle = change.newDoc.title.slice(0, 120);
   if (change.oldDoc?.title.slice(0, 120) === threadTitle) return;
@@ -295,6 +341,7 @@ triggers.register("spectraArtifacts", async (ctx, change) => {
       change.id,
       "materialize",
     );
+  await noteArtifactNews({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.oldDoc, change.newDoc);
   // A work linked to Notion or Google: each link owes the remote this change.
   if (change.oldDoc?.cloudBound) {
     if (!change.newDoc || change.newDoc.status === "deleted") {
@@ -348,7 +395,15 @@ triggers.register("spectraArtifacts", async (ctx, change) => {
     );
 });
 
+// What someone is finishing, or how far it is, changed: worth working ahead on once it settles.
+triggers.register("workUnits", async (ctx, change) => {
+  const unit = change.newDoc;
+  if (unit && !unit.code && !unit.fixture && !unit.removedAt && unit.status === "active" && unit.updatedAt !== change.oldDoc?.updatedAt)
+    await noteNews({ db: ctx.innerDb, scheduler: ctx.scheduler }, unit.ownerAccountId, "prepare", { settleMs: WRITING_SETTLE_MS, untilQuiet: true });
+});
+
 triggers.register("calendarItems", async (ctx, change) => {
+  await noteItemNews({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.oldDoc, change.newDoc);
   if (change.newDoc)
     await upsertCalendarItemReadModel({ db: ctx.innerDb }, change.newDoc);
   else await deleteCalendarItemReadModel({ db: ctx.innerDb }, change.id);

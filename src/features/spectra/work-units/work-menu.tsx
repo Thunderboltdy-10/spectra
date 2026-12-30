@@ -11,7 +11,7 @@ import { inProgress } from "./work-unit-model";
 export function AddToWorkMenu({ artifacts, label = "Add to a work" }: { artifacts: readonly SetWork[]; label?: string }) {
   const units = useWorkUnits();
   const { add } = useWorkUnitActions();
-  const active = inProgress(units ?? []);
+  const active = inProgress(units ?? []).filter((unit) => unit.shared?.level !== "read");
   const holdsAll = (links: readonly { artifactId: unknown }[]) => artifacts.every(({ id }) => links.some((link) => String(link.artifactId) === id));
   return (
     <DropdownMenuSub>

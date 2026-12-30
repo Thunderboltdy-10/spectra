@@ -13,6 +13,7 @@
  */
 
 import { CONTENT_HEIGHT_SCRIPT } from "../embed/content-height";
+import { PAGE_PICTURE_SCRIPT } from "../embed/page-picture";
 import { guardWidgetScripts, widgetWatchdogScript } from "./widget-watchdog";
 
 export const WIDGET_LIMITS = Object.freeze({
@@ -51,6 +52,7 @@ export const WIDGET_MESSAGE = {
   fonts: "spectra-widget:fonts",
   alive: "spectra-widget:alive",
   stopped: "spectra-widget:stopped",
+  picture: "spectra-widget:picture",
 } as const;
 
 export const WIDGET_HUES = { red: "#ff647f", orange: "#ffab4a", yellow: "#f6d75d", green: "#48c997", blue: "#4f9fe6", violet: "#9176e8" } as const;
@@ -104,6 +106,8 @@ export function widgetThemeCss() {
     "html,body{margin:0;background:var(--paper-0);color:var(--ink-1);font:14px/1.5 var(--font-ui)}",
     "body{padding:16px}",
     "button,input,select,textarea{font:inherit;color:inherit}",
+    // An outline with no word about its inside stays an outline, not SVG's black: withoutBlackInsides in figure.ts.
+    ':where(svg :is(circle,ellipse,rect,path,polygon,polyline)[stroke]:not([fill],[class],[style*="fill"],:is(svg,g):is([fill],[class],[style*="fill"]) *)){fill:none}',
     // Plain controls look like the app's; :where() keeps them easy to restyle.
     ":where(button){padding:6px 12px;border:1px solid var(--hairline);border-radius:8px;background:var(--paper-1);font-weight:600;cursor:pointer;transition:background-color .15s}",
     ":where(button):hover{background:var(--paper-2)}",
@@ -163,7 +167,7 @@ const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Reports the content height, follows the app's theme and takes its typefaces; nothing else crosses the frame. */
-const BRIDGE = `(function(){var root=document.documentElement;var last=0;${CONTENT_HEIGHT_SCRIPT}function report(){var h=spectraContentHeight();if(h&&h!==last){last=h;parent.postMessage({type:"${WIDGET_MESSAGE.size}",height:h},"*");}}window.addEventListener("message",function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.type==="${WIDGET_MESSAGE.theme}"&&(d.theme==="light"||d.theme==="dark"))root.setAttribute("data-theme",d.theme);if(d&&d.type==="${WIDGET_MESSAGE.fonts}"&&typeof d.css==="string"&&!document.getElementById("spectra-fonts")){var s=document.createElement("style");s.id="spectra-fonts";s.textContent=d.css;document.head.appendChild(s);}});if(typeof ResizeObserver==="function"){var ro=new ResizeObserver(report);ro.observe(root);if(document.body)ro.observe(document.body);}if(typeof MutationObserver==="function"){var due=0;new MutationObserver(function(){if(due)return;due=requestAnimationFrame(function(){due=0;report();});}).observe(root,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("load",report,true);window.addEventListener("resize",report);report();})();`;
+const BRIDGE = `(function(){var root=document.documentElement;var last=0;${CONTENT_HEIGHT_SCRIPT}${PAGE_PICTURE_SCRIPT}function report(){var h=spectraContentHeight();if(h&&h!==last){last=h;parent.postMessage({type:"${WIDGET_MESSAGE.size}",height:h},"*");}}window.addEventListener("message",function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.type==="${WIDGET_MESSAGE.theme}"&&(d.theme==="light"||d.theme==="dark"))root.setAttribute("data-theme",d.theme);if(d&&d.type==="${WIDGET_MESSAGE.fonts}"&&typeof d.css==="string"&&!document.getElementById("spectra-fonts")){var s=document.createElement("style");s.id="spectra-fonts";s.textContent=d.css;document.head.appendChild(s);}if(d&&d.type==="${WIDGET_MESSAGE.picture}"&&d.ask){var still=null;try{still=spectraPagePicture();}catch(error){}parent.postMessage({type:"${WIDGET_MESSAGE.picture}",still:still},"*");}});if(typeof ResizeObserver==="function"){var ro=new ResizeObserver(report);ro.observe(root);if(document.body)ro.observe(document.body);}if(typeof MutationObserver==="function"){var due=0;new MutationObserver(function(){if(due)return;due=requestAnimationFrame(function(){due=0;report();});}).observe(root,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("load",report,true);window.addEventListener("resize",report);report();})();`;
 
 /** In the thread the visual sits on the conversation's own page, not a panel of its own. */
 // Scrollbars sit on the thread or page behind the frame: no painted track.

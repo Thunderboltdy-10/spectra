@@ -6,6 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { spectraBus } from "../../events";
 import { whenSettled } from "../../shell/ready-part";
 import { ShareDialog } from "../share-dialog-part";
+import type { ShareableResourceType } from "./use-share-access";
 
 /*
  * Share is one thing everywhere: an artifact's bar, a right click on it in the
@@ -14,7 +15,7 @@ import { ShareDialog } from "../share-dialog-part";
  */
 
 export type ShareTarget = {
-  resourceType: "artifact" | "workspace" | "agent";
+  resourceType: ShareableResourceType;
   resourceId: string;
   title: string;
   /** "device": kept on this computer, so it goes online with the first invitation or link. */

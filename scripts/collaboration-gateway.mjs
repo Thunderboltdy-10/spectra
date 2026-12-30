@@ -3,6 +3,8 @@ import { artifactProjection } from "./collaboration-artifact-projection.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { installAgentHub } from "./agent-hub.mjs";
 import { installRunRelay } from "./run-relay.mjs";
+import { installPlaceRooms } from "./place-rooms.mjs";
+import { guardUnreadSockets, messageLimits } from "./socket-guard.mjs";
 import { MAX_ASSEMBLED_BYTES, installServerFraming, selectFrameProtocol } from "../shared/collaboration-framing.mjs";
 import { roomCloseReason, sharesRooms } from "../shared/collaboration-room-close.mjs";
 import { jwtVerify } from "jose";
@@ -1034,7 +1036,7 @@ const server = new Server({
   maxDebounce: 10_000,
   quiet: true,
   websocketOptions: {
-    maxPayload: MAX_REALTIME_MESSAGE_BYTES,
+    ...messageLimits(MAX_REALTIME_MESSAGE_BYTES),
     // crossws defaults to declining every subprotocol. Browsers reject that
     // handshake when the framing client has offered one.
     handleProtocols: selectFrameProtocol,
@@ -1048,10 +1050,11 @@ const server = new Server({
 
   async onRequest({ request, response }) {
     if (request.method === "POST" && request.url?.startsWith("/_spectra/policy-changed")) {
-      const artifactIds = await readPolicyPush(request);
-      response.writeHead(artifactIds ? 204 : 403);
+      const notice = await readPolicyPush(request);
+      if (notice) placeRooms.changed(notice.places);
+      response.writeHead(notice ? 204 : 403);
       response.end();
-      if (artifactIds) void enforceActivePolicyVersions(new Set(artifactIds));
+      if (notice?.artifactIds.length) void enforceActivePolicyVersions(new Set(notice.artifactIds));
       throw null;
     }
     if (!request.url?.startsWith("/_spectra/health")) return;
@@ -1335,7 +1338,8 @@ const server = new Server({
             actorKind === "ai"
               ? aiName(context)
               : context.displayName,
-          color: presenceColor(context.accountId),
+          // The colour they chose, by its name (collaboration/signature.ts); every page works out the rest.
+          color: typeof supplied.color === "string" && /^[a-z]{3,8}$/.test(supplied.color) ? supplied.color : presenceColor(context.accountId),
           actorKind,
           ...(actorKind === "ai" && typeof supplied.runId === "string"
             ? { runId: supplied.runId.slice(0, 120) }
@@ -1447,6 +1451,8 @@ const server = new Server({
         });
         return;
       }
+      // Publishing reads the copy that is otherwise written after 30 quiet seconds: it can have it now.
+      if (request.save === true && connection.context.canModify) await documentCheckpointSchedulers.get(document)?.flush();
       const durableAnchor = documentDurableAnchors.get(document);
       sendGatewayState(connection, {
         type: "spectra.durable_ack",
@@ -1717,7 +1723,7 @@ async function readPolicyPush(request) {
   try {
     const notice = JSON.parse(body.toString("utf8"));
     if (Math.abs(Date.now() - notice.at) > POLICY_PUSH_MAX_AGE_MS || !Array.isArray(notice.artifactIds)) return null;
-    return notice.artifactIds.map(String);
+    return { artifactIds: notice.artifactIds.map(String), places: Array.isArray(notice.places) ? notice.places.map(String) : [] };
   } catch {
     return null;
   }
@@ -1818,8 +1824,14 @@ const agentHub = installAgentHub(server.httpServer, {
   browserOrigins: [process.env.SPECTRA_APP_ORIGIN, process.env.SPECTRA_APP_URL, ...(process.env.SPECTRA_HUB_BROWSER_ORIGINS ?? "").split(",")]
     .filter((origin) => typeof origin === "string" && /^https?:\/\//.test(origin.trim()))
     .map((origin) => new URL(origin.trim()).origin),
+  // Where a project's running app gets an address for its person's other devices: a domain of its own, never Spectra's.
+  // Browsers take every name under localhost for this computer, so a local Spectra needs no domain for it.
+  appsAt: process.env.SPECTRA_APPS_ORIGIN || (/^http:\/\/localhost(:|$)/.test(process.env.SPECTRA_APP_ORIGIN ?? "") ? `http://localhost:${process.env.SPECTRA_COLLAB_PORT || 1234}` : undefined),
 });
 const runRelay = installRunRelay(server.httpServer, { key: process.env.SPECTRA_COLLAB_TOKEN_SECRET });
+const placeRooms = installPlaceRooms(server.httpServer, { key: process.env.SPECTRA_COLLAB_TOKEN_SECRET });
+// Last, so it sees every line first: rooms, pipes and the relay alike.
+guardUnreadSockets(server.httpServer);
 process.stdout.write(
   `Spectra collaboration gateway listening on ${process.env.SPECTRA_COLLAB_PORT || 1234}\n`,
 );
@@ -1831,6 +1843,7 @@ async function shutdown() {
   clearInterval(meterFlush);
   agentHub.close();
   runRelay.close();
+  placeRooms.close();
   authorizationGuard.dispose();
   const { unflushed } = await drainGatewayForShutdown({
     stopAccepting: () => server.httpServer.close(),

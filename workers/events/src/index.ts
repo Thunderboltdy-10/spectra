@@ -3,7 +3,7 @@
  * pipeline for every provider"). Every provider's push lands here, never in
  * Convex directly:
  *
- *   POST /google     Drive's channel pings (X-Goog-Channel-* headers)
+ *   POST /google     Drive's and Calendar's channel pings (X-Goog-Channel-* headers)
  *   POST /microsoft  Graph's change and lifecycle notifications, and its validation handshake
  *   POST /notion     Notion's signed webhooks
  *   POST /test       a correctly signed fake event per provider (LOCAL=1 only; /dev's "Send a test event")
@@ -120,7 +120,7 @@ async function google(request: Request, env: Env) {
   const connectionId = await readChannelToken(env.EVENTS_KEY, "google", request.headers.get("x-goog-channel-token"));
   // Drive retries anything but a 2xx; a ping that isn't ours is answered and forgotten.
   if (!connectionId) return ok();
-  const event = googleEvent({ channelId: request.headers.get("x-goog-channel-id"), state: request.headers.get("x-goog-resource-state") }, connectionId);
+  const event = googleEvent({ channelId: request.headers.get("x-goog-channel-id"), state: request.headers.get("x-goog-resource-state"), uri: request.headers.get("x-goog-resource-uri") }, connectionId);
   if (event) await gather(env, [event]);
   return ok();
 }

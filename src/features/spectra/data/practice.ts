@@ -6,6 +6,8 @@
  * way, so what asks the account by id leaves those alone.
  */
 
+import { useSyncExternalStore } from "react";
+
 export type PracticeAnswer = (url: URL, method: string, body: Record<string, unknown> | null, signal: AbortSignal | null) => Response | Promise<Response> | null;
 
 const PREFIX = "practice-";
@@ -34,4 +36,24 @@ export function practised(input: RequestInfo | URL, init?: RequestInit) {
     }
   }
   return answer(new URL(input, window.location.origin), (init?.method ?? "GET").toUpperCase(), body, init?.signal ?? null);
+}
+
+/* Who helps in a practised work's chat now: the account would say so live, so the story does too. */
+export type PracticeHelper = { threadId: string; name: string; about?: string; doing?: string };
+const NOBODY: readonly PracticeHelper[] = [];
+let helping: { threadId: string; helpers: readonly PracticeHelper[] } | null = null;
+const listeners = new Set<() => void>();
+
+export function setPracticeHelping(threadId: string, helpers: readonly PracticeHelper[]) {
+  helping = helpers.length ? { threadId, helpers } : null;
+  for (const listener of listeners) listener();
+}
+
+export const practiceHelping = (threadId: string) => (helping?.threadId === threadId ? helping.helpers : NOBODY);
+
+export function usePracticeHelping(threadId: string) {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  }, () => practiceHelping(threadId), () => NOBODY);
 }

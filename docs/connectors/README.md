@@ -48,6 +48,9 @@ instead of refreshing every time.
 - Google: `drive.file` only (with `openid email`). It is non-sensitive, so no security assessment and no restricted
   verification. It covers the Docs, Sheets and Slides APIs for files the student picked in the Picker or that Spectra
   created. The cost is that Spectra can't browse a student's Drive, which is the point.
+- Exports to Drive and OneDrive: `/api/spectra/connectors/send` asks the service for an upload address for one file and
+  the browser puts the file there. The file never passes through our server. Drive turns Word, PowerPoint and Excel
+  files into Docs, Slides and Sheets.
 
 ## Change detection: no idle polling
 
@@ -236,7 +239,7 @@ Use the exact host seen in the browser during consent. A hosted preview that exe
 
 ### Sync and rollout checks
 
-- Keep each deployment's existing `SPECTRA_MASTER_ENCRYPTION_KEY` stable in Next. Use the matching `SPECTRA_COLLAB_BRIDGE_KEY` in Next and Convex for signed sync calls. Set `SPECTRA_APP_URL` on Convex to the matching Next origin. [Convex environment variables](https://docs.convex.dev/production/environment-variables)
+- Replace a deployment's `SPECTRA_MASTER_ENCRYPTION_KEY` only as `../RUNBOOK.md`, "Replacing keys", says. Use the matching `SPECTRA_COLLAB_BRIDGE_KEY` in Next and Convex for signed sync calls. Set `SPECTRA_APP_URL` on Convex to the matching Next origin. [Convex environment variables](https://docs.convex.dev/production/environment-variables)
 - On the local instance, restart after adding credentials and use **Sync now** to test changes both ways. For automatic updates, give the hosted environment its own HTTPS Convex HTTP Actions endpoint.
 - In the production Notion integration's Webhooks tab, subscribe to page content updates, property updates, creation, deletion and restoration at `https://<production-convex-site>/connectors/notion`. Use the verification token from the matching Convex logs to verify the subscription and set `NOTION_WEBHOOK_VERIFICATION_TOKEN` on that Convex deployment. [Notion webhooks](https://developers.notion.com/reference/webhooks)
 - Set `NEXT_PUBLIC_CONVEX_SITE_URL` in the hosted Next environment to that deployment's HTTP Actions origin. Spectra registers the Google Drive change channel at its `/connectors/google` route when the first file is linked.

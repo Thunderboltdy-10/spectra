@@ -14,6 +14,7 @@ import {
   type SpectraInheritedAccessEntry,
   type SpectraPublicLinkEntry,
   type SpectraSchoolMember,
+  type SpectraShareableType,
   type SpectraShareEntry,
 } from "../../data/api";
 
@@ -24,7 +25,7 @@ import {
  * own copy of the truth.
  */
 
-export type ShareableResourceType = "workspace" | "artifact" | "agent";
+export type ShareableResourceType = SpectraShareableType;
 export type ShareLevel = "read" | "modify";
 export type InheritedChoice = "default" | "read" | "none";
 
@@ -64,7 +65,9 @@ export function useShareAccess({
   const [requests, setRequests] = useState<SpectraArtifactAccessRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const work = resourceType !== "workspace";
+  const artifact = resourceType === "artifact" || resourceType === "agent";
+  /** A folder or a work is only ever opened by the people in it. */
+  const linked = artifact || resourceType === "workspace";
 
   const refresh = useCallback(
     async (quiet = false) => {
@@ -72,9 +75,9 @@ export function useShareAccess({
       try {
         const [shareResult, linkResult, inheritedResult, requestResult] = await Promise.all([
           getSpectraShareState(resourceType, resourceId),
-          getSpectraPublicLinks(resourceType, resourceId),
-          work ? getSpectraInheritedAudience(resourceId) : Promise.resolve({ audience: [] }),
-          work ? getSpectraArtifactAccessRequests(resourceId) : Promise.resolve({ requests: [] }),
+          linked ? getSpectraPublicLinks(resourceType, resourceId) : Promise.resolve({ publicLinks: [] }),
+          artifact ? getSpectraInheritedAudience(resourceId) : Promise.resolve({ audience: [] }),
+          artifact ? getSpectraArtifactAccessRequests(resourceId) : Promise.resolve({ requests: [] }),
         ]);
         setShares(shareResult.shares);
         setPublicLinks(linkResult.publicLinks);
@@ -86,7 +89,7 @@ export function useShareAccess({
         if (!quiet) setLoading(false);
       }
     },
-    [resourceId, resourceType, work],
+    [artifact, linked, resourceId, resourceType],
   );
 
   useEffect(() => {

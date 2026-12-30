@@ -68,6 +68,10 @@ export type OutsideMark = {
   description?: string;
   /** The same event in other shown calendars, stacked under this one. */
   also: Array<{ layerName: string; ink: string }>;
+  /** Which event it is there, when Spectra may change it: a calendar of their own, with nobody else invited. */
+  event?: { providerId: string; date: number; repeats: boolean };
+  /** Other people are invited: it is changed in its own calendar, which tells them. */
+  guests?: boolean;
   /** What notes and artifacts attach to (`outsideItemLinks`). */
   linkKey: string;
 };

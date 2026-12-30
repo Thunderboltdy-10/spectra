@@ -31,6 +31,11 @@ describe("toWordedConvexError (the Convex function boundary)", () => {
     });
   });
 
+  it("reads the words however many calls deep they were thrown", () => {
+    const message = "[Request ID: 57352e43608df3b0] Server Error\nUncaught ConvexError: Uncaught ConvexError: CALENDAR_NOT_A_TASK: Only a task can be done.\n\n";
+    expect(readConvexError(new Error(message))).toEqual({ code: "CALENDAR_NOT_A_TASK", message: "CALENDAR_NOT_A_TASK: Only a task can be done." });
+  });
+
   it("passes ConvexErrors, runtime faults and non-errors through unchanged", () => {
     const convexError = new ConvexError({ code: "X", message: "X" });
     const fault = new TypeError("Cannot read properties of undefined");
@@ -110,11 +115,11 @@ describe("Bridge failure copy", () => {
   it("maps a redacted Bridge mutation failure by its code, not the frame", async () => {
     const { humanizePublicFailure } = await import("../src/features/spectra/bridge/humanize");
     const error = asDeployedError(
-      toWordedConvexError(new Error("AUTHORITY_PROHIBITED: Not allowed.")),
+      toWordedConvexError(new Error("NATIVE_PROMOTION_CONFLICT: Not allowed.")),
       { surface: "react", udf: "M(syncPolicy:overrideAccount)" },
     );
     expect(humanizePublicFailure(error)).toBe(
-      "That action is not something Spectra can do on your behalf.",
+      "Both copies changed. Nothing overwritten.",
     );
   });
 });

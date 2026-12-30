@@ -3,6 +3,7 @@ import * as z from "zod";
 import type { Command, CommandContext, CommandEffectKind, CommandExecutionResult } from "./types";
 import { applicationCapability } from "../capabilities";
 import { PAGE_COMMANDS } from "../app-map";
+import { PROFILES, PROFILE_WORDS } from "../../../../shared/permissions";
 
 const PAGE_ICONS: Record<string, Command<unknown>["icon"]> = {
   home: MessageSquare,
@@ -431,9 +432,9 @@ const APP_COMMAND_PRESENTATION: readonly Command<unknown>[] = [
     id: "app.sharing.change",
     title: "Change sharing",
     icon: Share2,
-    description: "Change access to an artifact or space through the shared permissions path.",
+    description: "Change access to an artifact, space, folder or work through the shared permissions path.",
     parameters: [
-      { name: "resourceType", label: "Resource type", kind: "select", required: true, options: [{ value: "workspace", label: "Space" }, { value: "artifact", label: "Artifact" }, { value: "agent", label: "Agent" }] },
+      { name: "resourceType", label: "Resource type", kind: "select", required: true, options: [{ value: "workspace", label: "Space" }, { value: "artifact", label: "Artifact" }, { value: "agent", label: "Agent" }, { value: "folder", label: "Folder" }, { value: "work", label: "Work" }] },
       { name: "resourceId", label: "Resource ID", kind: "item", required: true },
       { name: "action", label: "Action", kind: "select", required: true, options: [{ value: "invite", label: "Invite" }, { value: "change_level", label: "Change level" }, { value: "revoke", label: "Revoke" }] },
     ],
@@ -508,12 +509,12 @@ const APP_COMMAND_PRESENTATION: readonly Command<unknown>[] = [
     id: "app.reference.begin-picking",
     title: "Pick what to embed",
     icon: Link2,
-    description: "Click something in the open artifact to embed it.",
+    description: "Find the artifact to show in the open one, and what of it.",
     presentation: { kind: "button", compact: { iconOnly: true }, medium: { label: "Pick to embed" } },
     defaultPlacement: { tab: "References", group: "Links", order: 1 },
     risk: "safe",
     undo: "none(explain)",
-    choreography: { target: "workbar-command", region: "reference.beginPicking" },
+    choreography: { target: "workbar-command", region: "reference.add" },
   }),
   appCommand({
     id: "app.settings.change",
@@ -592,15 +593,16 @@ const APP_COMMAND_PRESENTATION: readonly Command<unknown>[] = [
   }),
   appCommand({
     id: "app.security.authority-mode",
-    title: "Change AI authority mode",
+    title: "Permissions",
     icon: SlidersHorizontal,
-    description: "AI cannot change the policy that governs its own authority.",
-    availability: () => ({ state: "disabled", reason: "AI cannot change its own authority mode." }),
-    presentation: { kind: "menu", compact: { iconOnly: true }, medium: { label: "AI authority" } },
+    description: "How freely an AI works for you.",
+    params: z.object({ profile: z.enum(PROFILES) }),
+    parameters: [{ name: "profile", label: "How freely", kind: "select", required: true, options: PROFILES.map((value) => ({ value, label: PROFILE_WORDS[value].label })) }],
+    availability: readable,
+    presentation: { kind: "menu", compact: { iconOnly: true }, medium: { label: "Permissions" } },
     defaultPlacement: { tab: "Settings", group: "Security", order: 2 },
-    risk: "always-confirm",
+    risk: "safe",
     undo: "none(explain)",
-    visibility: "internal",
     choreography: { target: "settings-security" },
   }),
   appCommand({

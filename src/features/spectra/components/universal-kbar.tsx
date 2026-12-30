@@ -1,5 +1,6 @@
 "use client";
 
+import { profileShown, readPermissions } from "../../../../shared/permissions";
 import { requestFullView } from "./full-view-origin";
 import {
   useCallback,
@@ -26,6 +27,7 @@ import { useFollowAi } from "../collaboration/follow-ai";
 import { appSurfaceFromPathname } from "../collaboration/app-choreography";
 import { spectraBus } from "../events";
 import { useSpectraPreferences } from "../settings/preference-store";
+import type { SpectraPreferences } from "../settings/schema/preferences";
 import { createApplicationCommandDispatcher } from "../commands/application-dispatcher";
 import {
   APP_COMMANDS,
@@ -45,6 +47,9 @@ import { settingsHref } from "../app-map";
 import { readIdentity } from "../administration/identity";
 import { libraryIndex, useIndexAnswer } from "../library-index/library-index";
 import type { IndexRequest } from "../library-index/index-query";
+import { understand } from "../library-index/understand";
+import { useSearchNames } from "../library-index/use-search-box";
+import { continueWork } from "../work-units/open-work";
 import type { TreeNode } from "../organization/tree-client";
 import { useTreeActions } from "../organization/tree-client";
 import { blueprintChoices } from "./blueprint-choices";
@@ -54,6 +59,7 @@ import { FIND_PLACES, matchedRange, placesFor, type FindPlace } from "../find/fi
 import {
   destinationRows,
   findGroups,
+  whollyUnderstood,
   flatRows,
   scopedGroups,
   type FindAction,
@@ -112,7 +118,7 @@ function commandFailureMessage(error: unknown, label: string) {
   return `${label} didn't work. Try again.`;
 }
 
-function initialContext(pathname: string, searchParams: URLSearchParams, activeRunIds: readonly string[], followingAi: boolean, continueCurrentConversation: boolean, mountedArtifactId?: string, mountedArtifactType?: string): KBarContext {
+function initialContext(pathname: string, searchParams: URLSearchParams, activeRunIds: readonly string[], followingAi: boolean, ai: SpectraPreferences["ai"], mountedArtifactId?: string, mountedArtifactType?: string): KBarContext {
   const segments = pathname.split("/").filter(Boolean);
   const idAfter = (prefix: string) => pathname.startsWith(`/${prefix}/`) ? decodeURIComponent(segments[1] ?? "") : undefined;
   const activeArtifactId = searchParams.get("artifactId") ?? idAfter("library") ?? idAfter("artifacts") ?? mountedArtifactId;
@@ -126,7 +132,8 @@ function initialContext(pathname: string, searchParams: URLSearchParams, activeR
     activeThreadId: searchParams.get("threadId") ?? undefined,
     activeRunIds,
     followingAi,
-    continueCurrentConversation,
+    continueCurrentConversation: ai.continueCurrentConversation,
+    permissionProfile: profileShown(readPermissions(ai)),
   };
 }
 
@@ -227,11 +234,11 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
       new URLSearchParams(searchParams.toString()),
       activeRunIds,
       following,
-      preferences.ai.continueCurrentConversation,
+      preferences.ai,
       mountedArtifactId,
       mountedArtifactType,
     ),
-    [activeRunIds, following, mountedArtifactId, mountedArtifactType, pathname, preferences.ai.continueCurrentConversation, searchParams],
+    [activeRunIds, following, mountedArtifactId, mountedArtifactType, pathname, preferences.ai, searchParams],
   );
   const readCurrentContext = useCallback(() => {
     const currentStudio = document.querySelector<HTMLElement>("[data-spectra-studio]");
@@ -240,11 +247,11 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
       new URLSearchParams(window.location.search),
       spectraBus.getQuery("run.active")?.runIds ?? activeRunIds,
       following,
-      preferences.ai.continueCurrentConversation,
+      preferences.ai,
       currentStudio?.dataset.spectraStudio,
       currentStudio?.dataset.spectraType,
     );
-  }, [activeRunIds, following, preferences.ai.continueCurrentConversation]);
+  }, [activeRunIds, following, preferences.ai]);
 
   const openKBar = useCallback((request?: { only?: "works" }) => {
     setOpen(true);
@@ -318,18 +325,22 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
   const term = query.trim();
   /* Longer typing is a request: the list steps aside and Enter sends it, no
      "Ask Spectra" row to pick first. Inside a scope it stays a search. */
-  const prompting = open && !parametersFor && !confirming && !scope && looksLikePrompt(query);
+  const names = useSearchNames(open);
+  // Kinds, days, spaces and works said in the search, read the way the Library's own box reads them. Move to… only looks for names.
+  const said = useMemo(() => (term && open && scope?.kind !== "move" ? understand(term, { now: Date.now(), names }) : undefined), [names, open, scope?.kind, term]);
+  const prompting = open && !parametersFor && !confirming && !scope && looksLikePrompt(query) && !whollyUnderstood(said);
   const listing = open && !parametersFor && !confirming && !prompting;
 
   // Things, from the Library index on this device (a worker once it is large).
+  const lookFor = { term: said?.narrow ? said.words : term, narrow: said?.narrow };
   const indexRequest: IndexRequest | null = !listing
     ? null
     : scope?.kind === "move"
       ? term ? { kind: "search", term, kinds: PLACES_ONLY } : { kind: "quick", view: "recent", kinds: PLACES_ONLY }
       : scope?.kind === "works"
-        ? term ? { kind: "search", term, kinds: WORKS_ONLY } : { kind: "quick", view: "recent", kinds: WORKS_ONLY }
+        ? term ? { kind: "search", ...lookFor, kinds: WORKS_ONLY } : { kind: "quick", view: "recent", kinds: WORKS_ONLY }
       : term
-        ? { kind: "search", term, kinds: THINGS, ...(scope ? { scopeNodeId: scope.nodeId } : {}) }
+        ? { kind: "search", ...lookFor, kinds: THINGS, ...(scope ? { scopeNodeId: scope.nodeId } : {}) }
         : scope
           ? { kind: "children", parentId: scope.nodeId, withoutThreads: true }
           : { kind: "quick", view: "recent", kinds: ["folder", "workspace", "work"] };
@@ -368,6 +379,7 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
       if (!term) return scopedGroups(indexRows, term).map((group) => ({ ...group, title: "Recent" }));
       return findGroups({
         query,
+        asked: said,
         places: [],
         commands: [],
         actions: [],
@@ -379,9 +391,12 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
         whereIs: (workId) => libraryIndex.workNode(workId),
       }).filter((group) => group.key !== "ask");
     }
-    if (scope) return scopedGroups(indexRows, term);
+    if (scope) return scopedGroups(indexRows, term, said);
     return findGroups({
       query,
+      asked: said,
+      // A work opens in this window, which the overlay's isn't.
+      works: overlay ? [] : names.works,
       places,
       commands,
       actions,
@@ -392,7 +407,7 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
       looks: outside.looks,
       whereIs: (workId) => libraryIndex.workNode(workId),
     });
-  }, [actions, commands, indexRows, outside.finds, outside.looks, places, query, scope, semantic.results, term]);
+  }, [actions, commands, indexRows, names.works, overlay, outside.finds, outside.looks, places, query, said, scope, semantic.results, term]);
   const rows = useMemo(() => flatRows(groups), [groups]);
   const searching = listing && term.length > 1 && (outside.searching || (semantic.status === "loading" && !semantic.results.length));
 
@@ -692,12 +707,13 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
         break;
     }
     // A work opens beside the page; everything else opens a page.
-    closeKBar(!(row.kind === "thing" && row.thing.type === "work"));
+    closeKBar(!(row.kind === "thing" && (row.thing.type === "work" || row.thing.type === "unit")));
     if (row.kind === "place") void openRoute(row.href);
     else if (row.kind === "look") void openRoute(`/library?add=${encodeURIComponent(row.sourceKey)}`);
     else if (row.kind === "thing") {
       const thing = row.thing;
-      if (thing.type === "work")
+      if (thing.type === "unit") continueWork(thing.workUnitId, "overview");
+      else if (thing.type === "work")
         void Promise.resolve(dispatch("app.work.open", { workId: thing.workId, surface: "panel", ...(thing.region ? { region: thing.region } : {}) })).catch(() => openArtifact(thing.workId));
       else if (thing.type === "folder") void openRoute(`/library?nodeId=${encodeURIComponent(thing.nodeId)}`);
       else if (thing.type === "workspace") void openRoute(workspaceHref(thing.workspaceId));

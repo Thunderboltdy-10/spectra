@@ -4,7 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeStudio } from "../components/code-studio";
-import { CodeHomeContext, faceOf } from "../components/code/code-home";
+import { CodeHomeContext, runsHere, wordsOf, type CodeHome } from "../components/code/code-home";
+import { CodeInItsPlace } from "../components/code/in-its-place";
+import { projectFromVisual } from "../components/code/turn-into-project";
 import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { keptCodePath, normalizeCodeContent } from "../code/model";
 import { workPreview } from "../artifacts/work-preview";
@@ -191,49 +193,67 @@ describe("a code project in the Library", () => {
   const page = { runtime: "browser", files: [{ id: "a", path: "index.html", source: "<main>hi</main>" }], entryFileId: "a", visualisation: { enabled: true, openMode: "split" } };
   const notes = { id: "r", path: "README.md", source: "# What it is" };
 
-  function show(content: unknown, home: "library" | "code" = "library") {
+  function show(content: unknown, { home = "library", visual = false }: { home?: CodeHome; visual?: boolean } = {}) {
+    const studio = <CodeStudio artifactId="code-1" artifacts={[]} title="Code" content={content} onChange={() => undefined} readOnly={false} synchronizationReady visual={visual} />;
     return render(
       <CodeHomeContext value={home}>
         <StudioContractProvider value={contract}>
-          <CodeStudio artifactId="code-1" artifacts={[]} title="Code" content={content} onChange={() => undefined} readOnly={false} synchronizationReady />
+          <CodeInItsPlace artifactId="code-1" title="Code" content={content} visual={visual}>{studio}</CodeInItsPlace>
         </StudioContractProvider>
       </CodeHomeContext>,
     );
   }
 
-  it("shows what it makes, then its README, unless a file was chosen", () => {
-    const face = (content: object) => faceOf(normalizeCodeContent(content));
-    expect(face(page)).toEqual({ is: "made" });
-    expect(face({ ...page, files: [...page.files, notes] })).toEqual({ is: "made" });
-    expect(face({ ...page, files: [...page.files, notes], shows: "README.md" })).toMatchObject({ is: "file", file: { path: "README.md" } });
-    expect(face({ ...page, files: [...page.files, notes], shows: "index.html" })).toEqual({ is: "made" });
-    expect(face({ ...page, shows: "gone.md" })).toEqual({ is: "made" });
-    expect(face({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }, notes] })).toMatchObject({ is: "file", file: { path: "README.md" } });
-    expect(face({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }] })).toEqual({ is: "nothing" });
-    expect(face({ ...page, project: { id: "p", computer: "Desk" } })).toEqual({ is: "folder" });
+  it("has its README, or the file someone chose, beside an app that can be started", () => {
+    const read = (content: object) => wordsOf(normalizeCodeContent(content))?.path ?? null;
+    const starts = (content: object) => runsHere(normalizeCodeContent(content));
+    expect([starts(page), read(page)]).toEqual([true, null]);
+    expect(read({ ...page, files: [...page.files, notes] })).toBe("README.md");
+    expect(read({ ...page, files: [...page.files, notes], shows: "index.html" })).toBe("README.md");
+    expect(read({ ...page, shows: "gone.md" })).toBeNull();
+    const rust = { runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }, notes] };
+    expect([starts(rust), read(rust)]).toEqual([false, "README.md"]);
+    // One in a folder is started by the computer it is on.
+    expect(starts({ ...page, project: { id: "p", computer: "Desk" } })).toBe(false);
   });
 
   it("never shows its code there, and opens it on the Code page", async () => {
     // Someone had the code open here before the two were parted.
     window.localStorage.setItem("spectra:code-surface:code-1", "split");
     const { container } = show({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }, notes], entryFileId: "b" });
+    expect((await screen.findAllByRole("tab", {}, { timeout: 10_000 })).map((tab) => tab.textContent)).toEqual(["App", "README"]);
+    fireEvent.click(screen.getByRole("tab", { name: "README" }));
     expect(await screen.findByText("What it is")).toBeTruthy();
     expect(container.querySelector(".cm-editor")).toBeNull();
-    expect(screen.queryByRole("group", { name: "View" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
-    expect(push).toHaveBeenLastCalledWith("/code?artifact=code-1");
+    expect(push).toHaveBeenLastCalledWith(expect.stringMatching(/^\/code/));
+    expect(push.mock.lastCall![0]).toContain("code-1");
+  });
+
+  it("starts only when asked", async () => {
+    const { container } = show(page);
+    const start = await screen.findByRole("button", { name: "Start" }, { timeout: 10_000 });
+    expect(container.querySelector("iframe")).toBeNull();
+    fireEvent.click(start);
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(container.querySelector(".cm-editor")).toBeNull();
   });
 
   it("shows a visual saved from a chat as itself alone", () => {
     const saved = widgetArtifactArgs({ title: "Waves", html: "<svg></svg><script>1</script>" });
-    show(saved.content);
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /^(Files|Settings|Import files)$/ })).toBeNull();
+    const { container } = show(saved.content, { visual: true });
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(container.querySelector(".cm-editor")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Files|Settings|Import files|Open in Code|Start)$/ })).toBeNull();
     const work = { blueprintKey: "code", createdFrom: { contextSummary: saved.contextSummary } };
     expect(presentArtifact(work).label).toBe("Visual");
-    expect(presentArtifact({ blueprintKey: "code" }).label).toBe("Code");
+    expect(presentArtifact({ blueprintKey: "code" }).label).toBe("Code project");
     // One is told apart by how it was saved, so ones from before are visuals too.
     expect(shownFormat({ ...work, createdFrom: { contextSummary: "Saved from a Spectra widget as code (browser runtime): only code keeps its script interactive." } })).toBe("visual");
+    // A project made from it has the same file, and is no visual.
+    const made = projectFromVisual(saved.content);
+    expect(made.files.map((file) => file.source)).toEqual(normalizeCodeContent(saved.content).files.map((file) => file.source));
+    expect(runsHere(made)).toBe(true);
   });
 
   it("is drawn on its card by words, never by markup", () => {
@@ -250,7 +270,7 @@ describe("a code project in the Library", () => {
     expect(now).toMatchObject(old);
     expect("shows" in now || "project" in now).toBe(false);
     expect(codeContentSchema.safeParse(now).success).toBe(true);
-    expect(faceOf(now)).toEqual({ is: "made" });
+    expect([runsHere(now), wordsOf(now)]).toEqual([true, null]);
     expect(codeContentSchema.safeParse(normalizeCodeContent({ ...old, shows: "App.tsx", project: { id: "p", computer: "Desk" } })).success).toBe(true);
   });
 

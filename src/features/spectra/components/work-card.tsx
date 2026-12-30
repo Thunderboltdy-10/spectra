@@ -149,7 +149,7 @@ function isBlank(preview: WorkPreview | null, title: string) {
   return (!heading || heading === title.trim()) && preview.lines.every((line) => typeof line === "string") && BLANK_TEXT.test(preview.lines.join(" ").trim());
 }
 
-function PreviewFace({ type, title, nativeFormat, preview, summary, live }: { type: PresentedWorkType; title: string; nativeFormat?: string | null; preview: WorkPreview | null | undefined; summary?: string; live?: boolean }) {
+export function PreviewFace({ type, title, nativeFormat, preview, summary, live }: { type: PresentedWorkType; title: string; nativeFormat?: string | null; preview: WorkPreview | null | undefined; summary?: string; live?: boolean }) {
   if (preview === undefined) return <PreviewGhost />;
   // Spectra is writing a work that has nothing in it yet: the lines it will take, as a skeleton.
   if (live && isBlank(preview, title)) return <GhostLines count={4} className="pt-1" />;

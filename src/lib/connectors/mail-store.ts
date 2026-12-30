@@ -64,7 +64,7 @@ export async function keepMail(connectionId: string, round: number, older?: numb
 /* ---------------------------------------------------------------- Outlook */
 
 type GraphAddress = { emailAddress?: { name?: string; address?: string } };
-type GraphMessage = {
+export type GraphMessage = {
   id: string;
   conversationId?: string;
   subject?: string;
@@ -74,14 +74,15 @@ type GraphMessage = {
   isRead?: boolean;
   hasAttachments?: boolean;
   body?: { contentType?: string; content?: string };
+  bodyPreview?: string;
   "@removed"?: unknown;
 };
 type GraphPage = { value?: GraphMessage[]; "@odata.nextLink"?: string; "@odata.deltaLink"?: string };
 
-const OUTLOOK_FIELDS = "id,conversationId,subject,from,toRecipients,receivedDateTime,isRead,hasAttachments,body";
+export const OUTLOOK_FIELDS = "id,conversationId,subject,from,toRecipients,receivedDateTime,isRead,hasAttachments,body";
 const INBOX = "/me/mailFolders('inbox')/messages";
 
-function outlookMessage(item: GraphMessage): KeptMessage {
+export function outlookMessage(item: GraphMessage): KeptMessage {
   const from = item.from?.emailAddress;
   return {
     messageId: item.id,
@@ -142,28 +143,32 @@ async function readOutlook(connection: MicrosoftConnection, state: KeepState, ol
 
 /* ------------------------------------------------------------------ Gmail */
 
-const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
+export const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 
-type Part = { mimeType?: string; filename?: string; headers?: { name?: string; value?: string }[]; body?: { data?: string; attachmentId?: string }; parts?: Part[] };
-type GmailMessage = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; payload?: Part };
+type Part = { mimeType?: string; filename?: string; headers?: { name?: string; value?: string }[]; body?: { data?: string; attachmentId?: string; size?: number }; parts?: Part[] };
+export type GmailMessage = { id: string; threadId?: string; labelIds?: string[]; internalDate?: string; snippet?: string; payload?: Part };
+
+/** A part that is a file, also one shown inside the email. */
+export const isMailFile = (part: Part) => Boolean(part.filename) || Boolean(part.body?.attachmentId && !part.mimeType?.startsWith("text/"));
 
 const header = (part: Part | undefined, name: string) => part?.headers?.find((entry) => entry.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
 
-function leaves(part: Part | undefined): Part[] {
+export function leaves(part: Part | undefined): Part[] {
   if (!part) return [];
   return part.parts?.length ? part.parts.flatMap(leaves) : [part];
 }
 
-function fromHeader(value: string) {
+function fromHeader(whole: string) {
+  // Whoever writes the email writes this too, and a name of nothing but spaces reads slowly.
+  const value = whole.slice(0, 1_000);
   const match = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(value);
   return match ? { address: match[2]!.trim(), name: match[1]!.trim() || undefined } : { address: value.trim() };
 }
 
-function gmailMessage(message: GmailMessage): KeptMessage {
+export function gmailMessage(message: GmailMessage): KeptMessage {
   const all = leaves(message.payload);
-  const isFile = (part: Part) => Boolean(part.filename) || Boolean(part.body?.attachmentId && !part.mimeType?.startsWith("text/"));
   const words = (type: string) =>
-    all.filter((part) => !isFile(part) && part.mimeType === type && part.body?.data).map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
+    all.filter((part) => !isMailFile(part) && part.mimeType === type && part.body?.data).map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
   const plain = words("text/plain");
   const text = plain.length ? mailText(plain.join("\n\n"), false) : mailText(words("text/html").join("\n\n"), true);
   const from = fromHeader(header(message.payload, "From"));
@@ -178,7 +183,7 @@ function gmailMessage(message: GmailMessage): KeptMessage {
     text,
     receivedAt: Number(message.internalDate) || Date.parse(header(message.payload, "Date")) || Date.now(),
     unread: labels.has("UNREAD"),
-    hasAttachments: all.some(isFile),
+    hasAttachments: all.some(isMailFile),
   };
 }
 

@@ -16,7 +16,7 @@ export default function NotFound() {
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Button asChild variant="primary">
-            <Link href="/workspace">Go to your workspace</Link>
+            <Link href="/workspace">Go to your space</Link>
           </Button>
           <GoBackButton />
           <Button asChild variant="ghost">

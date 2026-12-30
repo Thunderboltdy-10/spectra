@@ -89,6 +89,26 @@ export function replyEmbedRegion(runId: string) {
   return `reply:${runId}`;
 }
 
+/**
+ * The artifacts one reply shows, each once: the first placement wins, whether it
+ * was placed twice by an older reply or by a step that ran again. `textAt` is how
+ * much of the reply was written when it was placed; without it, it follows the reply.
+ */
+export function replyWorks<T extends Pick<ArtifactEmbedReference, "embedId" | "containerRegionId"> & { sourceArtifactId?: unknown; displayPreferences?: Record<string, unknown> }>(
+  embeds: readonly T[] | undefined,
+  runId: string | undefined,
+): Array<{ embed: T; textAt?: number }> {
+  if (!embeds?.length || !runId) return [];
+  const region = replyEmbedRegion(runId);
+  const seen = new Set<string>();
+  return embeds.flatMap((embed) => {
+    if (embed.containerRegionId !== region || seen.has(String(embed.sourceArtifactId))) return [];
+    seen.add(String(embed.sourceArtifactId));
+    const at = embed.displayPreferences?.textAt;
+    return [{ embed, ...(typeof at === "number" && Number.isFinite(at) && at >= 0 ? { textAt: at } : {}) }];
+  });
+}
+
 export function isReplyEmbedRegion(regionId: string) {
   return regionId.startsWith("reply:");
 }

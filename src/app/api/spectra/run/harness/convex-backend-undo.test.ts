@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunDetail } from "./contract";
-import type { PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
+import { readPermissionPrefs, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 
 const io = vi.hoisted(() => ({ query: vi.fn(), mutate: vi.fn(), revert: vi.fn(), changed: vi.fn() }));
 vi.mock("./io", async (original) => ({ ...await original<typeof import("./io")>(), query: io.query, mutate: io.mutate }));
@@ -25,14 +25,14 @@ beforeEach(() => {
 });
 const settings = () => state.operations.push({ _id: "op", type: "app.command", status: "executed", requiresConfirmation: true, input: { command: "change_spectra_settings", args: {} } });
 const removal = () => state.operations.push({ _id: "op", type: "app.command", status: "executed", requiresConfirmation: true, input: { command: "remove_agent_bench_case", args: {} } });
-const prefs = (patch: Partial<PermissionPrefs> = {}): PermissionPrefs => ({ permissionAskFirst: [], permissionReadOff: [], threadAllows: [], ...patch });
+const prefs = (patch: Partial<PermissionPrefs> = {}): PermissionPrefs => ({ ...readPermissionPrefs(undefined), ...patch });
 
 describe("conversational previous-run Undo", () => {
   it("uses the saved-state orchestrator without advertising an unsupported redo", async () => {
     const b = backend();
     const result = await b.undoPreviousRun({ approved: false }, signal());
     expect(result).toEqual({ ok: true, content: "Undone: restored 1 artifact.\nLater human edits stayed." });
-    expect(io.revert).toHaveBeenCalledWith("actor", "previous", "previous-exec", expect.any(Function), "current");
+    expect(io.revert).toHaveBeenCalledWith("actor", "previous", "previous-exec", expect.any(Function), "current", undefined);
     expect(b.executedAny).toBe(true);
     expect(io.mutate).toHaveBeenCalledWith("spectraRunUndo:recordReversal", { runId: "current", executionId: "current-exec", previousRunId: "previous", previousExecutionId: "previous-exec" });
     expect(b.changedWorkspace).toBe(false);
@@ -75,7 +75,7 @@ describe("conversational previous-run Undo", () => {
   });
   it("asks for native replicas even when the earlier edit needed no settings approval", async () => {
     io.query.mockImplementation(async (name: string) => name === "spectraRuns:previousForUndo" ? { runId: "previous", executionId: "previous-exec" } : true);
-    expect((await backend(prefs({ permissionAskFirst: ["desktop"] })).undoPreviousRun({ approved: false }, signal())).pause).toMatchObject({ category: "bridge_files" });
+    expect((await backend(readPermissionPrefs({ permissionAskFirst: ["desktop"] })).undoPreviousRun({ approved: false }, signal())).pause).toMatchObject({ category: "bridge_files" });
     expect(io.changed).not.toHaveBeenCalled();
   });
   it("asks for a removal whatever was allowed in the thread", async () => {

@@ -1,9 +1,7 @@
 "use client";
 
-import { SEEN_MS, SEEN_THRESHOLDS, seenEnough, UNSEEN_FALLBACK_MS, UNSEEN_LONGEST_MS } from "./ai-unseen";
 import { useEffect, type RefObject } from "react";
 import { life, type Rect } from "../life/life";
-import { markArrival, markWorking } from "../life/use-life";
 import { barsOf, figureOf, inkOf } from "../life/figure-dom";
 import { outlineFigure, rowsFigure, type Figure, type Point } from "../life/figure";
 
@@ -13,12 +11,10 @@ import { outlineFigure, rowsFigure, type Figure, type Point } from "../life/figu
  * Things in a work behave as physical things made of the field:
  * - something new forms out of the field where it was made: from your
  *   pointer, or from a collaborator's (or Spectra's) cursor; your own typing
- *   and what arrives with no one making it (a save, a sync) never animate; what
- *   Spectra writes without a cursor is crossed once by the skeleton's band
- *   as it lands, the way loaded content settles;
+ *   and what arrives with no one making it (a save, a sync) never animate;
+ *   what Spectra makes simply takes its place, softly: its cursor is there,
+ *   and nothing is drawn around it;
  * - a deletion unforms where the thing was;
- * - a region Spectra is writing carries the band while it works
- *   (spectra-field.css, "the band"), never loose dots;
  * - drags leave a wake, and a drop settles with a pulse.
  *
  * Over content every figure hands over within about 600 ms (the engine's
@@ -47,7 +43,7 @@ export const FIELD_TEXT_BLOCKS = ".ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, 
 
 const AI_REGION = '[data-ai-region="true"]';
 /** Collaborators' cursors, and Spectra's own. */
-const CURSORS = '.spectra-presence-cursor, .spectra-hand[data-shown="true"]';
+const CURSORS = '.spectra-hand[data-shown="true"]';
 /** Spectra's light in the island: where its matter comes from when it has no cursor here. */
 const HOME = "[data-island-home]";
 
@@ -61,16 +57,8 @@ export const BULK_BATCH = 12;
 export const MAX_MOMENTS = 4;
 /** How long a dropped thing takes to settle (MOTION.md --motion-slow). */
 const SETTLE_MS = 360;
-/** At most this many regions carry the band at once. */
-export const MAX_GLOWS = 3;
-/** The tint's fade, before its mark is removed (--motion-slow and a little). */
-const FADE_MS = 700;
-/** At most this many changed regions hold a tint. */
-const MAX_UNSEEN = 24;
-/** At most this many regions carry the spectral band at once. */
-export const MAX_BANDS = 3;
-/** The band's fade when the writing is done (--motion-slow). */
-const BAND_FADE_MS = 360;
+/** Something Spectra made takes its place this quickly. */
+const PLACE_MS = 260;
 
 export type MomentSource =
   | { kind: "local"; point: Point }
@@ -262,6 +250,12 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       });
     };
 
+    /** Spectra's: words are its pen's to show; a thing grows the last little way into its place. */
+    const placeSoftly = (element: Element) => {
+      if (isText(element) || element.closest("[data-being-written]")) return;
+      element.animate?.([{ opacity: 0, scale: "0.96" }, { opacity: 1, scale: "1" }], { duration: PLACE_MS, easing: "cubic-bezier(.2,.8,.2,1)" });
+    };
+
     let formedThisFrame = new Set<Element>();
     const formHere = (element: Element) => {
       if (formedThisFrame.has(element)) return;
@@ -273,18 +267,8 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       const source = sourceFor(rect);
       // Nobody made it here: a save coming back, a sync or a re-render. It simply is there.
       if (source.kind === "self") return;
-      if (source.kind === "prism") {
-        markArrival(element);
-      } else {
-        life.pin(
-          life.form(figure, {
-            from: source.point,
-            // Yours and a person's are ink; Spectra's is its light.
-            colour: source.kind === "peer" && source.ai ? "spectrum" : inkOf(),
-          }),
-          element,
-        );
-      }
+      if (source.kind === "prism" || (source.kind === "peer" && source.ai)) return placeSoftly(element);
+      life.pin(life.form(figure, { from: source.point, colour: inkOf() }), element);
     };
 
     const unformThere = (element: Element) => {
@@ -294,138 +278,8 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       void life.unform(ghostFigure(place.rect, place.radius), { from: local ?? centreOf(place.rect) });
     };
 
-    /* The band across what Spectra is writing. */
-    const glows = new Map<Element, () => void>();
-    const syncGlows = (justMarked: readonly Element[]) => {
-      for (const [element, release] of glows) {
-        if (!element.isConnected || element.getAttribute("data-ai-region") !== "true") {
-          release();
-          glows.delete(element);
-        }
-      }
-      for (const element of justMarked) {
-        if (glows.size >= MAX_GLOWS || glows.has(element) || !inContent(element)) continue;
-        const rect = rectOf(element);
-        if (!visible(rect)) continue;
-        glows.set(element, markWorking(element));
-        // The writing arrives from its source and gathers into the region's lines.
-        formHere(element);
-      }
-    };
-
-    /* Afterwards: what Spectra changed keeps a faint tint until you have seen it, then it fades (CSS, [data-ai-unseen]). */
-    const writing = new Set<Element>();
-    const unseen = new Map<Element, ReturnType<typeof setTimeout> | null>();
-    const fade = (element: Element) => {
-      const timer = unseen.get(element);
-      if (timer) clearTimeout(timer);
-      unseen.delete(element);
-      seenObserver?.unobserve(element);
-      element.setAttribute("data-ai-unseen", "fading");
-      setTimeout(() => {
-        if (element.getAttribute("data-ai-unseen") === "fading") element.removeAttribute("data-ai-unseen");
-      }, FADE_MS);
-    };
-    const seenObserver =
-      typeof IntersectionObserver === "undefined"
-        ? null
-        : new IntersectionObserver(
-            (entries) => {
-              for (const entry of entries) {
-                if (!unseen.has(entry.target)) continue;
-                const inView = seenEnough(entry) && document.visibilityState === "visible";
-                const timer = unseen.get(entry.target);
-                // Already counting: scrolling a little does not start it over.
-                if (inView && timer) continue;
-                if (timer) clearTimeout(timer);
-                unseen.set(entry.target, inView ? setTimeout(() => fade(entry.target), SEEN_MS) : null);
-              }
-            },
-            { threshold: SEEN_THRESHOLDS },
-          );
-    const markUnseen = (element: Element) => {
-      if (unseen.has(element) || unseen.size >= MAX_UNSEEN) return;
-      element.setAttribute("data-ai-unseen", "true");
-      if (seenObserver) {
-        unseen.set(element, null);
-        seenObserver.observe(element);
-        setTimeout(() => { if (unseen.has(element)) fade(element); }, UNSEEN_LONGEST_MS);
-      } else {
-        unseen.set(element, setTimeout(() => fade(element), UNSEEN_FALLBACK_MS));
-      }
-    };
-    /*
-     * The spectral band (MOTION.md, "Spectra writing"): light sweeps across
-     * each region Spectra is writing. Prose has its band in CSS; any other
-     * region (a card face, an option, an event, a field, even an input) gets
-     * a band that follows it in a layer over the work, clipped to the work.
-     * CSS moves the light, so it runs while the field is off, and reduced
-     * motion leaves only the tint.
-     */
-    const bands = new Map<Element, HTMLElement>();
-    let bandLayer: HTMLElement | null = null;
-    let bandFrame = 0;
-    const working = () => /^(creating|updating)$/.test(root.getAttribute("data-ai-state") ?? "");
-    const dropBand = (element: Element) => {
-      const band = bands.get(element);
-      bands.delete(element);
-      if (!band) return;
-      band.classList.add("is-leaving");
-      setTimeout(() => band.remove(), BAND_FADE_MS);
-    };
-    const placeBands = () => {
-      bandFrame = 0;
-      if (!working()) for (const element of [...bands.keys()]) dropBand(element);
-      if (!bands.size || !bandLayer) return;
-      const base = root.getBoundingClientRect();
-      const main = root.querySelector(".spectra-artifact-main")?.getBoundingClientRect();
-      if (main) {
-        bandLayer.style.clipPath = `inset(${main.top - base.top}px ${base.right - main.right}px ${base.bottom - main.bottom}px ${main.left - base.left}px)`;
-      }
-      for (const [element, band] of bands) {
-        const r = element.getBoundingClientRect();
-        band.style.transform = `translate(${r.left - base.left}px, ${r.top - base.top}px)`;
-        band.style.width = `${r.width}px`;
-        band.style.height = `${r.height}px`;
-      }
-      bandFrame = requestAnimationFrame(placeBands);
-    };
-    const addBand = (element: Element) => {
-      if (bands.has(element) || bands.size >= MAX_BANDS || !working()) return;
-      if (!bandLayer) {
-        bandLayer = document.createElement("div");
-        bandLayer.className = "spectra-ai-band-layer";
-        bandLayer.setAttribute("aria-hidden", "true");
-      }
-      if (!bandLayer.isConnected) root.append(bandLayer);
-      const band = document.createElement("div");
-      band.className = "spectra-ai-band";
-      const radius = getComputedStyle(element).borderRadius;
-      if (radius && radius !== "0px") band.style.borderRadius = radius;
-      band.append(document.createElement("i"));
-      bandLayer.append(band);
-      bands.set(element, band);
-      if (!bandFrame) bandFrame = requestAnimationFrame(placeBands);
-    };
-
-    const syncWriting = (justMarked: readonly Element[]) => {
-      // Rich text keeps its own tint as decorations (editor/ai-region-decoration.ts): ProseMirror owns its DOM.
-      for (const element of justMarked) {
-        if (!inContent(element) || element.closest(".ProseMirror")) continue;
-        writing.add(element);
-        addBand(element);
-      }
-      for (const element of writing) {
-        if (element.isConnected && element.getAttribute("data-ai-region") === "true") continue;
-        writing.delete(element);
-        dropBand(element);
-        if (element.isConnected) markUnseen(element);
-      }
-    };
-
     let added: Element[] = [];
     let removed: Element[] = [];
-    let marked: Element[] = [];
     let frame = 0;
     // Another slide or sheet brings its things with it: nobody made them just now.
     const pagesNow = () => Array.from(root.querySelectorAll("[data-field-page]"), (page) => page.getAttribute("data-field-page")).join();
@@ -434,18 +288,11 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       frame = 0;
       const before = pages;
       pages = pagesNow();
-      const batch = { added, removed, marked };
+      const batch = { added, removed };
       formedThisFrame = new Set();
       added = [];
       removed = [];
-      marked = [];
-      // The tint is CSS: it stays even while the field is off.
-      syncWriting(batch.marked);
-      if (!life.on) {
-        for (const release of glows.values()) release();
-        glows.clear();
-        return;
-      }
+      if (!life.on) return;
       if (performance.now() - mountedAt >= WARM_UP_MS && pages === before) {
         const plan = planBatch({
           added: batch.added.filter((element) => element.isConnected && inContent(element)),
@@ -456,7 +303,6 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
         for (const element of plan.unforms) unformThere(element);
         for (const element of plan.forms) formHere(element);
       }
-      syncGlows(batch.marked);
       remember(batch.added.length + batch.removed.length > 0);
     };
     const schedule = () => {
@@ -465,11 +311,6 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
 
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        if (record.type === "attributes") {
-          const element = record.target as Element;
-          if (element.getAttribute("data-ai-region") === "true") marked.push(element);
-          continue;
-        }
         collect(record.addedNodes, isObject, added);
         // A removed node has left its parent, so selectors like "list > li"
         // no longer match it: what was on screen is known by its last place.
@@ -484,16 +325,10 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
             if (lastPlace.has(inner[index])) removed.push(inner[index]);
           }
         }
-        for (const node of record.addedNodes) {
-          if (node instanceof Element) {
-            if (node.matches(AI_REGION)) marked.push(node);
-            else marked.push(...node.querySelectorAll(AI_REGION));
-          }
-        }
       }
       schedule();
     });
-    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-ai-region"] });
+    observer.observe(root, { subtree: true, childList: true });
 
     /* Drags leave a wake; a drop settles. */
     let drag: { x: number; y: number; t: number; moved: boolean; live: boolean; element: Element } | null = null;
@@ -502,9 +337,6 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
     const onPointerDown = (event: PointerEvent) => {
       markLocal([event.clientX, event.clientY]);
       const target = event.target instanceof Element ? event.target : null;
-      // Working on what Spectra changed is seeing it.
-      const tinted = target?.closest("[data-ai-unseen='true']");
-      if (tinted && unseen.has(tinted)) fade(tinted);
       const grabbable = target?.closest(`${FIELD_OBJECTS}, [draggable="true"], [data-spectra-part]`);
       drag =
         grabbable && inContent(grabbable)
@@ -575,17 +407,6 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       cancelAnimationFrame(frame);
       cancelAnimationFrame(wakeFrame);
       clearTimeout(settled);
-      for (const release of glows.values()) release();
-      glows.clear();
-      seenObserver?.disconnect();
-      cancelAnimationFrame(bandFrame);
-      bands.clear();
-      bandLayer?.remove();
-      for (const [element, timer] of unseen) {
-        if (timer) clearTimeout(timer);
-        element.removeAttribute("data-ai-unseen");
-      }
-      unseen.clear();
       root.removeEventListener("pointerdown", onPointerDown, true);
       root.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointermove", onPointerMove);

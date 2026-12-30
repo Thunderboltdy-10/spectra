@@ -63,7 +63,7 @@ describe("the bar at the foot of a phone", () => {
   });
 
   it("follows the order the person gave their rail", async () => {
-    settings.railOrder = ["mail", "calendar"];
+    settings.railOrder = ["mail", "calendar", "home", "library", "school"];
     await draw();
     expect(names().slice(0, 2)).toEqual(["Mail", "Calendar"]);
   });

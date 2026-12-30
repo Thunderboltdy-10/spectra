@@ -1,4 +1,5 @@
 import { calendarLocalTimeToEpoch } from "./calendar-time";
+import { piecesBetween, withoutElements, withoutLineEnds, withoutTags } from "./markup";
 
 /*
  * Outside calendars (docs/workspace/04-calendar-tasks.md, "Keeping outside
@@ -136,7 +137,7 @@ export function parseIcs(source: string, options: { fallbackZone?: string; limit
   const unfolded = source.replace(/\r?\n[ \t]/g, "");
   const name = /^X-WR-CALNAME:(.*)$/im.exec(unfolded)?.[1]?.trim();
   const calendarZone = ianaZone(/^X-WR-TIMEZONE:(.*)$/im.exec(unfolded)?.[1]?.trim()) ?? options.fallbackZone ?? "UTC";
-  const blocks = unfolded.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) ?? [];
+  const blocks = piecesBetween(unfolded, "BEGIN:VEVENT", "END:VEVENT");
   const limit = options.limit ?? Number.POSITIVE_INFINITY;
   const events: OutsideEvent[] = [];
   for (const block of blocks) {
@@ -187,17 +188,13 @@ export function parseIcs(source: string, options: { fallbackZone?: string; limit
 
 /** A description kept short and plain: no markup, no tracking links' noise. */
 export function cleanDescription(value: string, max = 1_200) {
-  const plain = value
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+  const plain = withoutLineEnds(withoutTags(withoutElements(value, ["script", "style"])
+    .replace(/<br\s{0,9}\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n"))
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/&gt;/g, ">"))
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;

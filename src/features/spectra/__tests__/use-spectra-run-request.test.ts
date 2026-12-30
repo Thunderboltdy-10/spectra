@@ -102,6 +102,19 @@ describe("the run request", () => {
     expect(runs[1]).not.toHaveProperty("agentId");
   });
 
+  it("keeps the question standing when its answer is refused", async () => {
+    const input = { toolCallId: "call", executionId: "attempt", question: "Delete the list?", kind: "approval" };
+    respond = () => ndjson([{ type: "run_created", runId: "run", card }, { type: "input_required", runId: "run", input, card }]);
+    const { result } = renderHook(() => useSpectraRun({ surface: "chat", threadId: "thread" }));
+    await act(async () => { await result.current.run("Tidy up", [], { threadId: "thread" }); });
+    expect(result.current.liveExchange?.input?.toolCallId).toBe("call");
+    respond = () => Response.json({ error: "This device wasn’t let in on that computer." }, { status: 403 });
+    let taken = true;
+    await act(async () => { taken = await result.current.answer("run", "call", { kind: "approval", allowed: true }); });
+    expect(taken).toBe(false);
+    expect(result.current.liveExchange?.input?.toolCallId).toBe("call");
+  });
+
   it("accepts a message that joined a working run, without starting a new run", async () => {
     respond = () => ndjson([{ type: "steer_queued", runId: "run", threadId: "thread" }]);
     const { result } = renderHook(() => useSpectraRun({ surface: "chat", threadId: "thread" }));

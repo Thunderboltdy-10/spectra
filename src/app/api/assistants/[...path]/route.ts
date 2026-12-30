@@ -109,7 +109,7 @@ async function route(request: Request, { params }: { params: Promise<{ path: str
     // Signed out of Spectra everywhere: the view closes, and opens again once they are back.
     if (/no active session/.test(said)) return json({ error: "ASSISTANT_VIEW_ENDED: Sign in to Spectra, then open this again." }, 403);
     const [, code, sentence] = /^([A-Z][A-Z0-9_]+): ([^\n]+)/.exec(said) ?? [];
-    if (code) return json({ error: `${code}: ${sentence}` }, /ENDED|FORBIDDEN|NOT_AVAILABLE|SCOPE/.test(code) ? 403 : 400);
+    if (code) return json({ error: `${code}: ${sentence}` }, /ENDED|FORBIDDEN|NOT_AVAILABLE|SCOPE|READ_ONLY/.test(code) ? 403 : 400);
     console.error("[assistants]", path, error instanceof Error ? error.message.slice(0, 300) : "failed");
     return json({ error: "Spectra couldn't do that just now." }, 500);
   }

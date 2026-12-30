@@ -144,9 +144,19 @@ export function notionEvents(body: unknown): ProviderEvent[] {
   }];
 }
 
-/** A Drive push: one event per connection; the channel's state "sync" is only the hello after watching. */
-export function googleEvent(headers: { channelId: string | null; state: string | null }, connectionId: string): ProviderEvent | null {
+/** A Drive or Calendar push: Drive has one channel per connection, Calendar one per calendar. The state "sync" is only the hello after watching. */
+export function googleEvent(headers: { channelId: string | null; state: string | null; uri?: string | null }, connectionId: string): ProviderEvent | null {
   if (!headers.channelId || headers.state === "sync") return null;
+  const calendar = /\/calendar\/v3\/calendars\/([^/?]+)\/events/.exec(headers.uri ?? "")?.[1];
+  if (calendar) {
+    let id = calendar;
+    try {
+      id = decodeURIComponent(calendar);
+    } catch {
+      // As it came: Convex goes by the channel.
+    }
+    return { provider: "google", key: connectionId, ability: "calendar", resource: id.slice(0, 300), connectionId, channelId: headers.channelId };
+  }
   return { provider: "google", key: connectionId, ability: "files", resource: "drive", connectionId, channelId: headers.channelId };
 }
 

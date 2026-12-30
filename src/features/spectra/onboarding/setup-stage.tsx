@@ -7,6 +7,7 @@ import { ThreadConversation } from "../components/conversation-part";
 import { spectraBus } from "../events";
 import { useRunTabs } from "../island/run-tabs";
 import { useSpectraPreferences } from "../settings/preference-store";
+import { practiceWork } from "./practice-world";
 import { TRY_THESE } from "./practice-replies";
 import { islandEnters } from "./island-entrance";
 import { TOUR_LINES, tourIsland, type TourLine } from "./island-tour";
@@ -15,7 +16,8 @@ import { StagePrism } from "./stage-prism";
 
 /*
  * What Setup says over the whole window (08): hello, with Spectra's prism to
- * play with, then the island, which that same prism becomes. Nothing is laid
+ * play with, and later the island, once there are works for it to be about.
+ * The prism comes down and is the island's icon from then on. Nothing is laid
  * over Spectra's background here: the words stand on it. The island is the
  * real one, and every choice about it is seen on it as it is made.
  */
@@ -42,7 +44,7 @@ const SENDS = [
   { value: "side", label: "Open it beside the page", about: "You can read along while I write. The page stays next to it." },
 ] as const;
 
-/** A choice whose effect is on the screen already: it can be changed until Carry on is pressed. */
+/** A choice whose effect is on the screen already: it can be changed until Continue is pressed. */
 function LiveChoice<T extends string>({ label, options, value, onPick, children }: { label: string; options: readonly { value: T; label: string; about: string }[]; value: T | null; onPick: (value: T) => void; children: ReactNode }) {
   const about = options.find((option) => option.value === value)?.about;
   return (
@@ -66,23 +68,43 @@ const Go = ({ children, onClick, disabled }: { children: ReactNode; onClick: () 
   </Button>
 );
 
-type Part = "entering" | "rest" | "tour" | "send" | "yours";
+/** Hello, with the prism to turn. */
+export function HelloStage({ name, account, onSignOut, onGo }: { name: string | null; account: string | null; onSignOut: () => void; onGo: () => void }) {
+  return (
+    <div className="stage-hello">
+      <StagePrism wave />
+      <div className="stage-words">
+        <h1>Hi{name ? ` ${name}` : ""}, I&apos;m Spectra.</h1>
+        <p>Your notes, your classes, your calendar and everything you make, in one place. And me, to work on it with you.</p>
+        <Go onClick={onGo}>Let&apos;s go</Go>
+        <button type="button" className="stage-account" onClick={onSignOut}>
+          {account ? `Signed in as ${account}. ` : ""}Not you? Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
 
-export function SetupStage({ step, name, account, phone, again, onSignOut, onGo, onIsland }: { step: "hello" | "island"; name: string | null; account: string | null; phone: boolean; /** Come back to: the island is out already. */ again: boolean; onSignOut: () => void; onGo: () => void; onIsland: (answer: { value: string; label: string }) => void }) {
+type Part = "meet" | "entering" | "rest" | "tour" | "send" | "yours";
+
+/** The island: what it is, how it waits, one small job done in a work's chat, and then theirs to try. */
+export function IslandStage({ phone, onIsland }: { phone: boolean; onIsland: (answer: { value: string; label: string }) => void }) {
   const prism = useRef<HTMLDivElement>(null);
   const { preferences, update } = useSpectraPreferences();
-  const [part, setPart] = useState<Part>(again ? "rest" : "entering");
-  const [line, setLine] = useState<TourLine>("ask");
+  const [part, setPart] = useState<Part>("meet");
+  const [line, setLine] = useState<TourLine>("chat");
   const [rest, setRest] = useState<Rest>("icon");
   const [sending, setSending] = useState<"stay" | "side">(preferences.ai.openConversationAfterSend ? "side" : "stay");
   const leaving = useRef<AbortController | null>(null);
+  const work = useRef<ReturnType<typeof practiceWork>>(null);
 
-  // The prism goes to the foot of the screen and draws the island there.
+  // The prism comes down to where the island is, which opens as it always does.
   useEffect(() => {
-    if (step !== "island" || part !== "entering") return;
+    if (part !== "entering") return;
     const stop = new AbortController();
     // A moment, so an effect run twice (development) doesn't begin and undo one.
     const start = window.setTimeout(() => {
+      work.current = practiceWork();
       void islandEnters(phone ? null : prism.current, stop.signal).then(() => {
         if (!stop.signal.aborted) setPart(phone ? "yours" : "rest");
       });
@@ -91,18 +113,15 @@ export function SetupStage({ step, name, account, phone, again, onSignOut, onGo,
       window.clearTimeout(start);
       stop.abort();
     };
-  }, [part, phone, step]);
-  useEffect(() => {
-    if (again) setSetupScene({ island: true, wake: "icon", held: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- as it opens
-  }, []);
+  }, [part, phone]);
 
   useEffect(() => {
     if (part !== "tour") return;
     const stop = new AbortController();
     leaving.current = stop;
     const start = window.setTimeout(() => {
-      void tourIsland(setLine, stop.signal).finally(() => {
+      const chat = (work.current ??= practiceWork());
+      void (chat ? tourIsland(chat, setLine, stop.signal) : Promise.resolve()).finally(() => {
         if (!stop.signal.aborted) setPart("send");
       });
     }, 30);
@@ -126,24 +145,21 @@ export function SetupStage({ step, name, account, phone, again, onSignOut, onGo,
     update("ai", value === "side" ? { openConversationAfterSend: true, islandTabOpens: "side" } : { openConversationAfterSend: false });
   };
 
-  if (step === "hello" || part === "entering")
+  if (part === "meet" || part === "entering")
     return (
-      <div className="stage-hello" data-going={step === "island" || undefined}>
-        <StagePrism ref={prism} still={step !== "hello"} />
-        <div className="stage-words" inert={step === "island"}>
-          <h1>Hi{name ? ` ${name}` : ""}, I&apos;m Spectra.</h1>
-          <p>Your notes, your classes, your calendar and everything you make, in one place. And me, to work on it with you.</p>
-          <Go onClick={onGo}>Let&apos;s go</Go>
-          <button type="button" className="stage-account" onClick={onSignOut}>
-            {account ? `Signed in as ${account}. ` : ""}Not you? Sign out
-          </button>
+      <div className="stage-hello" data-going={part === "entering" || undefined}>
+        <StagePrism ref={prism} />
+        <div className="stage-words" inert={part === "entering"}>
+          <h1>Every work has one chat with me.</h1>
+          <p>It lasts as long as the work does, so I always know where you stopped and what comes next. And it goes wherever you go.</p>
+          <Go onClick={() => setPart("entering")}>Continue</Go>
         </div>
       </div>
     );
 
   if (part === "rest")
     return (
-      <StageWords title="This is where you talk to me." about="I call it the island. It's on every page, so you never have to go looking for a chat.">
+      <StageWords title="This is the island." about="It's on every page. The chats of your works are in it, and so is anything else you want to ask me.">
         <LiveChoice label="How the island waits for you" options={RESTS} value={rest} onPick={showRest}>
           <Go
             onClick={() => {
@@ -151,8 +167,9 @@ export function SetupStage({ step, name, account, phone, again, onSignOut, onGo,
               setPart("tour");
             }}
           >
-            Carry on
+            Continue
           </Go>
+          <p className="stage-note">You can change this later by pressing my icon on the island.</p>
         </LiveChoice>
       </StageWords>
     );
@@ -169,7 +186,7 @@ export function SetupStage({ step, name, account, phone, again, onSignOut, onGo,
             setPart("send");
           }}
         >
-          Skip the tour
+          Skip this
         </button>
       </>
     );
@@ -186,7 +203,7 @@ export function SetupStage({ step, name, account, phone, again, onSignOut, onGo,
                 setPart("yours");
               }}
             >
-              Carry on
+              Continue
             </Go>
           </LiveChoice>
         </StageWords>
@@ -200,19 +217,19 @@ export function SetupStage({ step, name, account, phone, again, onSignOut, onGo,
       title="Your turn."
       about={
         <>
-          In other AIs you learn to stay in one chat, because it&apos;s the only one that knows you. Here every conversation does. <strong>Start a new one for each thing.</strong>
+          One work, one chat. For anything else, start a new one. <strong>I know what&apos;s in all of them.</strong>
         </>
       }
     >
       <div className="stage-try">
-        {TRY_THESE.map((text) => (
-          <button key={text} type="button" onClick={() => spectraBus.emit("island.compose", { fresh: true, text, send: true })}>
+        {TRY_THESE.map(({ text, work: inWork }) => (
+          <button key={text} type="button" onClick={() => spectraBus.emit("island.compose", inWork && work.current ? { text, send: true, thread: work.current } : { fresh: true, text, send: true })}>
             {text}
           </button>
         ))}
       </div>
       <p className="stage-note">This is only practice. Nothing here is kept.</p>
-      <Go onClick={() => onIsland({ value: `${phone ? "icon" : rest},${sending}`, label: RESTS.find((option) => option.value === rest)!.label })}>Carry on</Go>
+      <Go onClick={() => onIsland({ value: `${phone ? "icon" : rest},${sending}`, label: RESTS.find((option) => option.value === rest)!.label })}>Continue</Go>
     </StageWords>
   );
 }

@@ -47,7 +47,7 @@ changes in the same commit.
 | `--danger` | Problems, and danger buttons inside a confirmation | `#d33a4a` | `#ff7f8a` |
 | `--accent-cyan` | Busy, working, information | `#2e8fd4` | `#45bfff` |
 | `--type-*` | One hue per artifact kind, on glyphs and their tiles only (`--type-tint-strength` 13% light, 18% dark) | from the inks below | from the inks below |
-| `--presence-1` … `--presence-8` | People's colours (mirrors `PRESENCE_PALETTE`) | | |
+| `--sig-violet`, `--sig-blue`, … `--sig-pink` | The eight colours a person and their AI go by ([LIFE.md](LIFE.md)); `--sig-on` is the text over them | dark enough for white text | light enough for dark text |
 | `--office-word`, `--office-excel`, `--office-powerpoint`, `--office-onenote` | Files that came from Office | | |
 
 ### The spectrum

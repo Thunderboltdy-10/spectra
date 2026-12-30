@@ -1,3 +1,4 @@
+import { errorWords } from "@/lib/route-handler";
 import { withStagedBody } from "@/lib/staged-body";
 import { NextResponse } from "next/server";
 import { storeArtifactContent } from "@/lib/convex-server";
@@ -24,7 +25,7 @@ async function handlePost(request: Request) {
     const content = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     return NextResponse.json(await storeArtifactContent(artifactId, content));
   } catch (error) {
-    return NextResponse.json({error: error instanceof Error ? error.message : "CONTENT_UPLOAD_FAILED"}, {status:400});
+    return NextResponse.json({error: errorWords(error, "CONTENT_UPLOAD_FAILED")}, {status:400});
   }
 }
 

@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation } from "./functions";
-import { storageHasOtherBinding } from "./durableStorageBindings";
+import { requireFreshUpload } from "./durableStorageBindings";
 import { requireSpectraActor } from "./spectraShared";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -37,11 +37,8 @@ export const claim = mutation({
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const row = await ctx.db.get(args.stagedId);
-    const file = await ctx.db.system.get(args.storageId);
-    if (!row || row.accountId !== actor._id || row.storageId || !file || file._creationTime < row.createdAt - 60_000)
-      throw new Error("UPLOAD_NOT_FOUND: What you sent did not arrive. Try again.");
-    const taken = await ctx.db.query("stagedUploads").withIndex("by_storage", (q) => q.eq("storageId", args.storageId)).first();
-    if (taken || await storageHasOtherBinding(ctx, args.storageId, { table: "schoolFiles", id: "" }))
+    const file = await requireFreshUpload(ctx, args.storageId);
+    if (!row || row.accountId !== actor._id || row.storageId || file._creationTime < row.createdAt - 60_000)
       throw new Error("UPLOAD_NOT_FOUND: What you sent did not arrive. Try again.");
     await ctx.db.patch(row._id, { storageId: args.storageId });
     const url = await ctx.storage.getUrl(args.storageId);

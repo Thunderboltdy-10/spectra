@@ -6,8 +6,8 @@ import { act, mutate, query } from "./io";
 /*
  * Files sent to a run are stored as that attempt's run attachments, so any
  * worker can read them: the request's own files, and files sent later with a
- * message that joins the run (a steer). Steer files are marked so they are
- * never read again as the request's own.
+ * message that joins the run (a steer), and files a step of the run made.
+ * Both are marked, so they are never read again as the request's own.
  */
 
 /** Files stored at the same time. */
@@ -26,7 +26,7 @@ export async function persistRunAttachments(
   executionId: string,
   input: AttachmentInput[] | undefined,
   prepared: PreparedAttachment[],
-  options: { steer?: boolean } = {},
+  options: { steer?: boolean; made?: boolean } = {},
 ): Promise<KeptFiles> {
   const rows = Array.isArray(input) ? input : [];
   const results = new Array<{ id: string } | { reason: string }>(rows.length);
@@ -57,7 +57,7 @@ async function storeFile(
   executionId: string,
   row: AttachmentInput,
   preparedRow: PreparedAttachment | undefined,
-  options: { steer?: boolean },
+  options: { steer?: boolean; made?: boolean },
 ) {
   if (!preparedRow || !row.handling) throw new Error("ATTACHMENT_SERIALIZATION_INVALID");
   const bytes = attachmentInputBytes(row);
@@ -73,12 +73,16 @@ async function storeFile(
     size: bytes.byteLength,
     handling: row.handling,
     sha256: attachmentSha256(bytes),
-    sourceMap: preparedRow.sourceMap,
+    sourceMap: preparedRow.words?.pages ?? preparedRow.sourceMap,
+    ...(preparedRow.words ? { extractedText: preparedRow.words.text } : {}),
+    ...(preparedRow.words?.pageCount === undefined ? {} : { pageCount: preparedRow.words.pageCount }),
     provenance: {
       ...preparedRow.provenance,
       ...(row.sourceRef ? { sourceRef: row.sourceRef } : {}),
       ...(preparedRow.pageOf ? { pageOf: preparedRow.pageOf } : {}),
       ...(options.steer ? { steer: true } : {}),
+      ...(options.made ? { made: true } : {}),
+      ...(preparedRow.words?.total === undefined ? {} : { characters: preparedRow.words.total }),
     },
     blobs: true,
   });
@@ -141,7 +145,10 @@ export type StoredAttachment = {
   size: number;
   handling: PreparedAttachment["handling"];
   sourceMap?: PreparedAttachment["sourceMap"];
-  provenance?: PreparedAttachment["provenance"] & { pageOf?: string };
+  provenance?: PreparedAttachment["provenance"] & { pageOf?: string; characters?: number };
+  /** Its words as they were read when it came, so it isn't opened again for them. */
+  extractedText?: string;
+  pageCount?: number;
   url: string | null;
 };
 
@@ -163,6 +170,7 @@ export async function prepareStoredAttachments(rows: StoredAttachment[], options
             handling: row.handling,
           }),
           ...(row.provenance?.pageOf ? { pageOf: row.provenance.pageOf } : {}),
+          ...(row.extractedText === undefined ? {} : { words: { text: row.extractedText, total: row.provenance?.characters, pageCount: row.pageCount, pages: row.handling === "pdf" ? row.sourceMap : undefined } }),
         },
       };
     }),

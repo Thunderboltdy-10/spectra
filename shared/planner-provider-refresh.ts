@@ -1,3 +1,4 @@
+import { replaceElements, withoutLineEnds, withoutTags } from "./markup";
 import { refreshPlannerSourceProjection } from "./planner-source.mjs";
 
 /** Provider-owned facts applied to one personal planner. Shared by the direct
@@ -25,17 +26,15 @@ export function managebacText(value: unknown, maximum: number, fallback = "") {
 /** Strip ManageBac HTML so planner summaries/descriptions never show raw tags. */
 export function managebacPlainText(value: unknown, maximum: number, fallback = "") {
   if (typeof value !== "string") return fallback;
-  const stripped = value
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+  const stripped = withoutLineEnds(withoutTags(value
+    .replace(/<br\s{0,9}\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, "\n"))
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/&#39;/gi, "'"))
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
@@ -62,17 +61,16 @@ export function managebacHref(value: string, portalOrigin?: string | null) {
 export function managebacLinkedText(value: unknown, maximum: number, portalOrigin?: string | null) {
   if (typeof value !== "string") return "";
   const attribute = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag)?.[1] ?? "";
-  const linked = value
-    .replace(/<(?:img|iframe|video|source)\b([^>]*)>/gi, (_, tag: string) => {
+  const pictured = value
+    .replace(/<(?:img|iframe|video|source)\b([^<>]*)>/gi, (_, tag: string) => {
       const href = managebacHref(attribute(tag, "src"), portalOrigin);
       return href ? ` <a href="${href}">${attribute(tag, "alt") || "picture or video"}</a> ` : "";
-    })
-    .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_, tag: string, inner: string) => {
-      const href = managebacHref(attribute(tag, "href"), portalOrigin);
-      const words = inner.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      return href ? (words && words !== href ? `[${words}](${href})` : href) : words;
-    })
-    .replace(/<li\b[^>]*>/gi, "- ");
+    });
+  const linked = replaceElements(pictured, ["a"], (tag, inner) => {
+    const href = managebacHref(attribute(tag, "href"), portalOrigin);
+    const words = withoutTags(inner, " ").replace(/\s+/g, " ").trim();
+    return href ? (words && words !== href ? `[${words}](${href})` : href) : words;
+  }).replace(/<li\b[^<>]*>/gi, "- ");
   return managebacPlainText(linked, maximum);
 }
 

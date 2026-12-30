@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { PassportApp } from "../../../../shared/passport/prompts";
 
 /*
  * How the app stands while Setup has it (08): over the whole window with the
@@ -19,19 +20,19 @@ export type SetupScene = {
   wake: "prism" | "icon" | "edge" | null;
   /** The island is shown, not used: a pointer near it opens nothing. */
   held: boolean;
-  /** Counts up each time light should run round the island's edge. */
-  lap: number;
   /** Home shows what a morning looks like: when it is ready, or null for its own. */
   morning: string | null;
   /** What of the Library is on screen, whatever they had open in it: its top, or the works. */
   library: "top" | "works" | null;
   /** The Add sheet is being shown: nothing it picks is really added. */
   rehearsal: boolean;
+  /** Their Passport shows how to bring in what this AI knows, or how to open Spectra from it. */
+  passport: { app: PassportApp; part: "bring" | "open" } | null;
 };
 
-const AWAY: SetupScene = { on: false, stage: false, page: true, island: true, wake: null, held: false, lap: 0, morning: null, library: null, rehearsal: false };
+const AWAY: SetupScene = { on: false, stage: false, page: true, island: true, wake: null, held: false, morning: null, library: null, rehearsal: false, passport: null };
 /** Until Setup itself is read, nothing of the app shows through. */
-export const SETUP_OPENS: SetupScene = { on: true, stage: true, page: false, island: false, wake: null, held: false, lap: 0, morning: null, library: null, rehearsal: false };
+export const SETUP_OPENS: SetupScene = { on: true, stage: true, page: false, island: false, wake: null, held: false, morning: null, library: null, rehearsal: false, passport: null };
 
 let scene = AWAY;
 const listeners = new Set<() => void>();

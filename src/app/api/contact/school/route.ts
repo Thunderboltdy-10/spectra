@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { convexPublicMutation } from "@/lib/convex-server";
+import { landingKey } from "../../../../../shared/landing-key";
 import { EMAIL_INK, EMAIL_SANS, emailAction, emailPage, emailParagraph, escapeHtml } from "@/lib/email-layout";
 import { LETTER_LIMITS, LETTER_SUBJECT, letterParagraphs, looksLikeEmail, nameProblem, type SchoolLetter } from "@/lib/school-letter";
 
@@ -52,12 +53,13 @@ export async function POST(request: NextRequest) {
   if (!looksLikeEmail(email)) return refuse(400, "That email address doesn't look right.");
   if (!mayAsk(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown")) return refuse(429, "That's a lot of letters for now. Try again in an hour.");
 
-  const key = process.env.SPECTRA_SECRET_BRIDGE_KEY;
+  const serverKey = process.env.SPECTRA_SECRET_BRIDGE_KEY;
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.INVITE_FROM_EMAIL;
-  if (!key || !apiKey || !from) return refuse(503, "We can't send it from here right now. You can copy it and send it yourself.");
+  if (!serverKey || !apiKey || !from) return refuse(503, "We can't send it from here right now. You can copy it and send it yourself.");
 
-  const address = createHmac("sha256", key).update(`landing-invite:${email}`).digest("hex");
+  const address = createHmac("sha256", serverKey).update(`landing-invite:${email}`).digest("hex");
+  const key = await landingKey(serverKey);
   try {
     const place = await convexPublicMutation<Record<string, unknown>, { status: "send" | "already" | "full" }>("landingRequests:takeInvite", { key, address });
     if (place.status === "already") return refuse(409, "They already have a letter about Spectra.");

@@ -7,15 +7,24 @@ import { evaluateArtifactAccessForActorWithSummary } from "./authorityShared";
 import { artifactSummaryFor } from "./orgTreeShared";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
 import { suggestedCounts } from "./suggestedEdits";
+import { noteFinished } from "./finishedWorksShared";
 import { trashGoesAt } from "../shared/trash";
-import { adoptInto, chatInWork, putChatAway, renameMain } from "./workChats";
+import { bumpArtifacts, pushPolicyChange } from "./authorityShared";
+import { forgetPlace } from "./placeForgetting";
+import { peopleOf, worksSharedWith } from "./placeAccess";
+import { withoutLinks } from "./placeMembers";
+import { adoptInto, chatInWork, letChatsGo, putChatAway, renameMain } from "./workChats";
+import { noteChange } from "./workLogShared";
+import { asPerson, keepForPerson, workFor, type WorkOf } from "./workPeople";
 import { workArrangement, workUnitEdit, workUnitFields, workUnitRole, type workUnitLink, type workUnitNext } from "./workUnitSchema";
 
 /*
  * Work units: what a person is trying to finish, and where to pick it up
- * (docs/product/WORK.md). A unit is its owner's alone. Linking a work gives no
- * one access to it: every read checks each link again and leaves out what the
- * owner can no longer open, without saying that anything is missing.
+ * (docs/product/WORK.md). A unit is its owner's until they share it with
+ * people (convex/sharedPlaces.ts); then its record is everybody's in it, and
+ * each has their own chat (workPeople.ts). Every read checks each link again
+ * and leaves out what the person asking can't open, without saying that
+ * anything is missing.
  */
 
 /** How many a person can be working on at once, and keep altogether. */
@@ -36,12 +45,21 @@ function line(value: string, max: number, what: string) {
   return text;
 }
 
+const NOT_HERE = "WORK_UNIT_NOT_FOUND: That work isn't here any more.";
+
+/** A work of the person's own, for what only its owner does. */
 async function ownUnit(ctx: QueryCtx | MutationCtx, workUnitId: Id<"workUnits">) {
+  const found = await openUnit(ctx, workUnitId);
+  if (!found.owner) throw new Error("WORK_UNIT_NOT_YOURS: Only the person who shared this work can do that.");
+  return found;
+}
+
+/** A work the person may open, theirs or shared with them. */
+async function openUnit(ctx: QueryCtx | MutationCtx, workUnitId: Id<"workUnits">) {
   const actor = await requireSpectraActor(ctx);
-  const unit = await ctx.db.get(workUnitId);
-  if (!unit || unit.removedAt || unit.ownerAccountId !== actor.accountId || unit.schoolId !== actor.schoolId)
-    throw new Error("WORK_UNIT_NOT_FOUND: That work isn't here any more.");
-  return { actor, unit };
+  const found = await workFor(ctx, actor, workUnitId);
+  if (!found) throw new Error(NOT_HERE);
+  return { actor, ...found };
 }
 
 type Actor = Awaited<ReturnType<typeof requireSpectraActor>>;
@@ -77,12 +95,17 @@ function linkedWorks(ctx: QueryCtx | MutationCtx, actor: Actor) {
   };
 }
 
-async function readUnit(unit: Doc<"workUnits">, linked: ReturnType<typeof linkedWorks>) {
+async function readUnit(ctx: QueryCtx | MutationCtx, unit: WorkOf, linked: ReturnType<typeof linkedWorks>) {
+  const viewer = unit.person ?? unit.ownerAccountId;
+  const mine = viewer === unit.ownerAccountId;
+  const shared = await sharedRead(ctx, unit, viewer);
   const links = (
     await Promise.all(
       unit.links.map(async (link) => {
+        // Kept to whoever put it there, and only a question to them about it.
+        if (link.private && (link.by ?? unit.ownerAccountId) !== viewer) return null;
         const work = await linked(link.artifactId);
-        return work && { ...work, role: link.role };
+        return work && { ...work, role: link.role, ...(shared && link.private ? { private: true } : {}), ...(shared ? { mine: (link.by ?? unit.ownerAccountId) === viewer, by: shared.names.get(link.by ?? unit.ownerAccountId) } : {}) };
       }),
     )
   ).filter((link) => link !== null);
@@ -94,21 +117,25 @@ async function readUnit(unit: Doc<"workUnits">, linked: ReturnType<typeof linked
     title: unit.title,
     goal: unit.goal,
     why: unit.why,
-    /** What the card says: the message kept for it, or plainly what changed last. */
-    cardMessage: unit.cardMessage || plainMessage(links),
+    /** What the card says: the message kept for it, or plainly what changed last. That message comes from its owner's own chat, so nobody else reads it. */
+    cardMessage: (mine && unit.cardMessage) || plainMessage(links),
     /** Whether that message was written for it. */
-    told: Boolean(unit.cardMessage),
+    told: mine && Boolean(unit.cardMessage),
     criteria: unit.criteria,
-    decisions: unit.decisions,
+    decisions: unit.decisions.map(({ by, ...decision }) => ({ ...decision, ...(shared && by ? { by: shared.names.get(by) } : {}) })),
     openQuestions: unit.openQuestions,
     next: unit.next ? stepRead(unit.next) : undefined,
     options: (unit.options ?? []).map(stepRead),
     links,
+    /** A code project: where its files are, its repository and how it starts. */
+    ...(unit.code ? { code: unit.code } : {}),
     dueDay: unit.dueDay,
     dueTime: unit.dueTime,
     status: unit.status,
     /** Finished: the day its conversations are deleted, unless it is taken up again. */
-    threadsEndAt: unit.threadsEndAt,
+    threadsEndAt: mine ? unit.threadsEndAt : undefined,
+    /** Shared with other people: who is in it, whose it is and what this person may do. */
+    ...(shared ? { shared: { mine, level: shared.level, owner: shared.owner, people: shared.people } } : {}),
     fixture: unit.fixture,
     notFor: unit.notFor ?? [],
     arrangement: unit.arrangement ? { ...unit.arrangement, open: unit.arrangement.open.filter((id) => reachable(id)) } : undefined,
@@ -121,10 +148,26 @@ async function readUnit(unit: Doc<"workUnits">, linked: ReturnType<typeof linked
   };
 }
 
+/** Who is in a shared work, for the names on it. Nothing for one that is its owner's alone. */
+async function sharedRead(ctx: QueryCtx | MutationCtx, unit: WorkOf, viewer: Id<"accounts">) {
+  if (unit.sharedAt === undefined && viewer === unit.ownerAccountId) return null;
+  const members = await peopleOf(ctx, "work", unit._id);
+  if (!members.size) return null;
+  const names = new Map<Id<"accounts">, string>();
+  const people = [];
+  for (const [accountId, level] of [[unit.ownerAccountId, "modify"] as const, ...members]) {
+    const account = await ctx.db.get(accountId);
+    const name = account?.name?.trim() || "Someone";
+    names.set(accountId, name);
+    people.push({ accountId, name, ...(account?.avatarUrl ? { avatarUrl: account.avatarUrl } : {}), me: accountId === viewer, level, owner: accountId === unit.ownerAccountId });
+  }
+  return { names, people, owner: names.get(unit.ownerAccountId)!, level: viewer === unit.ownerAccountId ? ("modify" as const) : (members.get(viewer) ?? "read") };
+}
+
 /** The work a conversation belongs to, as a run in it needs to know it (convex/workChats.ts). */
 export const chatForRun = query({
   args: { threadId: v.id("spectraThreads") },
-  handler: (ctx, { threadId }) => chatInWork(ctx, threadId, (actor, unit) => readUnit(unit, linkedWorks(ctx, actor))),
+  handler: (ctx, { threadId }) => chatInWork(ctx, threadId, (actor, unit) => readUnit(ctx, unit, linkedWorks(ctx, actor))),
 });
 
 function plainMessage(links: ReadonlyArray<{ title: string; updatedAt: number }>) {
@@ -132,18 +175,26 @@ function plainMessage(links: ReadonlyArray<{ title: string; updatedAt: number }>
   return last ? `Last changed: ${last.title}` : "Nothing in it yet";
 }
 
-const ownUnits = (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, limit: number) =>
-  ctx.db
-    .query("workUnits")
-    .withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", accountId))
-    .order("desc")
-    .take(limit);
+/** A code project is one underneath, and has its own page and list (convex/codeProjects.ts). */
+export const isWork = (unit: Pick<Doc<"workUnits">, "code">) => !unit.code;
+
+const ownUnits = async (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, limit: number) =>
+  (
+    await ctx.db
+      .query("workUnits")
+      .withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", accountId))
+      .order("desc")
+      .take(limit)
+  ).filter(isWork);
 
 /** Room for one more. One taken away before works had chats has nothing left to keep, and leaves here. */
 async function makeRoom(ctx: MutationCtx, accountId: Id<"accounts">) {
   const units = await ownUnits(ctx, accountId, MAX_UNITS);
   const old = units.filter((unit) => unit.removedAt && !unit.threadsEndAt && trashGoesAt(unit.removedAt) < Date.now());
-  for (const unit of old) await ctx.db.delete(unit._id);
+  for (const unit of old) {
+    await forgetPlace(ctx, "work", unit._id);
+    await ctx.db.delete(unit._id);
+  }
   const kept = units.filter((unit) => !unit.removedAt);
   if (kept.length >= MAX_UNITS || kept.filter((unit) => unit.status === "active").length >= MAX_ACTIVE)
     throw new Error("WORK_UNIT_LIMIT: Finish or remove some work before adding more.");
@@ -199,18 +250,25 @@ function arrangementOf(value: Infer<typeof workArrangement>): Infer<typeof workA
   };
 }
 
+/** The works a person has: their own, and those shared with them, as each has them. */
+async function theirUnits(ctx: QueryCtx, actor: Actor): Promise<WorkOf[]> {
+  const [own, shared] = await Promise.all([ownUnits(ctx, actor.accountId, MAX_UNITS), worksSharedWith(ctx, actor)]);
+  return [
+    ...own.filter((unit) => unit.schoolId === actor.schoolId && !unit.removedAt),
+    ...(await Promise.all(shared.map(({ unit }) => asPerson(ctx, unit, actor.accountId)))),
+  ];
+}
+
 export type WorkUnitRead = Awaited<ReturnType<typeof readUnit>>;
 
 export const list = query({
   args: { status: v.optional(workUnitFields.status) },
   handler: async (ctx, { status }) => {
     const actor = await requireSpectraActor(ctx);
-    const units = (await ownUnits(ctx, actor.accountId, MAX_UNITS)).filter(
-      (unit) => unit.schoolId === actor.schoolId && !unit.removedAt && (!status || unit.status === status),
-    );
+    const units = (await theirUnits(ctx, actor)).filter((unit) => !status || unit.status === status);
     const linked = linkedWorks(ctx, actor);
     // What was worked on last stands first, everywhere works are listed.
-    return (await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(unit, linked)))).sort((a, b) => b.workedAt - a.workedAt);
+    return (await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(ctx, unit, linked)))).sort((a, b) => b.workedAt - a.workedAt);
   },
 });
 
@@ -219,11 +277,11 @@ export const names = query({
   args: {},
   handler: async (ctx) => {
     const actor = await requireSpectraActor(ctx);
-    const units = (await ownUnits(ctx, actor.accountId, MAX_UNITS)).filter((unit) => unit.schoolId === actor.schoolId && !unit.removedAt);
+    const units = await theirUnits(ctx, actor);
     const linked = linkedWorks(ctx, actor);
-    const read = await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(unit, linked)));
+    const read = await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(ctx, unit, linked)));
     return read
-      .map(({ workUnitId, title, status, mainThreadId, workedAt, links }) => ({ workUnitId, title, status, mainThreadId, workedAt, artifactIds: links.filter((link) => link.canEdit).map((link) => link.artifactId) }))
+      .map(({ workUnitId, title, status, mainThreadId, workedAt, links, shared }) => ({ workUnitId, title, ...(shared ? { shared: { mine: shared.mine, owner: shared.owner, level: shared.level } } : {}), status, mainThreadId, workedAt, artifactIds: links.filter((link) => link.canEdit).map((link) => link.artifactId) }))
       .sort((a, b) => b.workedAt - a.workedAt);
   },
 });
@@ -231,8 +289,8 @@ export const names = query({
 export const get = query({
   args: { workUnitId: v.id("workUnits") },
   handler: async (ctx, { workUnitId }) => {
-    const { actor, unit } = await ownUnit(ctx, workUnitId);
-    return await readUnit(unit, linkedWorks(ctx, actor));
+    const { actor, unit } = await openUnit(ctx, workUnitId);
+    return await readUnit(ctx, unit, linkedWorks(ctx, actor));
   },
 });
 
@@ -242,8 +300,8 @@ export const open = query({
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const workUnitId = ctx.db.normalizeId("workUnits", args.workUnitId);
-    const unit = workUnitId && (await ctx.db.get(workUnitId));
-    return unit && !unit.removedAt && unit.ownerAccountId === actor.accountId && unit.schoolId === actor.schoolId ? await readUnit(unit, linkedWorks(ctx, actor)) : null;
+    const unit = workUnitId && (await workFor(ctx, actor, workUnitId))?.unit;
+    return unit ? await readUnit(ctx, unit, linkedWorks(ctx, actor)) : null;
   },
 });
 
@@ -260,9 +318,10 @@ export const create = mutation({
       goal: line(args.goal, 400, "The goal"),
       cardMessage: line(args.cardMessage, 240, "The message"),
       criteria: args.criteria.slice(0, MAX_ENTRIES),
-      decisions: args.decisions.slice(0, MAX_ENTRIES),
+      // Who put or decided something is ours to say, never the caller's.
+      decisions: args.decisions.slice(0, MAX_ENTRIES).map(({ choice, reason }) => ({ choice, ...(reason ? { reason } : {}) })),
       openQuestions: args.openQuestions.slice(0, MAX_ENTRIES),
-      links: args.links.slice(0, MAX_LINKS),
+      links: args.links.slice(0, MAX_LINKS).map(({ artifactId, role }) => ({ artifactId, role })),
       ownerAccountId: actor.accountId,
       schoolId: actor.schoolId,
       revision: 1,
@@ -318,7 +377,7 @@ export const start = mutation({
     const workUnitId = await startUnit(ctx, args, key);
     await adoptInto(ctx, workUnitId, threadId);
     const unit = (await ctx.db.get(workUnitId))!;
-    return await readUnit(unit, linkedWorks(ctx, await requireSpectraActor(ctx)));
+    return await readUnit(ctx, unit, linkedWorks(ctx, await requireSpectraActor(ctx)));
   },
 });
 
@@ -333,7 +392,14 @@ export const remove = mutation({
     const { unit } = await ownUnit(ctx, workUnitId);
     const now = Date.now();
     await putChatAway(ctx, unit);
+    const others = unit.sharedAt === undefined ? [] : [...(await peopleOf(ctx, "work", unit._id)).keys()];
     await ctx.db.patch(unit._id, { removedAt: now, threadsEndAt: trashGoesAt(now) });
+    for (const accountId of others) await letChatsGo(ctx, unit._id, accountId);
+    if (others.length) {
+      await bumpArtifacts(ctx, unit.links.map((link) => link.artifactId), unit.ownerAccountId);
+      // Whoever has it open leaves its room now, not when they are next asked about.
+      await pushPolicyChange(ctx, [], [`work:${unit._id}`]);
+    }
     return { workUnitId: unit._id, title: unit.title };
   },
 });
@@ -367,6 +433,8 @@ export const restore = mutation({
 export const putBack = mutation({
   args: {
     workUnitId: v.id("workUnits"),
+    /** The revision the change made. Somebody changed it since: putting it back would take theirs away. */
+    revision: v.optional(v.number()),
     fields: v.object({
       title: workUnitFields.title,
       goal: workUnitFields.goal,
@@ -381,19 +449,33 @@ export const putBack = mutation({
       links: workUnitFields.links,
     }),
   },
-  handler: async (ctx, { workUnitId, fields }) => {
-    const { unit } = await ownUnit(ctx, workUnitId);
+  handler: async (ctx, { workUnitId, fields, revision }) => {
+    const { actor, unit, owner, level } = await openUnit(ctx, workUnitId);
+    if (level !== "modify") throw new Error(LOOK_ONLY);
+    if (unit.sharedAt !== undefined && (revision === undefined || unit.revision !== revision))
+      throw new Error("WORK_UNIT_CHANGED: Somebody changed this work since, so it was left as it is.");
+    if (!owner && fields.status !== unit.status) throw new Error(OWNER_ONLY);
+    const title = line(fields.title, 120, "The title");
+    const links = sharedLinks(unit, fields.links, actor.accountId);
+    const step = (each: Step) => stepOf(links.some((link) => link.artifactId === each.artifactId) ? each : { text: each.text, why: each.why }, links);
+    await noteChange(ctx, unit, { accountId: actor.accountId, kind: "put_back" });
     await ctx.db.patch(unit._id, {
-      ...fields,
-      next: fields.next,
-      options: fields.options,
-      dueDay: fields.dueDay,
-      dueTime: fields.dueTime,
-      ...statusOf(unit, fields.status),
+      title,
+      goal: line(fields.goal, 400, "The goal"),
+      openQuestions: fields.openQuestions.slice(0, MAX_ENTRIES).map((question) => line(question, 240, "The question")),
+      // The message on its card is its owner's, and what was read by somebody else was never it.
+      cardMessage: owner ? fields.cardMessage.slice(0, 240) : unit.cardMessage,
+      links,
+      decisions: fields.decisions.slice(0, MAX_ENTRIES).map((decision) => ({ choice: line(decision.choice, 240, "The decision"), ...(decision.reason?.trim() ? { reason: line(decision.reason, 240, "The reason") } : {}), by: unit.decisions.find((each) => each.choice === decision.choice)?.by ?? (unit.sharedAt === undefined ? undefined : actor.accountId) })),
+      next: fields.next && step(fields.next),
+      options: fields.options?.slice(0, MAX_OPTIONS).map(step),
+      ...dueOf({}, fields.dueDay, fields.dueTime),
+      ...(owner ? statusOf(unit, fields.status) : {}),
       revision: unit.revision + 1,
       updatedAt: Date.now(),
     });
-    await renameMain(ctx, unit, fields.title);
+    if (unit.sharedAt !== undefined) await settleItems(ctx, unit, links, actor.accountId);
+    await renameForAll(ctx, unit, title);
     return { workUnitId: unit._id, title: unit.title };
   },
 });
@@ -402,9 +484,12 @@ export const putBack = mutation({
 export const saveArrangement = mutation({
   args: { workUnitId: v.id("workUnits"), arrangement: workArrangement },
   handler: async (ctx, { workUnitId, arrangement }) => {
-    const { unit } = await ownUnit(ctx, workUnitId);
+    // Saved a moment after leaving it, so the work may be gone or no longer theirs by now: nothing to keep then.
+    const found = await workFor(ctx, await requireSpectraActor(ctx), workUnitId);
+    if (!found) return null;
+    const { unit } = found;
     const next = arrangementOf(arrangement);
-    if (JSON.stringify(next) !== JSON.stringify(unit.arrangement)) await ctx.db.patch(unit._id, { arrangement: next });
+    if (JSON.stringify(next) !== JSON.stringify(unit.arrangement)) await keepForPerson(ctx, unit, { arrangement: next });
     return null;
   },
 });
@@ -421,11 +506,102 @@ export const removeFixtures = mutation({
   },
 });
 
+const LOOK_ONLY = "WORK_UNIT_LOOK_ONLY: You can read this work, not change it. Ask whoever shared it.";
+const OWNER_ONLY = "WORK_UNIT_NOT_YOURS: Only the person who shared this work can finish it.";
+/** Its owner's to say: whether it is finished, what stands on their card, and what isn't suggested to them. */
+const OWNERS = new Set<Infer<typeof workUnitEdit>["kind"]>(["set_status", "set_card_message", "not_for"]);
+/** What is the owner's own on the record, kept as it is when somebody else changes the rest. */
+const ownersOwn = (unit: Doc<"workUnits"> | null) => (unit ? { cardMessage: unit.cardMessage, status: unit.status, threadsEndAt: unit.threadsEndAt, notFor: unit.notFor, receipts: unit.receipts } : {});
+
+/**
+ * The links a work goes back to. Who put a thing there and whether it is kept
+ * private are never taken from what is sent, and what somebody else keeps
+ * private in it stays: whoever undoes can't see that it is there.
+ */
+const sharedLinks = (unit: Doc<"workUnits">, links: readonly Link[], actorId: Id<"accounts">): Link[] => {
+  const held = new Map(unit.links.map((link) => [link.artifactId, link]));
+  const back = new Map(links.map((link) => [link.artifactId, held.get(link.artifactId) ?? { artifactId: link.artifactId, role: link.role, ...(unit.sharedAt !== undefined ? { private: true, ...(actorId === unit.ownerAccountId ? {} : { by: actorId }) } : {}) }]));
+  for (const link of unit.links) if (link.private && (link.by ?? unit.ownerAccountId) !== actorId) back.set(link.artifactId, link);
+  return [...back.values()].slice(0, MAX_LINKS);
+};
+
+/** Somebody else's own artifact is in the work for as long as its link is, and is not kept private. */
+async function settleItems(ctx: MutationCtx, unit: Doc<"workUnits">, links: readonly Link[], actorId: Id<"accounts">) {
+  const rows = await ctx.db.query("sharedPlaceItems").withIndex("by_place", (q) => q.eq("placeType", "work").eq("placeId", unit._id)).take(MAX_LINKS * 4);
+  const wanted = new Map(links.flatMap((link) => (link.by && !link.private ? [[link.artifactId, link.by] as const] : [])));
+  const moved = new Set<Id<"spectraArtifacts">>();
+  for (const row of rows) {
+    if (wanted.get(row.artifactId) === row.accountId) wanted.delete(row.artifactId);
+    else {
+      await ctx.db.delete(row._id);
+      moved.add(row.artifactId);
+    }
+  }
+  for (const [artifactId, accountId] of wanted) {
+    const owner = (await artifactSummaryFor(ctx, artifactId))?.ownerAccountId;
+    if (owner !== accountId) continue;
+    await ctx.db.insert("sharedPlaceItems", { placeType: "work", placeId: unit._id, artifactId, accountId, createdAt: Date.now() });
+    moved.add(artifactId);
+  }
+  const said = (link: Link) => `${link.artifactId}:${link.private ?? false}`;
+  const before = new Set(unit.links.map(said));
+  const after = new Set(links.map(said));
+  for (const link of unit.links) if (!after.has(said(link))) moved.add(link.artifactId);
+  for (const link of links) if (!before.has(said(link))) moved.add(link.artifactId);
+  await bumpArtifacts(ctx, moved, actorId);
+}
+
+/** Each person's chat about a work is called what the work is called. */
+async function renameForAll(ctx: MutationCtx, unit: WorkOf, title: string) {
+  const kept = await ctx.db.get(unit._id);
+  if (!kept) return;
+  await renameMain(ctx, kept, title);
+  if (kept.sharedAt === undefined) return;
+  for (const accountId of (await peopleOf(ctx, "work", kept._id)).keys()) await renameMain(ctx, await asPerson(ctx, kept, accountId), title);
+}
+
+/** The words of a change, as what the others did shows it. */
+function saidOf(edit: Infer<typeof workUnitEdit>): { text?: string; artifactId?: Id<"spectraArtifacts"> } {
+  switch (edit.kind) {
+    case "add_links":
+      return { artifactId: edit.links[0]?.artifactId };
+    case "remove_links":
+      return { artifactId: edit.artifactIds[0] };
+    case "set_role":
+      return { artifactId: edit.artifactId };
+    case "set_status":
+      return { text: edit.status };
+    case "set_due":
+      return { text: [edit.day, edit.time === "none" ? undefined : edit.time].filter(Boolean).join(" ") || undefined };
+    default:
+      return "text" in edit ? { text: edit.text } : {};
+  }
+}
+
+/**
+ * In a shared work: lets the others open something in it, or keeps it to
+ * whoever put it there. Theirs to say, nobody else's.
+ */
+export const setLinkPrivate = mutation({
+  args: { workUnitId: v.id("workUnits"), artifactId: v.id("spectraArtifacts"), private: v.boolean() },
+  handler: async (ctx, args) => {
+    const { actor, unit, level } = await openUnit(ctx, args.workUnitId);
+    if (level !== "modify") throw new Error(LOOK_ONLY);
+    const link = unit.links.find((each) => each.artifactId === args.artifactId);
+    if (!link || (link.by ?? unit.ownerAccountId) !== actor.accountId) throw new Error("WORK_UNIT_NOT_YOURS: Only whoever put this here can change who opens it.");
+    const links = unit.links.map((each) => (each === link ? { artifactId: link.artifactId, role: link.role, ...(link.by ? { by: link.by } : {}), ...(args.private ? { private: true } : {}) } : each));
+    await ctx.db.patch(unit._id, { links, revision: unit.revision + 1 });
+    await settleItems(ctx, unit, links, actor.accountId);
+    if (!args.private) await noteChange(ctx, unit, { accountId: actor.accountId, kind: "add_links", artifactId: args.artifactId });
+    return { private: args.private };
+  },
+});
+
 /** Finished, its conversations have their day to go; taken up again, they stay. */
 const statusOf = (unit: Doc<"workUnits">, status: Doc<"workUnits">["status"]) =>
   status === unit.status ? { status } : { status, threadsEndAt: status === "completed" ? trashGoesAt(Date.now()) : undefined };
 
-function applyEdit(unit: Doc<"workUnits">, edit: Infer<typeof workUnitEdit>): Partial<Doc<"workUnits">> {
+function applyEdit(unit: Doc<"workUnits">, edit: Infer<typeof workUnitEdit>, by: Id<"accounts"> | undefined): Partial<Doc<"workUnits">> {
   switch (edit.kind) {
     case "set_title":
       return { title: line(edit.text, 120, "The title") };
@@ -447,7 +623,7 @@ function applyEdit(unit: Doc<"workUnits">, edit: Infer<typeof workUnitEdit>): Pa
       const choice = line(edit.text, 240, "The decision");
       const reason = edit.reason ? line(edit.reason, 240, "The reason") : undefined;
       const others = unit.decisions.filter((decision) => decision.choice !== choice);
-      return { decisions: [...others, { choice, ...(reason ? { reason } : {}) }].slice(-MAX_ENTRIES) };
+      return { decisions: [...others, { choice, ...(reason ? { reason } : {}), ...(by ? { by } : {}) }].slice(-MAX_ENTRIES) };
     }
     case "forget_decision":
       return { decisions: unit.decisions.filter((decision) => decision.choice !== edit.text) };
@@ -469,13 +645,7 @@ function applyEdit(unit: Doc<"workUnits">, edit: Infer<typeof workUnitEdit>): Pa
       return { links, notFor: unit.notFor?.filter((id) => !links.some((link) => link.artifactId === id)) };
     }
     case "remove_links": {
-      const gone = new Set(edit.artifactIds);
-      const without = (step: Step): Step => (step.artifactId && gone.has(step.artifactId) ? { text: step.text, ...(step.why ? { why: step.why } : {}) } : step);
-      return {
-        links: unit.links.filter((link) => !gone.has(link.artifactId)),
-        ...(unit.next ? { next: without(unit.next) } : {}),
-        ...(unit.options ? { options: unit.options.map(without) } : {}),
-      };
+      return withoutLinks(unit, new Set(edit.artifactIds));
     }
     case "set_role":
       return { links: unit.links.map((link) => (link.artifactId === edit.artifactId ? { ...link, role: edit.role } : link)) };
@@ -489,25 +659,32 @@ export const update = mutation({
     workUnitId: v.id("workUnits"),
     /** The revision an assistant read; a person changing their own work in Spectra needs none. */
     expectedRevision: v.optional(v.number()),
+    /** Spectra or another assistant does it for them: what it adds to a shared work stays the person's to share. */
+    byAi: v.optional(v.boolean()),
     edits: v.array(workUnitEdit),
     key: v.optional(v.string()),
     digest: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { actor, unit } = await ownUnit(ctx, args.workUnitId);
+    const { actor, unit: kept, owner, level } = await openUnit(ctx, args.workUnitId);
+    const unit = kept as WorkOf;
+    if (level !== "modify") throw new Error(LOOK_ONLY);
+    if (!owner && args.edits.some((edit) => edit.kind === "set_status")) throw new Error(OWNER_ONLY);
+    const byAi = args.byAi === true || args.expectedRevision !== undefined;
+    const edits = owner ? args.edits : args.edits.filter((edit) => !OWNERS.has(edit.kind));
     const linked = linkedWorks(ctx, actor);
     const before = args.key ? unit.receipts?.find((receipt) => receipt.key === args.key) : undefined;
     if (before) {
       if (before.digest !== args.digest)
         throw new Error("WORK_UNIT_KEY_REUSED: That key was already used for a different change.");
-      return { status: "saved" as const, replayed: true, revision: before.revision, changed: before.changed, unit: await readUnit(unit, linked) };
+      return { status: "saved" as const, replayed: true, revision: before.revision, changed: before.changed, unit: await readUnit(ctx, unit, linked) };
     }
     if (args.expectedRevision !== undefined && unit.revision !== args.expectedRevision)
-      return { status: "conflict" as const, replayed: false, revision: unit.revision, changed: [], unit: await readUnit(unit, linked) };
+      return { status: "conflict" as const, replayed: false, revision: unit.revision, changed: [], unit: await readUnit(ctx, unit, linked) };
     if (!args.edits.length || args.edits.length > 10) throw new Error("WORK_UNIT_INVALID: Send one to ten changes.");
     let next = unit;
-    for (const edit of args.edits)
-      next = { ...next, ...applyEdit(next, edit.kind === "add_links" ? { ...edit, links: await openableLinks(ctx, edit.links) } : edit) };
+    for (const edit of edits)
+      next = { ...next, ...applyEdit(next, edit.kind === "add_links" ? { ...edit, links: (await openableLinks(ctx, edit.links)).map((link) => ({ artifactId: link.artifactId, role: link.role, ...(owner ? {} : { by: actor.accountId }), ...(byAi && unit.sharedAt !== undefined ? { private: true } : {}) })) } : edit, unit.sharedAt === undefined ? undefined : actor.accountId) };
     const changed = (["title", "goal", "cardMessage", "next", "options", "decisions", "openQuestions", "dueDay", "dueTime", "status", "links", "notFor"] as const).filter(
       (field) => JSON.stringify(next[field]) !== JSON.stringify(unit[field]),
     );
@@ -531,8 +708,14 @@ export const update = mutation({
       // Turning down a suggestion is not working on it.
       ...(changed.some((field) => field !== "notFor") ? { updatedAt: Date.now() } : {}),
     };
-    await ctx.db.patch(unit._id, saved);
-    if (next.title !== unit.title) await renameMain(ctx, unit, next.title);
-    return { status: "saved" as const, replayed: false, revision, changed: [...changed], unit: await readUnit({ ...unit, ...saved }, linked) };
+    await ctx.db.patch(unit._id, owner ? saved : { ...saved, notFor: undefined, receipts: undefined, ...ownersOwn(await ctx.db.get(unit._id)) });
+    if (!owner && saved.receipts) await keepForPerson(ctx, unit, { receipts: saved.receipts });
+    if (unit.sharedAt !== undefined && changed.length) {
+      await settleItems(ctx, unit, next.links, actor.accountId);
+      for (const edit of edits) await noteChange(ctx, unit, { accountId: actor.accountId, byAi, kind: edit.kind, ...saidOf(edit) });
+    }
+    if (next.title !== unit.title) await renameForAll(ctx, unit, next.title);
+    if (next.status === "completed" && unit.status !== "completed") await noteFinished(ctx, unit, Date.now());
+    return { status: "saved" as const, replayed: false, revision, changed: [...changed], unit: await readUnit(ctx, { ...unit, ...saved }, linked) };
   },
 });

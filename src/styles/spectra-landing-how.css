@@ -290,6 +290,8 @@
 
 .hw-work-room { height: 100%; min-height: 0; }
 .hw-work-room .work-frame { height: 100%; }
+/* There is no chat on this page to go on with. */
+.hw-work-room .work-page-chat { display: none; }
 .hw-work-file { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * 100% / var(--open)); width: calc(100% / var(--open)); visibility: hidden; }
 .work-frame-tiles:not([data-under]) > .hw-work-file[data-open] { visibility: visible; }
 .hw-work-file[data-open] + .hw-work-file[data-open] { box-shadow: -1px 0 0 var(--border-subtle); }

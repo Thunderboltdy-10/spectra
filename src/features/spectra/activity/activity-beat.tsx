@@ -20,18 +20,40 @@ export function noteActivity(area: string) {
 }
 
 const PAGES = ["home", "library", "calendar", "school"];
+/** Coming back after this long away from the page counts as opening Spectra again. */
+const BACK_AFTER_MS = 10 * 60_000;
 /** The last beat, shared by every tab of this browser. */
 const LAST_KEY = "spectra-activity-beat";
 
 export function ActivityBeat() {
   const { isAuthenticated } = useConvexAuth();
   const beat = useMutation(api.activity.beat);
+  const opened = useMutation(api.backgroundWork.opened);
   const pathname = usePathname() ?? "";
 
   useEffect(() => {
     const page = pathname.split("/")[1] ?? "";
     if (PAGES.includes(page)) noteActivity(page);
   }, [pathname]);
+
+  // Opening Spectra wakes what rested, and runs at once what waited for them.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let left = document.visibilityState === "visible" ? 0 : Date.now();
+    let said = !left;
+    const say = () => void opened({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => undefined);
+    if (said) say();
+    const changed = () => {
+      if (document.visibilityState !== "visible") {
+        left = Date.now();
+        return;
+      }
+      if (Date.now() - left >= BACK_AFTER_MS || !said) say();
+      said = true;
+    };
+    document.addEventListener("visibilitychange", changed);
+    return () => document.removeEventListener("visibilitychange", changed);
+  }, [opened, isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) return;

@@ -37,7 +37,7 @@ describe("AI application integration", () => {
       executionId: "attempt",
       workerId: "runtime-worker",
     });
-    expect(result).toEqual({ alive: true });
+    expect(result).toEqual({ alive: true, steerWaiting: false });
   });
 
   it("keeps healthy run leases read-only while artifact progress reads run ownership", async () => {
@@ -66,7 +66,7 @@ describe("AI application integration", () => {
       }),
     ]);
 
-    expect(heartbeat).toEqual({ alive: true });
+    expect(heartbeat).toEqual({ alive: true, steerWaiting: false });
     const afterProgress = await f.t.run(async ctx => ({
       run: await ctx.db.get(f.ids.runId),
       artifact: await ctx.db.get(f.ids.artifactId),
@@ -85,7 +85,7 @@ describe("AI application integration", () => {
       runId: f.ids.runId,
       executionId: "attempt",
       workerId: "runtime-worker",
-    })).toEqual({ alive: true });
+    })).toEqual({ alive: true, steerWaiting: false });
     const renewedRun = await f.t.run(ctx => ctx.db.get(f.ids.runId));
     expect(renewedRun?.heartbeatAt).toBeGreaterThan(heartbeatAt);
     expect(renewedRun?.leaseExpiresAt).toBeGreaterThan(leaseExpiresAt);

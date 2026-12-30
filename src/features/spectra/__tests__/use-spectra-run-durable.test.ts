@@ -103,6 +103,25 @@ describe("Durable run event consumption", () => {
     expect(getSpectraRunEvents).not.toHaveBeenCalled();
   });
 
+  it("follows a run that goes on after it ended, past how the earlier try ended", async () => {
+    const going = { ...tab("running"), run: { ...tab("running").run, attemptId: "attempt#2" } };
+    const rows: SpectraRunEvent[] = [
+      { ...final(1), type: "error", payload: { type: "error", runId: "run", message: "Used up until 20:00." } },
+      { ...final(2), type: "attempt_started", payload: { type: "attempt_started", runId: "run", attempt: 2 } },
+      { ...final(3), type: "text_replace", payload: { type: "text_replace", runId: "run", content: "The Moon pulls" } },
+    ];
+    source(going, rows);
+    const onDataChanged = vi.fn();
+    const { result } = renderHook(() => useSpectraRun({ surface: "chat", threadId: "thread", onDataChanged }));
+    await settle();
+    expect(result.current.liveExchange?.content).toBe("The Moon pulls");
+    onDataChanged.mockClear();
+    rows.push(final(4));
+    await settle(5_000);
+    expect(onDataChanged).toHaveBeenCalled();
+    expect(result.current.liveExchange).toBeNull();
+  });
+
   it("clears observed progress when leaving a running conversation for a new chat", async () => {
     source(tab("running"), [{ ...final(), type: "text_replace", payload: { type: "text_replace", runId: "run", content: "Working on another conversation." } }]);
     const { result, rerender } = renderHook(({ threadId }) => useSpectraRun({ surface: "chat", threadId }),

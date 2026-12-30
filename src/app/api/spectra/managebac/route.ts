@@ -19,7 +19,7 @@ import {
   storeSchoolSecret,
 } from "@/lib/server-secrets";
 import { badRequest, ok } from "@/lib/http";
-import { withRouteErrorHandling } from "@/lib/route-handler";
+import { withRouteErrorHandling, errorWords } from "@/lib/route-handler";
 import { prepareAttachments } from "@/features/spectra/compute/files/attachment-preprocessor";
 import {
   capabilitySyncKinds,
@@ -32,7 +32,8 @@ import {
   type SchoolSyncKind,
 } from "../../../../../shared/school-sync";
 import {
-  assertPublicApiHost,
+  connectorFetch,
+  readBounded,
   bridgeArgs,
   canonicalJson,
   capabilityUrl,
@@ -997,20 +998,17 @@ async function providerFetch(
   },
 ) {
   const url = capabilityUrl(context, capability, input);
-  await assertPublicApiHost(url.origin);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20_000);
   try {
     const tokenValue =
       context.integration.authScheme === "bearer" ? `Bearer ${token}` : token;
-    const response = await fetch(url, {
-      method: "GET",
+    const response = await connectorFetch(url, {
       headers: {
         Accept: "application/json",
         [context.integration.authHeaderName]: tokenValue,
       },
       redirect: "error",
-      cache: "no-store",
       signal: controller.signal,
     });
     if (response.status === 429) {
@@ -1044,17 +1042,8 @@ async function providerFetch(
       throw new Error(
         `INTEGRATION_ROUTE_FAILED: ${capability.name} returned ${response.status}.`,
       );
-    const length = Number(response.headers.get("content-length") ?? 0);
-    if (length > 12_000_000)
-      throw new Error(
-        "INTEGRATION_RESPONSE_TOO_LARGE: Route response exceeded 12 MB.",
-      );
-    const raw = await response.text();
-    if (raw.length > 12_000_000)
-      throw new Error(
-        "INTEGRATION_RESPONSE_TOO_LARGE: Route response exceeded 12 MB.",
-      );
-    return JSON.parse(raw) as unknown;
+    const raw = await readBounded(response, 12_000_000, "INTEGRATION_RESPONSE_TOO_LARGE: Route response exceeded 12 MB.");
+    return JSON.parse(raw.toString("utf8")) as unknown;
   } finally {
     clearTimeout(timeout);
   }
@@ -1108,7 +1097,7 @@ async function signedCommit(
     } catch (error) {
       // Convex already retried the transaction, but a parallel projection may
       // still be writing. Retry its rolled-back commit, never the provider read.
-      if (attempt >= 2 || !/OptimisticConcurrencyControlFailure|Documents read from or written to.*changed while/i.test(error instanceof Error ? error.message : "")) throw error;
+      if (attempt >= 2 || !/OptimisticConcurrencyControlFailure|Documents read from or written to.*changed while/i.test(errorWords(error, ""))) throw error;
       await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
     }
   }
@@ -1269,7 +1258,7 @@ async function resolveIdentity(
     };
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "INTEGRATION_IDENTITY_FAILED";
+      errorWords(error, "INTEGRATION_IDENTITY_FAILED");
     await signedCommit(actor, {
       operation: "sync-fail",
       integrationId,
@@ -1725,9 +1714,7 @@ async function runSync(
         });
       } catch (error) {
         const message =
-          error instanceof Error
-            ? error.message
-            : "INTEGRATION_CAPABILITY_FAILED";
+          errorWords(error, "INTEGRATION_CAPABILITY_FAILED");
         // These end the whole sync. Quarantining one route for them would
         // hide a school-wide cause behind a single route, and a fault of
         // Spectra's own (a timed-out commit, a dropped connection) says
@@ -1836,7 +1823,7 @@ async function runSync(
     };
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "INTEGRATION_SYNC_FAILED";
+      errorWords(error, "INTEGRATION_SYNC_FAILED");
     const errorCode =
       message.match(/^([A-Z0-9_]+)/)?.[1] ?? "INTEGRATION_SYNC_FAILED";
     const errorSummary = message.replace(/^[A-Z0-9_]+:\s*/, "").slice(0, 500);
@@ -1918,7 +1905,7 @@ function transientFailure(error: unknown, message: string) {
 }
 
 function errorParts(error: unknown, fallback: string) {
-  const message = error instanceof Error ? error.message : fallback;
+  const message = errorWords(error, fallback);
   return {
     errorCode: message.match(/^([A-Z0-9_]+)/)?.[1] ?? fallback,
     errorSummary: message.replace(/^[A-Z0-9_]+:\s*/, "").slice(0, 500),
@@ -1941,15 +1928,12 @@ async function recheckSavedKey(actor: { schoolId: string; email?: string }) {
   if (!secret) return { outcome: "key_missing" as const };
   const url = new URL("/v2p2/students", normalizeManageBacBaseUrl(integration.baseUrl));
   if (actor.email) url.searchParams.set("q", actor.email);
-  await assertPublicApiHost(url.origin);
-  const response = await fetch(url, {
-    method: "GET",
+  const response = await connectorFetch(url, {
     headers: {
       Accept: "application/json",
       [integration.authHeaderName || "auth-token"]: integration.authScheme === "bearer" ? `Bearer ${secret.value}` : secret.value,
     },
     redirect: "error",
-    cache: "no-store",
     signal: AbortSignal.timeout(15_000),
   });
   if (response.status === 401) return { outcome: "key_refused" as const };
@@ -1969,12 +1953,9 @@ async function keyRefusedByManageBac(baseUrl: string, token: string, email?: str
   try {
     const url = new URL("/v2p2/students", normalizeManageBacBaseUrl(baseUrl));
     if (email) url.searchParams.set("q", email);
-    await assertPublicApiHost(url.origin);
-    const response = await fetch(url, {
-      method: "GET",
+    const response = await connectorFetch(url, {
       headers: { Accept: "application/json", "auth-token": token },
       redirect: "error",
-      cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
     return response.status === 401 || response.status === 403;
@@ -2076,27 +2057,6 @@ async function runStudentSync(
   return { jobs, queued: accepted };
 }
 
-/** Reads a response body, refusing more than `maximum` bytes. */
-async function readBounded(response: Response, maximum: number, code: string) {
-  const declared = Number(response.headers.get("content-length") ?? 0);
-  if (declared > maximum) throw new Error(code);
-  if (!response.body) return Buffer.alloc(0);
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maximum) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error(code);
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks);
-}
-
 /**
  * Downloads one submitted file. ManageBac lists a download path per file; it
  * answers with a redirect to short-lived storage, which is followed once,
@@ -2115,18 +2075,15 @@ async function providerFetchSchoolFileBytes(
   const url = new URL(downloadPath, `${base.toString().replace(/\/+$/, "")}/`);
   if (url.origin !== base.origin)
     throw new Error("INTEGRATION_EGRESS_BLOCKED: The file download left the ManageBac API host.");
-  await assertPublicApiHost(url.origin);
   const tooLarge = "SCHOOL_FILE_TOO_LARGE: This file is larger than Spectra keeps (50 MB).";
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60_000);
   try {
     const tokenValue =
       context.integration.authScheme === "bearer" ? `Bearer ${token}` : token;
-    let response = await fetch(url, {
-      method: "GET",
+    let response = await connectorFetch(url, {
       headers: { [context.integration.authHeaderName]: tokenValue },
       redirect: "manual",
-      cache: "no-store",
       signal: controller.signal,
     });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -2134,11 +2091,8 @@ async function providerFetchSchoolFileBytes(
       if (!location)
         throw new Error("INTEGRATION_RESOURCE_DOWNLOAD_FAILED: ManageBac's download had nowhere to go.");
       const target = new URL(location, url);
-      await assertPublicApiHost(target.origin);
-      response = await fetch(target, {
-        method: "GET",
+      response = await connectorFetch(target, {
         redirect: "error",
-        cache: "no-store",
         signal: controller.signal,
       });
     }
@@ -2416,7 +2370,7 @@ async function runOneScheduledSync(workerId: string, deadline: number, secrets: 
     };
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "INTEGRATION_SYNC_FAILED";
+      errorWords(error, "INTEGRATION_SYNC_FAILED");
     await signedCommit(claimed.actor, {
       operation: "sync-fail",
       integrationId: claimed.integrationId,

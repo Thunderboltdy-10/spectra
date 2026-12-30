@@ -3,6 +3,7 @@ import { setLiveVector } from "./artifactLiveState";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { retireRoomsForStorageMove } from "./collaboration";
+import { othersCanOpen } from "./placeMembers";
 import { defaultArtifactContent, defaultArtifactSchemaVersion, type BlueprintKey } from "./spectraShared";
 
 /** What can live on a computer. Files from Office keep their own sync, and calendars and agents run from the cloud. */
@@ -85,6 +86,9 @@ export async function whyStaysOnline(ctx: QueryCtx | MutationCtx, artifact: Doc<
     invited.some((invitation) => invitation.status === "pending" && open(invitation))
   )
     return "A shared artifact stays online so everyone can open it.";
+  // Shared by where it is: a folder, a work or a space with other people in it.
+  if (await othersCanOpen(ctx, artifact))
+    return "It is in a place shared with other people, so it stays online for them to open.";
   // Its file on a computer is written from what is kept here.
   const file = await ctx.db
     .query("workReplicas")
@@ -217,13 +221,17 @@ export async function planMove(
  * each computer remembers the move it has finished.
  */
 export async function moveSignal(ctx: QueryCtx, accountId: Id<"accounts">) {
-  const [move, awaiting] = await Promise.all([
+  const [move, awaiting, shared] = await Promise.all([
     moveOf(ctx, accountId),
     ctx.db.query("deviceWorksAwaiting").withIndex("by_account", (q) => q.eq("accountId", accountId)).first(),
+    // The newest, so one more behind another computer's still wakes this one.
+    ctx.db.query("deviceWorksShared").withIndex("by_account", (q) => q.eq("accountId", accountId)).order("desc").first(),
   ]);
   const live = move && (move.to === "cloud" || move.state !== "done") ? move : null;
   return {
     move: live ? { key: moveKey(live), to: live.to, startsAt: live.startsAt, storeId: live.storeId ?? null } : null,
     awaiting: awaiting?._id ?? null,
+    // In a shared place, and still on a computer. Older Bridges don't read it; an open Spectra sends those.
+    shared: shared?._id ?? null,
   };
 }

@@ -1,20 +1,23 @@
 "use client";
 
-import type { AgentProviderStatus, SubscriptionUsage, SubscriptionWindow } from "./use-agent-runtime";
+import { askRuntime, type AgentProviderStatus, type AgentRuntimeStatus, type SubscriptionUsage, type SubscriptionWindow } from "./use-agent-runtime";
 
 /*
- * How much of each subscription is used. Measuring starts the person's own CLI
- * and asks its maker, which takes seconds, so the last numbers are kept on this
- * device and shown at once while new ones are read behind them. Each
+ * How much of each subscription is used. The computer answers at once with the
+ * numbers it keeps and reads new ones behind; an older Spectra for desktop
+ * starts the program first, which takes seconds. Either way the last numbers
+ * are kept on this device too, and shown until newer ones come. Each
  * subscription is asked by itself: a slow one never holds up the other.
  */
 
 type Provider = "codex" | "claude";
-type Kept = { account?: string; plan?: string; usage: SubscriptionUsage; at: number };
+type Kept = { plan?: string; usage: SubscriptionUsage; at: number };
 
 /** Goes with the account's other kept things ("spectra.agent.", account-storage.ts). */
 const KEY = "spectra.agent.usage.v1";
 const FRESH_MS = 60_000;
+/** Numbers older than this are shown with their age. */
+const OLD_MS = 10 * 60_000;
 
 let kept: Partial<Record<Provider, Kept>> | null = null;
 const reading = new Map<Provider, Promise<void>>();
@@ -44,13 +47,19 @@ export const subscribeUsage = (listener: () => void) => {
 export const usageVersion = () => version;
 
 /** A window that has started over since says nothing about now. */
-const current = (window: SubscriptionWindow | undefined, now: number) => (window && (!window.resetsAt || window.resetsAt > now) ? window : undefined);
+const current = <T extends SubscriptionWindow>(window: T | undefined, now: number) => (window && (!window.resetsAt || window.resetsAt > now) ? window : undefined);
 
 /** The last numbers for this login, or nothing when they were someone else's. */
-export function keptUsage(provider: Provider, entry: Pick<AgentProviderStatus, "account" | "plan"> | undefined, now = Date.now()): SubscriptionUsage | undefined {
+export function keptUsage(provider: Provider, entry: Pick<AgentProviderStatus, "plan"> | undefined, now = Date.now()): SubscriptionUsage | undefined {
   const last = load()[provider];
-  if (!last || (entry && (entry.account !== last.account || entry.plan !== last.plan))) return undefined;
-  return { fiveHour: current(last.usage.fiveHour, now), weekly: current(last.usage.weekly, now) };
+  if (!last || (entry && entry.plan !== last.plan)) return undefined;
+  return { fiveHour: current(last.usage.fiveHour, now), weekly: current(last.usage.weekly, now), windows: last.usage.windows?.filter((window) => current(window, now)) };
+}
+
+/** When the numbers shown were said, once that is long enough ago to matter. */
+export function usageSaidAt(provider: Provider, now = Date.now()): number | undefined {
+  const at = load()[provider]?.at;
+  return at && now - at > OLD_MS ? at : undefined;
 }
 
 export const hasKeptUsage = (provider: Provider) => Boolean(load()[provider]);
@@ -62,26 +71,38 @@ export function measureUsage(provider: Provider): Promise<void> {
   if (under) return under;
   if (Date.now() - (askedAt.get(provider) ?? 0) < FRESH_MS) return Promise.resolve();
   askedAt.set(provider, Date.now());
-  const read = fetch(`/api/spectra/agent-runtime?usage=1&runtime=${provider}`, { cache: "no-store" })
-    .then((response) => (response.ok ? (response.json() as Promise<Partial<Record<Provider, AgentProviderStatus>>>) : null))
-    .catch(() => null)
-    .then((answer) => {
-      const entry = answer?.[provider];
-      if (entry?.state === "ready" && entry.usage) {
-        const next = { ...load(), [provider]: { account: entry.account, plan: entry.plan, usage: entry.usage, at: Date.now() } };
-        kept = next;
-        try {
-          window.localStorage.setItem(KEY, JSON.stringify(next));
-        } catch {
-          // Not kept on this device; shown all the same.
-        }
-      }
-      reading.delete(provider);
-      changed();
-    });
+  const take = (answer: AgentRuntimeStatus | null) => {
+    const entry = answer?.[provider];
+    if (entry?.state !== "ready" || !entry.usage) return;
+    kept = { ...load(), [provider]: { plan: entry.plan, usage: entry.usage, at: entry.usageAt ?? Date.now() } };
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify(kept));
+    } catch {
+      // Not kept on this device; shown all the same.
+    }
+    changed();
+  };
+  const read = (async () => {
+    const answer = await askRuntime({ usage: true, runtime: provider });
+    take(answer);
+    // What it kept was old: the new numbers are a moment behind.
+    if (answer?.more && answer.at) take(await askRuntime({ usage: true, runtime: provider, seen: answer.at }));
+    reading.delete(provider);
+    changed();
+  })();
   reading.set(provider, read);
   changed();
   return read;
+}
+
+/** Someone signed in or out of one of the programs: what was kept may be another account's. */
+export function dropUsage() {
+  try {
+    window.localStorage.removeItem(KEY);
+  } catch {
+    // Nothing was kept.
+  }
+  forgetUsage();
 }
 
 /** For tests, and when another account signs in on the page. */

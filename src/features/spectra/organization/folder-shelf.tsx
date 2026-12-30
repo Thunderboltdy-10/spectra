@@ -13,6 +13,10 @@ import { useSayShelfCount } from "./shelf-count";
 import { useShelfGather } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { PlaceSharing } from "../sharing/place-sharing";
+import { KeptForNow } from "../places/bring-online";
+import { PlaceHere } from "../places/place-here";
+import { OwnSharedFolder, PutByOthers } from "../places/shared-folder";
+import { useSharedFolder } from "../places/use-places";
 import { isPlaceNode, useShelfFolders, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 
@@ -49,6 +53,8 @@ export function FolderShelf({
   const children = useTreeChildren(folderId, { ...shelfSort(order), pageSize: 24, withoutThreads: true, withoutType: "folder" });
   const mark = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
+  // Theirs and shared with people: who is in it, and what the others put here.
+  const withPeople = useSharedFolder(workspaceId ? null : folderId);
   const gather = useShelfGather();
   const suggested = useSuggestionsAt(folderId, "folder", "tidy");
   const arriving = useMovingFilesHere(folderId).length;
@@ -63,7 +69,14 @@ export function FolderShelf({
     <div className="library-shelf">
       {workspaceId ? <PlaceWorks artifactIds={new Set([...work.flatMap((node) => node.sourceId ?? []), ...shared.flatMap((group) => group.works.flatMap((node) => node.sourceId ?? []))])} /> : null}
       <div className="min-w-0">
+        {workspaceId ? (
+          <div className="place-head">
+            <PlaceHere type="space" id={workspaceId} />
+            <KeptForNow type="space" id={workspaceId} />
+          </div>
+        ) : null}
         <PlaceSharing workspaceId={workspaceId} level={2} />
+        <OwnSharedFolder folder={withPeople} />
         {places.length || suggested.length ? (
           <ShelfSection foldKey="folder:folders" id="shelf-folders" title="Folders" count={places.length}>
             <FolderCards folders={places} suggested={suggested} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={gather} />
@@ -71,11 +84,12 @@ export function FolderShelf({
         ) : null}
         {groups.map((group) => (
           <ShelfSection key={group.key} foldKey={`when:${group.key}`} label={group.label} title={group.label}>
-            <ShelfNotes nodes={group.items} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onGather={gather} />
+            <ShelfNotes nodes={group.items} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={withPeople ? privateMark : sharedMark} onGather={gather} />
           </ShelfSection>
         ))}
+        <PutByOthers folder={withPeople} now={now} onOpen={onOpen} picking={picking} />
         <SharedWorkGroups groups={shared} place={name} workspaceId={workspaceId} now={now} onOpen={onOpen} picking={picking} />
-        {work.length === 0 && children.status === "Exhausted" && !sharedCount && !arriving ? (
+        {work.length === 0 && children.status === "Exhausted" && !sharedCount && !withPeople?.works.length && !arriving ? (
           <div className="class-shelf-empty">
             <p>{places.length ? `No artifacts in ${name} itself yet; it is in the folders above.` : `Nothing in ${name} yet.`}</p>
             {onCreate ? (
@@ -93,3 +107,5 @@ export function FolderShelf({
 
 /** Your own work its workspace's people can see says so; private work, the default, says nothing. */
 const sharedMark = (node: TreeNode) => (node.sharedWithWorkspace ? "Shared" : undefined);
+/** In a folder shared with people it is the other way round: only what they keep to themselves says so. */
+const privateMark = (node: TreeNode) => (node.keptPrivate ? "Only you" : undefined);

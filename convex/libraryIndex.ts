@@ -15,8 +15,10 @@ const MAX_REMOVALS = 2_000;
  * What changed in the person's Library since their device's cursor (06,
  * "Loading fast"). With no cursor, or one older than the removal markers, it
  * reads the whole Library in pages and says `reload`, so the device starts its
- * index over. The device asks this once when the Library opens; it never
- * subscribes, and the rows on screen stay live through their own queries.
+ * index over. The device asks this once when the Library opens, and the rows
+ * on screen stay live through their own queries. Only a search answered from
+ * the index subscribes, from the device's own cursor, so it reads what changed
+ * while the search is open and nothing else.
  */
 export const changesSince = query({
   args: {

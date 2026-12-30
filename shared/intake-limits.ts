@@ -11,3 +11,5 @@ export const MAX_PERSISTED_CONTENT_BYTES = 900_000;
 export const MAX_ATTACHMENT_BYTES = 25_000_000;
 /** Files one message to Spectra can carry, with the page pictures of its PDFs. */
 export const MAX_RUN_ATTACHMENTS = 24;
+/** Characters of a file's words kept with it, for the message it came with. */
+export const MAX_ATTACHMENT_WORDS = 60_000;

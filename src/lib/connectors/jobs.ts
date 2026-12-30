@@ -15,6 +15,7 @@ export type ConnectorJob =
   | { kind: "binding"; bindingId: string; generation: number; provider?: string }
   | { kind: "changes"; connectionId: string; provider?: string }
   | { kind: "channel"; connectionId: string; provider?: string }
+  | { kind: "calendarWatch"; connectionId: string; provider?: string }
   | { kind: "calendar"; connectionId: string; provider?: string; layerId?: string }
   | { kind: "taskDone"; connectionId: string; provider?: string; itemId: string; listId: string; taskId: string; done: boolean }
   | { kind: "mailSend"; envelopeId: string; connectionId: string; provider?: string }
@@ -30,7 +31,7 @@ export function parseJob(raw: string): ConnectorJob | null {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (value.kind === "binding" && typeof value.bindingId === "string" && typeof value.generation === "number")
       return value as ConnectorJob;
-    if ((value.kind === "changes" || value.kind === "channel" || value.kind === "calendar" || value.kind === "mailStore") && typeof value.connectionId === "string") return value as ConnectorJob;
+    if ((value.kind === "changes" || value.kind === "channel" || value.kind === "calendar" || value.kind === "calendarWatch" || value.kind === "mailStore") && typeof value.connectionId === "string") return value as ConnectorJob;
     if (value.kind === "mailSend" && typeof value.envelopeId === "string" && typeof value.connectionId === "string") return value as ConnectorJob;
     if (value.kind === "taskDone" && typeof value.connectionId === "string" && typeof value.listId === "string" &&
         typeof value.taskId === "string" && typeof value.done === "boolean")
@@ -74,9 +75,15 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string; messag
       // Jobs queued before Convex named the provider were Google's: only Google scanned then.
       if (job.provider === "microsoft") return (await microsoft()).scanMicrosoftChanges(job.connectionId);
       return (await google()).scanGoogleChanges(job.connectionId);
-    case "channel":
+    case "channel": {
+      // Calendars first: an account may have them on and its files off.
+      await (await import("./calendar")).watchCalendars(job.connectionId).catch((error) =>
+        console.warn("[connectors] calendars not watched", error instanceof Error ? error.message.slice(0, 200) : "FAILED"));
       if (job.provider === "microsoft") return (await microsoft()).renewMicrosoftChannel(job.connectionId);
       return (await google()).renewGoogleChannel(job.connectionId);
+    }
+    case "calendarWatch":
+      return (await import("./calendar")).watchCalendars(job.connectionId);
     case "calendar":
       return (await import("./calendar")).syncCalendars(job.connectionId, job.layerId);
     case "mailSend":

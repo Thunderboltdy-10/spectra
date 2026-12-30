@@ -808,6 +808,17 @@ const copy: Glyph = () => (
   </>
 );
 
+/** A printer: the sheet comes out of its foot. */
+const print: Glyph = () => (
+  <>
+    <path d="M6 6.5V3.25h8V6.5" />
+    <Sheet d={box(2.75, 6.5, 14.5, 7.5, 1.75)} />
+    <Paper d="M6 11.25h8v5.5H6z" />
+    <path d="M6 11.25h8v5.5H6z" />
+    <AccentFill d={box(13, 8.4, 1.8, 1.2, 0.6)} />
+  </>
+);
+
 const download: Glyph = () => (
   <>
     <Paper d="M3.25 13.25v1.5a2 2 0 0 0 2 2h9.5a2 2 0 0 0 2-2v-1.5z" />
@@ -1294,6 +1305,27 @@ const grade: Glyph = () => (
   </>
 );
 
+/** Two lines of work, one going its own way from the other. */
+const branch: Glyph = () => (
+  <>
+    <path d="M6 6.6v6.8" />
+    <path d="M14 9.4c0 2.4-2 3.1-4.2 3.3-1.9.2-3.3.6-3.7 1.4" />
+    <Paper d="M6 2.75a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8zM6 13.45a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z" opacity={0.18} />
+    <circle cx="6" cy="4.65" r="1.9" />
+    <circle cx="6" cy="15.35" r="1.9" />
+    <circle cx="14" cy="7.4" r="1.9" stroke={ACCENT} />
+  </>
+);
+
+/** GitHub's own mark, in the ink of the text beside it. */
+const github: Glyph = () => (
+  <path
+    d="M10 1.9a8.1 8.1 0 0 0-2.56 15.79c.4.07.55-.18.55-.39v-1.37c-2.25.49-2.73-1.09-2.73-1.09-.37-.94-.9-1.18-.9-1.18-.73-.5.06-.5.06-.5.81.06 1.24.84 1.24.84.72 1.23 1.9.88 2.36.67.07-.52.28-.88.51-1.08-1.8-.2-3.69-.9-3.69-4 0-.89.32-1.61.84-2.18-.09-.2-.37-1.03.08-2.14 0 0 .68-.22 2.23.83a7.7 7.7 0 0 1 4.05 0c1.55-1.05 2.23-.83 2.23-.83.44 1.11.16 1.94.08 2.14.52.57.83 1.29.83 2.18 0 3.11-1.89 3.8-3.7 4 .3.25.55.74.55 1.5v2.22c0 .22.14.47.56.39A8.1 8.1 0 0 0 10 1.9z"
+    fill="currentColor"
+    stroke="none"
+  />
+);
+
 export const GLYPHS = {
   // Artifact types
   document: page,
@@ -1382,6 +1414,7 @@ export const GLYPHS = {
   cut,
   paste,
   download,
+  print,
   edit,
   eyedropper,
   grip,
@@ -1459,6 +1492,8 @@ export const GLYPHS = {
   onedrive,
   google,
   microsoft,
+  github,
+  branch,
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;
@@ -1470,16 +1505,16 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "about", "done", "working", "clock", "shield", "help", "unlinked", "needsYou"] },
   {
     family: "Actions",
-    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "cut", "paste", "download", "edit", "eyedropper", "grip"],
+    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "cut", "paste", "download", "print", "edit", "eyedropper", "grip"],
   },
   { family: "Account", names: ["theme", "keyboard", "signOut", "analytics"] },
   {
     family: "Pages and lists",
-    names: ["arrowLeft", "arrowUp", "arrowDown", "upload", "undo", "reply", "grid", "list", "board", "layers", "zoomIn", "zoomOut", "archive", "bookmark", "checklist", "folderTree", "compare", "work", "location", "target", "ways", "pointer", "hidden", "tool", "terminal", "flask", "memory", "signIn", "personRemove", "ticket", "inbox", "globe", "mic"],
+    names: ["arrowLeft", "arrowUp", "arrowDown", "upload", "undo", "reply", "grid", "list", "board", "layers", "zoomIn", "zoomOut", "archive", "bookmark", "checklist", "folderTree", "compare", "work", "location", "target", "ways", "pointer", "hidden", "tool", "terminal", "flask", "memory", "signIn", "personRemove", "ticket", "inbox", "globe", "mic", "branch"],
   },
   { family: "Systems and states", names: ["activity", "gauge", "health", "log", "database", "server", "storage", "network", "identity", "billing", "live", "pending", "blocked", "dot"] },
   { family: "School and subjects", names: ["cas", "grade", "notebook", "atom", "calculator", "sprout"] },
   { family: "Office apps", names: ["word", "excel", "powerpoint", "onenote", "outlook"] },
   { family: "Notion and Google", names: ["notion", "googleDocs", "googleSheets", "googleSlides"] },
-  { family: "Sources", names: ["computer", "google", "microsoft", "drive", "onedrive"] },
+  { family: "Sources", names: ["computer", "google", "microsoft", "drive", "onedrive", "github"] },
 ];

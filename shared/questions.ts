@@ -79,6 +79,10 @@ export type PartAnswer = {
 /** What a run is told when the person leaves a question to it. */
 export const SKIP_QUESTION = "Skip that question and continue with reasonable defaults.";
 
+/** Yes or no to something a program on the computer would do. Leaving that open would mean no, so there is nothing to skip. */
+export const asksPermission = (input: { options?: readonly { key: string }[] }) =>
+  Boolean(input.options?.some((option) => option.key === "allow") && input.options.some((option) => option.key === "deny"));
+
 export const MAX_PARTS = 4;
 const MAX_OPTIONS: Partial<Record<QuestionKind, number>> = { choice: 6, several: 12, list: 40, order: 12, compare: 3 };
 const MAX_ITEMS = 20;
@@ -182,6 +186,17 @@ export function partsOf(input: { question: string; options?: readonly QuestionCh
   if (input.parts?.length) return [...input.parts];
   return [{ id: "q1", kind: input.options?.length ? "choice" : "text", prompt: input.question, ...(input.options?.length ? { options: [...input.options] } : {}) }];
 }
+
+/** The one option an answer picked, whether it came as a key or as the part it was asked in. */
+export const pickedKey = (answer: { choiceKey?: string; parts?: readonly PartAnswer[] } | null | undefined) =>
+  answer?.choiceKey ?? (answer?.parts?.length === 1 && answer.parts[0]!.keys?.length === 1 ? answer.parts[0]!.keys[0] : undefined);
+
+/** Whether a program on the person's computer waits for their leave, not for something it wants to know. */
+export const asksLeave = (pending: { toolName?: unknown; options?: unknown }) => pending.toolName === "computer_ask" && Array.isArray(pending.options);
+
+/** A no and nothing more: it starts nothing. `leave`: what `asksLeave` said of the question. */
+export const plainNo = (answer: { kind: string; allowed?: boolean; choiceKey?: string; text?: string; parts?: readonly PartAnswer[] }, leave: boolean) =>
+  answer.kind === "approval" ? !answer.allowed : leave && pickedKey(answer) === "deny" && !answer.text?.trim() && !answer.parts?.some((part) => part.text?.trim());
 
 /** One question with rows to pick or a box to write in: what an answer of a key or a few words covers. */
 export const isPlain = (parts: readonly QuestionPart[]) => parts.length === 1 && (parts[0]!.kind === "choice" || parts[0]!.kind === "text");

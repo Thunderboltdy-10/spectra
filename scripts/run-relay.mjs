@@ -1,5 +1,6 @@
 import { WebSocket, WebSocketServer } from "ws";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { messageLimits } from "./socket-guard.mjs";
 
 /*
  * Carries a run's live events from the worker doing the work to the page that
@@ -62,7 +63,7 @@ function refuse(socket, status) {
 export function installRunRelay(httpServer, { key, now = () => Date.now(), idleMs = IDLE_MS, windowBytes = WINDOW_BYTES, endGraceMs = END_GRACE_MS }) {
   const wss = new WebSocketServer({
     noServer: true,
-    maxPayload: MAX_FRAME_BYTES,
+    ...messageLimits(MAX_FRAME_BYTES),
     handleProtocols: (protocols) => (protocols.has(PROTOCOL) ? PROTOCOL : false),
   });
   /** @type {Map<string, { frames: string[], bytes: number, watchers: Set<WebSocket>, publisher: WebSocket | null, ended: boolean, idle: ReturnType<typeof setTimeout> | null }>} */

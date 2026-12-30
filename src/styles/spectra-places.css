@@ -1,89 +1,177 @@
-/*
- * One Spectra, arranged for where it is (layout-profile.tsx). Only arrangement
- * lives here; the rest is the app's own.
- */
+/* Folders and works shared with people (features/spectra/places): who is in
+   one, over what it holds, and what the others did in a work. */
 
-html[data-spectra-rail][data-spectra-rail="none"] {
-  --spectra-rail-width: 0px;
-}
-
-/* Beside a chat, whatever of the host's own lies over the foot is left free. */
-html[data-spectra-place="host-panel"] .spectra-sheet {
-  height: calc(100dvh - 16px - var(--host-foot, 0px));
-}
-html[data-spectra-place="host-panel"] .spectra-shell-sidebar {
-  bottom: var(--host-foot, 0px);
-}
-
-/* Finding an artifact by name or by what it is about (semantic/artifact-finder.tsx). */
-.artifact-finder {
+.place-head {
   display: flex;
-  min-height: 0;
-  max-height: min(380px, 60dvh);
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 20px -8px;
 }
-.artifact-finder-input {
-  height: 42px;
-  flex: none;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--text-ui);
-  outline: none;
+/* Only what stands in it takes room: with nobody else here, nothing does. */
+.place-here {
+  display: contents;
 }
-.artifact-finder-input::placeholder {
+.place-head:not(:has(> :not(.place-here), .place-here > *)) {
+  display: none;
+}
+.place-head-note {
+  padding-left: 8px;
   color: var(--text-tertiary);
+  font-size: var(--text-caption);
 }
-.artifact-finder-list {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: 6px;
+.place-put-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
 }
-.artifact-finder-row {
-  display: flex;
-  width: 100%;
+.place-people,
+.place-put {
+  display: inline-flex;
+  max-width: 100%;
   min-height: 34px;
   align-items: center;
-  gap: 9px;
-  padding: 6px 9px;
-  border-radius: var(--radius-control);
-  color: var(--text-primary);
-  font-size: var(--text-ui);
-  text-align: left;
-}
-.artifact-finder-row:is(:hover, [data-current]) {
-  background: var(--bg-hover);
-}
-.artifact-finder-row:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--focus-ring-color);
-}
-.artifact-finder-passage {
-  display: block;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.artifact-finder-all {
-  width: 100%;
-  margin-top: 4px;
-  padding: 7px 8px;
-  border-radius: var(--radius-md);
+  gap: 8px;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--control-radius);
   color: var(--text-secondary);
-  font-size: var(--text-caption);
-  font-weight: 550;
-  text-align: left;
+  font-size: 14px;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
-.artifact-finder-all:is(:hover, :focus-visible) {
-  background: var(--bg-hover);
+.place-people:hover,
+.place-put:hover,
+.place-people[data-state="open"],
+.place-put[data-state="open"] {
+  background: var(--bg-secondary);
   color: var(--text-primary);
 }
-.artifact-finder-quiet {
-  padding: 10px 9px;
+.place-people:focus-visible,
+.place-put:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+.place-faces {
+  display: inline-flex;
+}
+.place-faces .place-face + .place-face {
+  margin-left: -7px;
+}
+.place-face {
+  position: relative;
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: oklch(0.9 0.055 var(--face-hue));
+  box-shadow: 0 0 0 2px var(--bg-primary);
+  color: oklch(0.36 0.09 var(--face-hue));
+  font-size: 11px;
+  font-weight: 650;
+}
+.dark .place-face {
+  background: oklch(0.4 0.06 var(--face-hue));
+  color: oklch(0.93 0.04 var(--face-hue));
+}
+.place-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.place-people-list {
+  width: 288px;
+  padding: 12px;
+}
+.place-people-list ul {
+  display: grid;
+  max-height: 280px;
+  gap: 2px;
+  margin-bottom: 10px;
+  overflow-y: auto;
+}
+.place-people-list li {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.place-people-level {
   color: var(--text-tertiary);
   font-size: var(--text-caption);
+}
+
+/* What the others did in a shared work: a plain list, newest first, a dot on what is new. */
+.work-others {
+  display: grid;
+  gap: 2px;
+}
+.work-others li {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.work-others time {
+  margin-left: auto;
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.work-others-new {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--brand-primary);
+}
+.unit-card-shared {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--text-tertiary);
+  vertical-align: -1px;
+}
+.work-page-by {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.work-page-only {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.work-page-only button {
+  color: var(--brand-primary);
+  font-weight: 550;
+}
+.work-page-only button:hover {
+  text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .place-people,
+  .place-put,
+  .place-people-list li {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .place-people,
+  .place-put {
+    transition: none;
+  }
 }

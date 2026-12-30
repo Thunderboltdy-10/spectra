@@ -28,6 +28,7 @@ import { projectLegacyWorkSession } from "../work/session/session-controller";
 import { spectraBus } from "../events";
 import { artifactSeed, tabDrag } from "../panes/pane-drop";
 import { presentArtifact } from "../artifacts/presentation";
+import { sideStands } from "../panes/side-width";
 import { PANEL_MAX_WIDTH, resolveSplitOverlay } from "./split-presentation";
 
 export type StudioMode = "closed" | "split" | "tab";
@@ -260,7 +261,8 @@ export function StudioSplitShell({
   children,
 }: {
   width: number;
-  onWidthChange?: (width: number) => void;
+  /** `fitted`: the room asked for it, not the person. */
+  onWidthChange?: (width: number, fitted?: boolean) => void;
   ariaLabel: string;
   cssWidthVariable?: string;
   minWidth?: number;
@@ -279,7 +281,8 @@ export function StudioSplitShell({
   still?: boolean;
   children: ReactNode;
 }) {
-  const [inPlace] = useState(() => still ?? creationPending());
+  // It slides in once, where nothing stood: not over what it takes the place of, nor each time its tab comes forward.
+  const [inPlace, setInPlace] = useState(() => still ?? (creationPending() || sideStands()));
   const resizingRef = useRef(false);
   const rail = useBesideRail();
   const panelRef = useRef<HTMLElement | null>(null);
@@ -397,7 +400,7 @@ export function StudioSplitShell({
     if (!onWidthChange) return;
     const updateWidth = (next: number) => {
       fittedToRef.current = next;
-      onWidthChange(next);
+      onWidthChange(next, true);
     };
     function fitPanel() {
       const panel = panelRef.current;
@@ -580,6 +583,7 @@ export function StudioSplitShell({
       data-pane-drop={rail?.row ? "side" : undefined}
       data-split-overlay={overlay ? "" : undefined}
       data-in-place={inPlace ? "" : undefined}
+      onAnimationEnd={(event) => event.target === event.currentTarget && setInPlace(true)}
       className={
         overlay
           ? "spectra-studio-split-panel spectra-studio-split-panel--overlay spectra-panel-enter absolute inset-y-0 left-0 z-panel flex h-full min-w-0 overflow-hidden bg-[var(--wave-paper,var(--bg-primary))]"

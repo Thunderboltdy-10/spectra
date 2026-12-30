@@ -2,7 +2,8 @@ import { burstCanvas, BURST_SECONDS } from "./burst";
 
 /*
  * A work being finished: its papers fly to its sleeve and drop in, the flap
- * folds over, the seal is pressed on it and light and paper go out from it.
+ * folds over, the seal is set on it, and a ring of light and a few slips of
+ * paper go out from it. One thing after another, never two at once.
  * It plays on any sleeve that has a WorkFlap and reads `--tuck`, `--fold` and
  * `--seal`; the page may scroll under it while it does.
  */
@@ -50,11 +51,11 @@ export function liftOff(flights: readonly Flight[], into: HTMLElement) {
   const at = (index: number, now: number): Pose => {
     const flight = flights[index]!;
     const seconds = (now - began) / 1000;
-    const k = glide(clamp((seconds - index * 0.035) / 0.7));
+    const k = glide(clamp((seconds - index * 0.05) / 0.95));
     const to = waitingAt(index, seconds);
     return {
       x: mix(flight.left + flight.width / 2, to.x, k),
-      y: mix(flight.top + flight.height / 2, to.y, k) - Math.sin(k * Math.PI) * 40,
+      y: mix(flight.top + flight.height / 2, to.y, k) - Math.sin(k * Math.PI) * 26,
       s: mix(1, to.s, k),
       r: to.r * k,
     };
@@ -77,7 +78,7 @@ export function liftOff(flights: readonly Flight[], into: HTMLElement) {
     at,
     place,
     /** Seconds until all of them are up. */
-    rising: () => Math.max(0, 0.72 + count * 0.035 - (performance.now() - began) / 1000),
+    rising: () => Math.max(0, 0.98 + count * 0.05 - (performance.now() - began) / 1000),
     hold: () => cancelAnimationFrame(raf),
     size: (index: number) => flights[index]!,
     leave(fade = false) {
@@ -112,11 +113,11 @@ export function finishSleeve(sleeve: HTMLElement, { into, mouth, colours, papers
   const set = (name: string, value: number) => sleeve.style.setProperty(name, value.toFixed(4));
   const count = papers?.count ?? 0;
   const lead = papers?.rising() ?? 0;
-  const dives = 0.62;
-  const apart = Math.min(0.11, 0.5 / Math.max(1, count));
+  const dives = 0.9;
+  const apart = Math.min(0.18, 0.9 / Math.max(1, count));
   // Everything after the papers is timed from when the last is in.
   const shut = lead + (count ? dives + apart * (count - 1) - 0.1 : 0.12);
-  const pressed = shut + 0.92;
+  const pressed = shut + 1.55;
   let raf = 0;
   let began = 0;
   let sealed = false;
@@ -162,30 +163,29 @@ export function finishSleeve(sleeve: HTMLElement, { into, mouth, colours, papers
       const drop = Math.pow(clamp((k - 0.6) / 0.4), 2);
       const pose = {
         x: mix(wait.x, over.x, along),
-        y: mix(wait.y, over.y, along) - Math.sin(along * Math.PI) * 60 + drop * (height * s + 52),
+        y: mix(wait.y, over.y, along) - Math.sin(along * Math.PI) * 34 + drop * (height * s + 52),
         s: mix(wait.s, s, along),
-        r: mix(wait.r, 0, along) + Math.sin(along * Math.PI) * (index % 2 ? 9 : -9),
+        r: mix(wait.r, 0, along) + Math.sin(along * Math.PI) * (index % 2 ? 4 : -4),
       };
       const below = pose.y + (height * pose.s) / 2 - (box.top + mouth);
       papers!.place(index, pose, drop > 0 ? clamp(below, 0, height * pose.s + 40) : 0);
       gulp += Math.sin(Math.PI * seg(t, from + dives - 0.05, from + dives + 0.2));
     }
 
-    set("--tuck", glide(seg(t, shut - 0.24, shut + 0.16)));
-    const fold = glide(seg(t, shut + 0.08, shut + 0.74));
+    set("--tuck", glide(seg(t, shut - 0.3, shut + 0.3)));
+    const fold = glide(seg(t, shut + 0.16, shut + 1.12));
     set("--fold", fold);
     // Behind the sleeve on its way up, over the front once it comes down.
     if (flap) flap.style.zIndex = fold > 0.62 ? "4" : "0";
-    set("--seal", Math.pow(seg(t, pressed - 0.16, pressed), 2));
-    set("--shine", seg(t, pressed + 0.22, pressed + 1));
+    set("--seal", glide(seg(t, pressed - 0.42, pressed)));
+    set("--shine", seg(t, pressed + 0.7, pressed + 1.9));
 
-    // It dips as things go in, is held up for the seal, gives under it and rocks until it is still.
-    const lift = glide(seg(t, shut, pressed - 0.2)) * (1 - glide(seg(t, pressed + 0.5, pressed + 1.2)));
+    // It dips a little as things go in, is held up for the seal, gives under it and settles.
+    const lift = glide(seg(t, shut, pressed - 0.3)) * (1 - glide(seg(t, pressed + 0.1, pressed + 1.3)));
     const after = t - pressed;
-    const hit = after > 0 ? Math.exp(-after * 5.2) : 0;
-    const rock = after > 0 ? Math.exp(-after * 2.6) * Math.sin(after * 11) : 0;
-    const scale = 1 + (0.045 * lift - 0.075 * hit * Math.cos(after * 16) - 0.014 * Math.min(1.6, gulp)) * weight;
-    sleeve.style.transform = `perspective(1100px) translateY(${((-9 * lift + 5 * gulp) * weight).toFixed(2)}px) rotateX(${((7 * lift + rock * 7) * weight).toFixed(2)}deg) rotateY(${(rock * 11 * weight).toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+    const give = after > 0 ? Math.sin(Math.PI * clamp(after / 0.5)) : 0;
+    const scale = 1 + (0.02 * lift - 0.012 * give - 0.006 * Math.min(1.6, gulp)) * weight;
+    sleeve.style.transform = `perspective(1100px) translateY(${((-6 * lift + 2.5 * gulp + 2 * give) * weight).toFixed(2)}px) rotateX(${(4 * lift * weight).toFixed(2)}deg) scale(${scale.toFixed(4)})`;
 
     if (after > 0) {
       if (!sealed) {

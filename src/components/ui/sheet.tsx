@@ -8,13 +8,21 @@ import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { LAYER_CLASS, type SpectraLayer } from "./layers";
 import { HostLayer, useFocusReturn } from "./layer-context";
+import { HAND_CONTENT, HandOpenProvider, useHandOpen, useOpenedByHand } from "./hand-open";
 
 /**
  * Spectra's edge panel for content that must remain reachable when an inline
  * rail no longer fits. It shares Dialog's focus trap, Escape behavior, overlay,
  * accessible close control, and named layer contract.
  */
-const Sheet = DialogPrimitive.Root;
+function Sheet({ children, modal, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const { byHand, ...state } = useHandOpen(props);
+  return (
+    <DialogPrimitive.Root modal={byHand ? false : modal} {...state}>
+      <HandOpenProvider value={byHand}>{children}</HandOpenProvider>
+    </DialogPrimitive.Root>
+  );
+}
 const SheetTrigger = DialogPrimitive.Trigger;
 const SheetClose = DialogPrimitive.Close;
 
@@ -36,6 +44,7 @@ const SheetContent = React.forwardRef<
     ref,
   ) => {
     const focusReturn = useFocusReturn(onOpenAutoFocus, onCloseAutoFocus);
+    const byHand = useOpenedByHand();
     return (
       <DialogPrimitive.Portal container={layerContainer()}>
         <DialogPrimitive.Overlay
@@ -51,11 +60,12 @@ const SheetContent = React.forwardRef<
             LAYER_CLASS[layer],
             className,
           )}
-          aria-modal="true"
+          aria-modal={byHand ? undefined : "true"}
           {...props}
           {...focusReturn}
+          {...(byHand ? HAND_CONTENT : {})}
         >
-          <IslandMark kind="inert" />
+          {byHand ? null : <IslandMark kind="inert" />}
           <HostLayer layer={layer}>{children}</HostLayer>
           <DialogPrimitive.Close
             aria-label="Close panel"

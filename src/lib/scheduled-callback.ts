@@ -2,6 +2,7 @@ import "server-only";
 import { createClerkClient } from "@clerk/backend";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { withWorkerConvexToken } from "@/lib/convex-worker-context";
+import { LOOKING_TEMPLATE, looksOnly } from "../../shared/looking-only";
 
 /*
  * Work Convex schedules and Next runs: the callback is signed with a key
@@ -95,10 +96,30 @@ export async function asOwner<T>(actorClerkId: string, task: () => Promise<T>, {
 /** As the person who connected an assistant. The connection holds until they end it, signed in to Spectra or not; the caller checks its grant. */
 export const asConnected = <T>(actorClerkId: string, task: () => Promise<T>) => asOwner(actorClerkId, task, { signIn: true });
 
-/** The person's own live-data token, for Spectra open inside an assistant. Short, so ending the connection ends it. */
-export function liveDataToken(actorClerkId: string, seconds: number) {
+const looksOnlyToken = (token: string) => {
+  try {
+    return looksOnly(JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as object);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The person's own live-data token, for Spectra open inside an assistant. Short, so ending the connection ends it.
+ * With `looking`, one that may only read (shared/looking-only.ts). It comes from a Clerk template of its own
+ * (scripts/ops/clerk-read-template.mjs), and without that template there is none rather than one that may do more.
+ */
+export async function liveDataToken(actorClerkId: string, seconds: number, { looking = false }: { looking?: boolean } = {}) {
   const clerk = clerkClient();
-  return mintFor(clerk, actorClerkId, (sessionId) => clerk.sessions.getToken(sessionId, "convex", seconds), true);
+  const mint = (template: string) => mintFor(clerk, actorClerkId, (sessionId) => clerk.sessions.getToken(sessionId, template, seconds), true);
+  if (!looking) return mint("convex");
+  const token = await mint(LOOKING_TEMPLATE).catch((error: unknown) => {
+    if (/no active session/.test(String(error))) throw error;
+    console.error("[assistants] no token that only reads", String(error).slice(0, 200));
+    return "";
+  });
+  if (!looksOnlyToken(token)) throw new Error("ASSISTANT_NOT_AVAILABLE: Spectra can't open here with a connection that only reads. Open Spectra itself, or connect again and allow changes.");
+  return token;
 }
 
 /** The person's own sign-in for one of our routes. It stays on this server. */

@@ -16,10 +16,12 @@
 import { useSyncExternalStore } from "react";
 import { spectraBus } from "../events";
 import type { FollowRoute } from "./follow-navigation";
-import { expectLanding } from "../anchors/open-anchor";
+import { expectLanding, setQuietLandings } from "../anchors/open-anchor";
 import type { WorkRegion } from "../anchors/locate";
 import { isRunPerforming } from "./performance-stage";
-import { committedPerformancesFor } from "./committed-performances";
+import { committedPerformancesFor, setWatchedRun } from "./committed-performances";
+import { isWriting } from "../hand/drafts";
+import { __resetLines, clearLine, isInLine, isShowing, pageNow, takeTurn, type TurnContext } from "../hand/line";
 
 export type AiLocation = {
   actorId?: string;
@@ -79,17 +81,13 @@ export function setWalkToWork(walk: typeof walkToWork): void {
   walkToWork = walk;
 }
 
-/** Whether Spectra's cursor is still pressing its way through the app's pages. Set by the app shell. */
-let handIsBusy: (actorId: string) => boolean = () => false;
-export function setHandIsBusy(busy: typeof handIsBusy | null): void {
-  handIsBusy = busy ?? (() => false);
-}
-
 function emit(): void {
   emitVisible();
 }
 
-function dispatchOpen(artifactId: string, region?: WorkRegion): void {
+setQuietLandings((workId) => isFollowingAi() && location?.artifactId === workId);
+
+function dispatchOpen(artifactId: string, region?: WorkRegion, direct = false): void {
   if (
     lastDispatchedArtifactId === artifactId &&
     Date.now() - programmaticOpenAt < PROGRAMMATIC_OPEN_MS
@@ -105,7 +103,7 @@ function dispatchOpen(artifactId: string, region?: WorkRegion): void {
     void spectraBus.command("work.open", { workId: artifactId, surface: "panel", ...(region ? { region } : {}) });
   };
   const actor = followedActorId;
-  if (!walkToWork || !actor) return open();
+  if (!walkToWork || !actor || direct) return open();
   void walkToWork(actor, artifactId).then(() => {
     if (following && followedActorId === actor && lastDispatchedArtifactId === artifactId) open();
   });
@@ -122,7 +120,7 @@ function dispatchSurface(location: AiSurfaceLocation): void {
 /** Where the AI is now: the last place it was, never one it passed on the way. */
 function dispatchLatest(work: AiLocation | null | undefined, surface: AiSurfaceLocation | null | undefined): void {
   if (surface && (!work || surface.updatedAt > work.updatedAt)) dispatchSurface(surface);
-  else if (work?.artifactId) dispatchOpen(work.artifactId);
+  else if (work?.artifactId) inTurn(followedActorId ?? undefined, `artifact:${work.artifactId}`, () => dispatchOpen(work.artifactId));
 }
 
 function visibleLocation(): AiLocation | null {
@@ -136,6 +134,7 @@ function visibleSurface(): AiSurfaceLocation | null {
 }
 
 function emitVisible(): void {
+  setWatchedRun(following ? followedActorId : null);
   snapshot = {
     following,
     followedActorId,
@@ -146,94 +145,72 @@ function emitVisible(): void {
   for (const listener of listeners) listener();
 }
 
-/** The most recently published attributed actor, if any. */
+/** Tasks that are over. Watching, asked for before a new task has a name, is never about one of these. */
+const ended = new Set<string>();
+const ENDED_KEPT = 60;
+export const hasEnded = (actorId: string | null | undefined): boolean => Boolean(actorId && ended.has(actorId));
+
+/** The most recently published attributed actor that is still at work, if any. */
 export function pickFollowAiActorId(): string | null {
   if (followedActorId) return followedActorId;
   let best: { id: string; at: number } | null = null;
   for (const [id, loc] of locationsByActor) {
+    if (ended.has(id)) continue;
     if (!best || loc.updatedAt >= best.at) best = { id, at: loc.updatedAt };
   }
   for (const [id, loc] of surfacesByActor) {
+    if (ended.has(id)) continue;
     if (!best || loc.updatedAt >= best.at) best = { id, at: loc.updatedAt };
   }
-  return best?.id ?? location?.actorId ?? surfaceLocation?.actorId ?? null;
+  return best?.id ?? [location?.actorId, surfaceLocation?.actorId].find((id) => id && !ended.has(id)) ?? null;
 }
 
 /*
- * A followed view shows the AI's work in the order it did it. The server is
- * usually ahead of the hand on screen: the edit is committed while its
- * performance still plays here. A move elsewhere waits until that
- * performance ends, then the held moves play back in order, at their own
- * spacing, so the view never leaves a sentence half written and never lands
- * on work that was finished out of sight.
+ * Someone watching sees the work in the order it was done, one thing at a
+ * time (hand/line.ts). The server is usually ahead: the edit is saved while it
+ * is still being written on screen. So going to an artifact is a turn that
+ * lasts until what Spectra did there has been seen.
  */
-type HeldMove = { artifactId?: string; at: number; byHand?: boolean; apply: () => void };
-const held: HeldMove[] = [];
-let heldTimer: ReturnType<typeof setTimeout> | undefined;
-let heldSince = 0;
-const HOLD_POLL_MS = 140;
-/** The longest a view waits for something it opened to start being written. */
+const LOOK_MS = 80;
+/** Nothing more happens there for this long before the view goes on. */
+const QUIET_MS = 480;
+/** Something it opened may take this long to be on screen. */
 const OPENING_MS = 10_000;
-/** The longest a view trails the run; past it the view catches up anyway. */
-const MAX_HOLD_MS = 15_000;
-/** Held moves replay at the AI's own spacing, within these bounds. */
-const REPLAY_GAP_MS = { min: 260, max: 1_400 };
+/** The longest one artifact holds the view. */
+const WORK_MS = 120_000;
 
-function handStillPlaying(): boolean {
-  return Boolean(following && followedActorId && (isRunPerforming(followedActorId) || openingToPlay()));
-}
+const isOpen = (artifactId: string) => typeof document !== "undefined" && Boolean(document.querySelector(`.spectra-artifact-studio[data-artifact-id="${artifactId.replace(/["\\]/g, "\\$&")}"]`));
 
-/** Its cursor still has presses on the app's pages to show. */
-const pressing = () => Boolean(followedActorId && handIsBusy(followedActorId));
-
-/** What the view was just taken to is still opening, and will then be written on screen. */
-function openingToPlay(): boolean {
-  return Boolean(lastDispatchedArtifactId && Date.now() - programmaticOpenAt < OPENING_MS && committedPerformancesFor(lastDispatchedArtifactId).length);
-}
-
-/** Apply a followed move now, or once the hand on screen has finished. */
-function inTurn(actorId: string | undefined, move: HeldMove): void {
-  // Its cursor asks for the page of its next press itself: that one goes before what waits for the cursor.
-  const waits = handStillPlaying() || (move.byHand ? held.some((entry) => entry.byHand) : held.length > 0 || pressing());
-  if (!shouldAnnounce(actorId) || !waits) {
-    move.apply();
-    return;
+/** Until all that Spectra wrote in an artifact has been shown there. */
+export async function untilWritten(actorId: string, artifactId: string, turn: TurnContext): Promise<void> {
+  const from = Date.now();
+  let quiet = 0;
+  while (following && followedActorId === actorId && !turn.over()) {
+    const now = Date.now();
+    const waiting = committedPerformancesFor(artifactId).length > 0 || isWriting(artifactId);
+    const busy = isRunPerforming(actorId) || (waiting && (now - from < OPENING_MS || isOpen(artifactId)));
+    if (busy) quiet = 0;
+    else quiet ||= now;
+    if (quiet && now - quiet >= QUIET_MS) return;
+    await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
   }
-  if (!held.length) heldSince = Date.now();
-  if (move.byHand) held.splice(held.filter((entry) => entry.byHand).length, 0, move);
-  else held.push(move);
-  pumpHeld();
 }
 
-function pumpHeld(delay = HOLD_POLL_MS): void {
-  if (heldTimer !== undefined) return;
-  heldTimer = setTimeout(() => {
-    heldTimer = undefined;
-    if (!held.length) return;
-    // Not following any more: bring the record up to date without moving.
-    if (!following) {
-      for (const move of held.splice(0)) move.apply();
-      return;
-    }
-    if ((handStillPlaying() || (!held[0]!.byHand && pressing())) && Date.now() - heldSince < MAX_HOLD_MS) return pumpHeld();
-    // The AI came back to the work on screen from other works: those are
-    // finished, so the view stays. Its moves to other places still play, and so
-    // does a work it wrote that nobody has seen being written yet.
-    const shown = location?.artifactId;
-    const back = shown ? held.findLastIndex((entry) => entry.artifactId === shown) : -1;
-    if (back > 0 && held.slice(0, back).every((entry) => entry.artifactId && (entry.artifactId === shown || !committedPerformancesFor(entry.artifactId).length))) held.splice(0, back);
-    const move = held.shift()!;
-    const gap = held[0] ? Math.min(REPLAY_GAP_MS.max, Math.max(REPLAY_GAP_MS.min, held[0].at - move.at)) : 0;
-    move.apply();
-    heldSince = Date.now();
-    if (held.length) pumpHeld(gap);
-  }, delay);
-}
-
-function dropHeld(): void {
-  held.length = 0;
-  if (heldTimer !== undefined) clearTimeout(heldTimer);
-  heldTimer = undefined;
+/** Goes to a place now, or once what comes before it has been shown. */
+function inTurn(actorId: string | undefined, page: string, go: () => void): void {
+  if (!actorId || !shouldAnnounce(actorId) || pageNow(actorId) === page) return go();
+  const artifactId = page.startsWith("artifact:") ? page.slice("artifact:".length) : null;
+  // It is on its way there already, and will show all there is.
+  if (artifactId && isInLine(actorId, page)) return;
+  takeTurn(actorId, {
+    page,
+    ...(artifactId ? { limitMs: WORK_MS } : {}),
+    run: async (turn) => {
+      go();
+      if (artifactId) await untilWritten(actorId, artifactId, turn);
+    },
+    dropped: go,
+  });
 }
 
 function shouldAnnounce(actorId?: string): boolean {
@@ -262,8 +239,7 @@ export function setFollowingAi(next: boolean): void {
   following = next;
   leftActorId = null;
   if (!next) {
-    for (const move of held.splice(0)) move.apply();
-    dropHeld();
+    if (followedActorId) clearLine(followedActorId);
     followedActorId = null;
     lastDispatchedArtifactId = null;
     lastDispatchedSurfaceKey = null;
@@ -273,10 +249,10 @@ export function setFollowingAi(next: boolean): void {
     lastDispatchedSurfaceKey = null;
     const actorLocation = followedActorId
       ? (locationsByActor.get(followedActorId) ?? null)
-      : location;
+      : hasEnded(location?.actorId) ? null : location;
     const actorSurface = followedActorId
       ? (surfacesByActor.get(followedActorId) ?? null)
-      : surfaceLocation;
+      : hasEnded(surfaceLocation?.actorId) ? null : surfaceLocation;
     dispatchLatest(actorLocation, actorSurface);
   }
   emit();
@@ -298,6 +274,8 @@ export function followAiActor(actorId: string | null): void {
   const actorSurface = surfacesByActor.get(normalized);
   dispatchLatest(actorLocation, actorSurface);
   emit();
+  // Pressed as it ended: what is left of it is seen, and then the page is theirs.
+  if (ended.has(normalized)) endFollowedRun(normalized);
 }
 
 /** How long the work stays watched after the followed run ends, so its last change is seen landing. */
@@ -305,20 +283,29 @@ const SETTLE_MS = 1600;
 
 /** A followed run that ended hands the view back; the user stays where it brought them. */
 export function endFollowedRun(runId: string): void {
+  ended.add(runId);
+  if (ended.size > ENDED_KEPT) ended.delete(ended.values().next().value!);
   if (leftActorId === runId) {
     leftActorId = null;
     emit();
   }
-  if (!following || followedActorId !== runId) return;
+  // Watched from before it had a name, and it did nothing that would have given it one.
+  const nameless = followedActorId === null;
+  const isIt = () => following && (followedActorId === runId || (nameless && followedActorId === null));
+  if (!isIt()) return;
+  let quietFrom = Date.now();
   const finish = () => {
-    if (!following || followedActorId !== runId) return;
-    // What it made last may still have to be opened, and then written on screen.
-    if (handStillPlaying() || held.length || handIsBusy(runId)) window.setTimeout(finish, 250);
-    else setFollowingAi(false);
+    if (!isIt()) return;
+    // What it made last may still have to be opened, and then written on screen. Once it is, there is a moment to see all of it.
+    if (isRunPerforming(runId) || isShowing(runId)) quietFrom = Date.now();
+    if (Date.now() - quietFrom >= SETTLE_MS) setFollowingAi(false);
+    else window.setTimeout(finish, 250);
   };
 
   window.setTimeout(finish, SETTLE_MS);
 }
+
+export const getFollowAi = (): Readonly<FollowSnapshot> => snapshot;
 
 export function getFollowedAiActorId(): string | null {
   return followedActorId;
@@ -330,18 +317,16 @@ export function noteAiSurface(update: Omit<AiSurfaceLocation, "updatedAt">, byHa
   const unchanged = surfaceLocation?.route === next.route && surfaceLocation?.target === next.target && surfaceLocation?.highlight === next.highlight && surfaceLocation?.at === next.at && surfaceLocation?.note === next.note && surfaceLocation?.actorId === next.actorId;
   if (unchanged) return;
   lockActorIfNeeded(next.actorId);
-  inTurn(next.actorId, {
-    at: next.updatedAt,
-    byHand,
-    apply: () => {
-      // A replayed move is news now: what it names is happening on screen.
-      const shown = { ...next, updatedAt: Math.max(next.updatedAt, Date.now()) };
-      surfaceLocation = shown;
-      if (shown.actorId) surfacesByActor.set(shown.actorId, shown);
-      if (shouldAnnounce(shown.actorId)) dispatchSurface(shown);
-      emit();
-    },
-  });
+  const apply = () => {
+    // A move shown later is news then: what it names is happening on screen.
+    const shown = { ...next, updatedAt: Math.max(next.updatedAt, Date.now()) };
+    surfaceLocation = shown;
+    if (shown.actorId) surfacesByActor.set(shown.actorId, shown);
+    if (shouldAnnounce(shown.actorId)) dispatchSurface(shown);
+    emit();
+  };
+  if (byHand) apply();
+  else inTurn(next.actorId, next.route, apply);
 }
 
 export function getAiSurfaceLocation(): AiSurfaceLocation | null {
@@ -353,8 +338,7 @@ export function disengageFollowAi(): void {
   if (!following) return;
   following = false;
   leftActorId = followedActorId;
-  for (const move of held.splice(0)) move.apply();
-  dropHeld();
+  if (followedActorId) clearLine(followedActorId);
   followedActorId = null;
   emit();
 }
@@ -381,20 +365,24 @@ export function noteAiLocation(update: {
   refineOnly?: boolean;
   /** Spectra's cursor asks for it, to press something there. */
   byHand?: boolean;
+  /** Just made in front of them: it opens by itself. */
+  direct?: boolean;
 }): void {
   if (!update.artifactId) return;
   if (update.refineOnly && location && location.actorId === update.actorId && location.artifactId !== update.artifactId) return;
   // The studio on screen refines where the hand is in it; that never waits.
-  if (update.refineOnly || (!held.length && location?.artifactId === update.artifactId)) {
+  if (update.refineOnly || update.byHand) {
     applyAiLocation(update);
     return;
   }
   lockActorIfNeeded(update.actorId);
-  inTurn(update.actorId, { artifactId: update.artifactId, at: Date.now(), byHand: update.byHand, apply: () => applyAiLocation(update) });
+  inTurn(update.actorId, `artifact:${update.artifactId}`, () => applyAiLocation(update));
 }
 
 function applyAiLocation(update: Parameters<typeof noteAiLocation>[0]): void {
-  const sameArtifact = location?.artifactId === update.artifactId;
+  // Several tasks may be going: what one did last is not where another is.
+  const before = update.actorId ? (locationsByActor.get(update.actorId) ?? null) : location;
+  const sameArtifact = before?.artifactId === update.artifactId;
   // A coarse publisher (the run feed) names only the artifact; never let it
   // overwrite a precise path and note reported by the open studio.
   const nextLocation: AiLocation = {
@@ -402,26 +390,26 @@ function applyAiLocation(update: Parameters<typeof noteAiLocation>[0]): void {
     artifactId: update.artifactId,
     ...(update.path !== undefined || !sameArtifact
       ? { path: update.path }
-      : location?.path !== undefined
-        ? { path: location.path }
+      : before?.path !== undefined
+        ? { path: before.path }
         : {}),
     // A bare act from the open editor ("Focused", "Done") says less than the step it is part of.
-    ...((update.note !== undefined && !(sameArtifact && location?.note && !update.note.includes(" "))) || !sameArtifact
+    ...((update.note !== undefined && !(sameArtifact && before?.note && !update.note.includes(" "))) || !sameArtifact
       ? { note: update.note }
-      : location?.note !== undefined
-        ? { note: location.note }
+      : before?.note !== undefined
+        ? { note: before.note }
         : {}),
     updatedAt: Date.now(),
   };
   // The same work as last time, but a page came in between or the person has only now begun to watch: the view goes to it.
   const cameBack = sameArtifact && !update.refineOnly && lastDispatchedArtifactId !== update.artifactId && shouldAnnounce(update.actorId);
-  const samePath = location?.path === nextLocation.path;
-  const sameNote = location?.note === nextLocation.note;
+  const samePath = before?.path === nextLocation.path;
+  const sameNote = before?.note === nextLocation.note;
   // A live interaction frame is often reconstructed from awareness on every
   // beat. Publishing the same semantic location must be a no-op; otherwise the
   // store re-renders ArtifactStudioEditor, which republishes the location, and
   // React correctly stops the resulting external-store feedback loop.
-  if (sameArtifact && !cameBack && samePath && sameNote && location?.actorId === nextLocation.actorId) {
+  if (sameArtifact && !cameBack && samePath && sameNote && before?.actorId === nextLocation.actorId) {
     // Already there: a followed view still moves to the place asked for.
     if (update.region && shouldAnnounce(update.actorId)) expectLanding(update.artifactId, update.region);
     return;
@@ -430,7 +418,7 @@ function applyAiLocation(update: Parameters<typeof noteAiLocation>[0]): void {
   if (update.actorId) locationsByActor.set(update.actorId, nextLocation);
   lockActorIfNeeded(update.actorId);
   if (shouldAnnounce(update.actorId)) {
-    if (!sameArtifact || cameBack) dispatchOpen(update.artifactId, update.region);
+    if (!sameArtifact || cameBack) dispatchOpen(update.artifactId, update.region, update.direct);
     else expectLanding(update.artifactId, update.region);
   }
   emit();
@@ -496,14 +484,14 @@ export function __resetFollowAi(): void {
   following = false;
   leftActorId = null;
   walkToWork = null;
-  handIsBusy = () => false;
   followedActorId = null;
   location = null;
   surfaceLocation = null;
   lastDispatchedArtifactId = null;
   lastDispatchedSurfaceKey = null;
   programmaticOpenAt = 0;
-  dropHeld();
+  ended.clear();
+  __resetLines();
   locationsByActor.clear();
   surfacesByActor.clear();
   listeners.clear();

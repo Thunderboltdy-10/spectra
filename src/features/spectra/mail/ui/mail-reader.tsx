@@ -8,9 +8,11 @@ import { IconButton } from "@/components/ui/icon-button";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
+import type { Id } from "../../../../../convex/_generated/dataModel";
 import type { MailboxWire } from "../../../../../convex/mail";
 import { calendarPost } from "../../calendar/data/calendar-post";
 import { spectraBus } from "../../events";
+import { openOutsideFile, shownType } from "../../files/open-outside-file";
 import { handOffToLibrary } from "../../workbench/library-handoff";
 import { cleanEmail, emailDocument, fitEmailToTheme, themeLook, type EmailLook } from "../clean-email";
 import { findWhen } from "../find-when";
@@ -32,6 +34,7 @@ import { ProviderMark, boxName } from "./provider-mark";
  * address and goes to another is marked.
  */
 
+export type ReadyReply = { id: Id<"mailReplies">; messageId: string; text: string; missing?: string };
 export type ReaderAction = "reply" | "replyAll" | "forward" | "archive" | "delete" | "unread" | "star" | "junk" | "restore";
 
 export const sizeWords = (bytes: number) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -61,6 +64,9 @@ export function MailReader({
   onAction,
   onMove,
   onRead,
+  ready,
+  onUseReply,
+  onDropReply,
 }: {
   summary: MailSummary;
   box: MailboxWire | undefined;
@@ -71,6 +77,10 @@ export function MailReader({
   onAction: (action: ReaderAction, message: MailMessage) => void;
   onMove: (message: MailMessage, to: MoveTarget, name: string) => void;
   onRead: (id: string) => void;
+  /** An answer Spectra wrote while they were away. */
+  ready?: ReadyReply;
+  onUseReply: (reply: ReadyReply, message: MailMessage) => void;
+  onDropReply: (reply: ReadyReply) => void;
 }) {
   const router = useRouter();
   const [message, setMessage] = useState<MailMessage | null>(null);
@@ -352,6 +362,26 @@ export function MailReader({
 
           {later.length ? <Thread entries={later} /> : null}
 
+          {ready ? (
+            <section className="mail-ready" aria-label="Reply ready">
+              <header>
+                <Icon name="reply" size={15} />
+                <b>Reply ready</b>
+                <span>Written by Spectra. Nothing is sent until you send it.</span>
+              </header>
+              <p>{ready.text}</p>
+              {ready.missing ? <span className="mail-ready-missing">To fill in: {ready.missing}</span> : null}
+              <footer>
+                <Button variant="primary" disabled={!message} onClick={() => message && onUseReply(ready, message)}>
+                  Open reply
+                </Button>
+                <Button variant="ghost" onClick={() => onDropReply(ready)}>
+                  Not needed
+                </Button>
+              </footer>
+            </section>
+          ) : null}
+
           <div className="mail-answer">
             <Button variant="secondary" disabled={!message} onClick={() => message && onAction("reply", message)}>
               <Icon name="reply" size={15} />
@@ -477,11 +507,7 @@ function Attachments({ message }: { message: MailMessage }) {
       else if (what === "library") {
         handOffToLibrary(new File([blob], file.name, { type: file.type || blob.type }));
         toast.success(`Adding ${file.name} to your Library`);
-      } else {
-        const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: file.type }));
-        window.open(url, "_blank", "noopener,noreferrer");
-        window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
-      }
+      } else if (!openOutsideFile(blob, file.type)) downloadDocumentBlob(file.name, blob);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "That file didn't download.");
     } finally {
@@ -513,7 +539,7 @@ function Attachments({ message }: { message: MailMessage }) {
             key={file.id}
             file={file}
             busy={busy?.endsWith(`:${file.id}`) ?? false}
-            preview={file.type.startsWith("image/") && file.size < 6_000_000 ? () => fetchFile(file) : null}
+            preview={file.type.startsWith("image/") && shownType(file.type) && file.size < 6_000_000 ? () => fetchFile(file) : null}
             onOpen={() => void run(file, "open")}
             onSave={() => void run(file, "save")}
             onLibrary={OPENS_IN_SPECTRA.test(file.name) ? () => void run(file, "library") : null}

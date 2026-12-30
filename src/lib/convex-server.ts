@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ConvexHttpClient, type HttpMutationOptions } from "convex/browser";
 import {
   makeFunctionReference,
@@ -8,6 +9,8 @@ import {
 import { getConvexUrl } from "@/lib/env";
 import { getWorkerConvexToken } from "@/lib/convex-worker-context";
 import { rethrowWorded } from "../../shared/convex-error.mjs";
+import { LOOKING_HEADER, LOOKING_TEMPLATE } from "../../shared/looking-only";
+import { ONLY_SERVER, serverMark } from "../../shared/from-server";
 import { getFunctionName } from "convex/server";
 import { jsonSize, runTraceEnabled, traceSpan } from "@/features/spectra/ai/harness/run-trace";
 
@@ -107,10 +110,12 @@ async function getCachedSessionToken(
   return request;
 }
 
-async function getConvexClient() {
+async function currentConvexToken() {
   const workerToken = getWorkerConvexToken();
   // Loaded on use: workers and scripts that carry their own token never touch Next's request scope.
   const authState = workerToken ? null : await (await import("@clerk/nextjs/server")).auth();
+  // Asked by a page that may only look: the token may do no more. Anyone may send this, since it only takes rights away.
+  const looking = !workerToken && (await (await import("next/headers")).headers()).get(LOOKING_HEADER) === "1";
   const audience = authState?.sessionClaims?.aud;
   const usesNativeConvexIntegration =
     audience === "convex" ||
@@ -118,14 +123,15 @@ async function getConvexClient() {
   let token: string | null | undefined = workerToken;
   if (!token) {
     try {
-      const cacheKey = `${authState!.userId ?? "anonymous"}:${authState!.sessionId ?? "no-session"}:${usesNativeConvexIntegration ? "native" : "template"}`;
+      const cacheKey = `${authState!.userId ?? "anonymous"}:${authState!.sessionId ?? "no-session"}:${looking ? "looking" : usesNativeConvexIntegration ? "native" : "template"}`;
       token = await getCachedSessionToken(cacheKey, () =>
         authState!.getToken(
-          usesNativeConvexIntegration ? undefined : { template: "convex" },
+          looking ? { template: LOOKING_TEMPLATE } : usesNativeConvexIntegration ? undefined : { template: "convex" },
         ),
       );
     } catch (error) {
       if (
+        !looking &&
         !usesNativeConvexIntegration &&
         error instanceof Error &&
         error.message.toLowerCase().includes("not found")
@@ -141,7 +147,17 @@ async function getConvexClient() {
     throw new Error(
       "AUTH_CONVEX_TOKEN_MISSING: The authenticated Convex token is unavailable.",
     );
-  return new WordedConvexHttpClient(getConvexUrl(), { logger: false, auth: token });
+  return token;
+}
+
+/** This caller's token whenever a live connection asks for it, also long after the call that opened it. */
+export function convexToken(): () => Promise<string | null> {
+  const inThisCall = AsyncLocalStorage.snapshot();
+  return () => inThisCall(() => currentConvexToken().catch(() => null));
+}
+
+async function getConvexClient() {
+  return new WordedConvexHttpClient(getConvexUrl(), { logger: false, auth: await currentConvexToken() });
 }
 
 export async function storeArtifactContent(artifactId: string, content: unknown) {
@@ -205,6 +221,8 @@ export async function convexMutation<TArgs extends object, TResult>(
     for (const key of ["content", "projectionBaseContent", "baseContent", "projectionContent"])
       if (input[key] !== undefined) input[key] = await persistDurableContent(input[key], input.workId, client);
   }
+  const key = ONLY_SERVER.has(name) && process.env.SPECTRA_COLLAB_BRIDGE_KEY?.trim();
+  if (key) input.server = await serverMark(key, name);
   return client.mutation(
     fn,
     input,

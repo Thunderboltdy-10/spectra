@@ -646,6 +646,7 @@ export const xlsxProjectionSchema = lazily(() => z
         sourcePayloadHash: semanticDigestSchema.optional(),
         recognizedFormulaFunctions: z.array(z.string()),
         date1904: z.boolean().optional(),
+        reading: z.number().int().positive().optional(),
       })
       .strict(),
   })
@@ -656,6 +657,9 @@ export type XlsxChartProjection = z.infer<typeof xlsxChartProjectionSchema>;
 export type XlsxDrawingAnchor = z.infer<typeof xlsxDrawingAnchorSchema>;
 export type XlsxSheetProjection = z.infer<typeof xlsxSheetProjectionSchema>;
 export type XlsxProjection = z.infer<typeof xlsxProjectionSchema>;
+
+/** Goes up when Spectra starts to show something of a spreadsheet file it used to leave out. 2: its graphs. */
+export const XLSX_READING = 2;
 
 export const xlsxOperationSchema = lazily(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set-cell"), sheetId: z.string(), ref: z.string(), value: xlsxCellValueSchema }).strict(),

@@ -238,6 +238,10 @@ export class MemoryBackend implements HarnessBackend {
     return this.options.webSearch ? this.options.webSearch(input.query) : [];
   }
 
+  async schedules() {
+    return [];
+  }
+
   async readCalendar(input: { from: number; to: number }) {
     const items = (this.options.calendar ?? []).filter((item) => item.start >= input.from && item.start < input.to);
     if (!items.length) return "Nothing on the calendar in that range.";

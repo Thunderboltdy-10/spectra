@@ -1,0 +1,30 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "next-env.d.ts",
+    "**/*.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mts",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    ".next-local/8/types/**/*.ts",
+    ".next-local/8/dev/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "ai-education-workspace-landing-page",
+    "film",
+    "workers",
+    ".spectra-local",
+    ".backups",
+    ".shots",
+    ".tmp*",
+    "tmp",
+    ".next/dev/types",
+    ".next-local/*/dev/types",
+    "**/__tests__/**",
+    "**/*.test.ts",
+    "**/*.test.tsx"
+  ]
+}

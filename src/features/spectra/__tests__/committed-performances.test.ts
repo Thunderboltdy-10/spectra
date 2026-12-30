@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { committedPerformancesFor, forgetCommittedPerformance, rememberCommittedPerformance, subscribeCommittedPerformances } from "../collaboration/committed-performances";
+import { committedPerformancesFor, forgetCommittedPerformance, rememberCommittedPerformance, setWatchedRun, subscribeCommittedPerformances } from "../collaboration/committed-performances";
 import { performancePatches, type AiPerformance } from "../collaboration/performance";
 import { PerformanceStage } from "../collaboration/performance-stage";
 
@@ -28,7 +28,9 @@ it("keeps a committed creation for its opening studio after the writer disconnec
   expect(committedPerformancesFor("another-work")).toEqual([]);
   vi.advanceTimersByTime(30_000);
   expect(stage.presence().size).toBe(0);
-  // Opened again a while behind the run, it still plays, once.
+  // Opened a while behind the run, a person sees it as it is now; someone watching that run still sees how it was done, once.
+  expect(committedPerformancesFor("revision")).toEqual([]);
+  setWatchedRun("run");
   expect(committedPerformancesFor("revision")).toHaveLength(1);
   forgetCommittedPerformance("committed-create");
   expect(committedPerformancesFor("revision")).toEqual([]);
@@ -37,6 +39,7 @@ it("keeps a committed creation for its opening studio after the writer disconnec
   expect(committedPerformancesFor("revision")).toEqual([]);
   expect(rememberCommittedPerformance({ ...performance, id: "history" }, 1)).toBeUndefined();
   expect(rememberCommittedPerformance({ ...performance, id: "refused", withdrawn: true }, Date.now())).toBeUndefined();
+  setWatchedRun(null);
   stage.destroy();
   stop();
 });

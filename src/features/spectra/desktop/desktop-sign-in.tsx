@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSignIn } from "@clerk/nextjs";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { ownPath } from "@/lib/own-path";
 import { desktopCan, useDesktop } from "./desktop";
 import { handoffCode, handoffId, handoffUrl, newHandoffSecret, openTicket } from "./handoff";
 
@@ -103,7 +104,7 @@ function HandoffWait({
         const attempt = await signIn.create({ strategy: "ticket", ticket });
         if (attempt.status !== "complete" || !attempt.createdSessionId) throw new Error(attempt.status ?? "incomplete");
         await setActive({ session: attempt.createdSessionId });
-        const target = redirectUrl?.startsWith("/") && !redirectUrl.startsWith("//") ? redirectUrl : "/workspace";
+        const target = redirectUrl && ownPath(redirectUrl) ? redirectUrl : "/workspace";
         // A full load carries the new session's cookies, as after any sign-in.
         window.location.replace(target);
       } catch {

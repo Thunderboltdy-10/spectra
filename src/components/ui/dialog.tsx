@@ -8,6 +8,7 @@ import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { LAYERS, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { HostLayer, useFocusReturn } from "./layer-context";
+import { HAND_CONTENT, HandOpenProvider, useHandOpen, useOpenedByHand } from "./hand-open";
 import { useBackCloses, usePhone } from "@/features/spectra/shell/phone";
 import { useSheetDrag } from "./use-sheet-drag";
 
@@ -34,7 +35,14 @@ import { useSheetDrag } from "./use-sheet-drag";
 export { LAYERS };
 export type DialogLayer = SpectraLayer;
 
-const Dialog = DialogPrimitive.Root;
+function Dialog({ children, modal, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const { byHand, ...state } = useHandOpen(props);
+  return (
+    <DialogPrimitive.Root modal={byHand ? false : modal} {...state}>
+      <HandOpenProvider value={byHand}>{children}</HandOpenProvider>
+    </DialogPrimitive.Root>
+  );
+}
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogPortal = DialogPrimitive.Portal;
 const DialogClose = DialogPrimitive.Close;
@@ -97,6 +105,7 @@ const DialogContent = React.forwardRef<
   ) => {
     const focusReturn = useFocusReturn(onOpenAutoFocus, onCloseAutoFocus);
     const sheet = usePhone() && !ownShape;
+    const byHand = useOpenedByHand();
     // A dialog forms from what opened it and parts where it was when it closes (LIFE.md).
     return (
       <DialogPortal container={layerContainer()}>
@@ -108,13 +117,14 @@ const DialogContent = React.forwardRef<
             LAYER_CLASS[layer],
             className,
           )}
-          aria-modal="true"
+          aria-modal={byHand ? undefined : "true"}
           {...(sheet ? { "data-dialog-sheet": "" } : {})}
           {...props}
           {...focusReturn}
+          {...(byHand ? HAND_CONTENT : {})}
         >
-          <IslandMark kind={layer === "modal" || sheet ? "hidden" : "inert"} />
-          {sheet ? <SheetGrip /> : null}
+          {byHand ? null : <IslandMark kind={layer === "modal" || sheet ? "hidden" : "inert"} />}
+          {sheet && !byHand ? <SheetGrip /> : null}
           <HostLayer layer={layer}>{children}</HostLayer>
           {hideCloseButton ? null : (
             <DialogPrimitive.Close

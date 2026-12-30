@@ -12,6 +12,7 @@ import { accountStorageRevision } from "@/lib/account-storage-scope";
  */
 
 const PROTOCOL = "spectra-agent";
+export const RELAY_PROTOCOL = PROTOCOL;
 /** A ticket is asked for again when less than this is left on it. */
 const RENEW_BEFORE_MS = 90_000;
 /** After the route says there is no hub, don't ask again for a while. */
@@ -65,6 +66,32 @@ export async function relayTicket(): Promise<Ticket | null> {
   }
   if (Date.now() < unavailableUntil) return null;
   return renew();
+}
+
+/** One with at least this much left, or null when there is no way to the hub now. */
+export async function freshRelayTicket(leftMs = 60_000): Promise<Ticket | null> {
+  const ticket = await relayTicket();
+  return ticket && ticket.expiresAt - Date.now() < leftMs ? renew() : ticket;
+}
+
+/** The address of one computer of the person's, for its code (`code/projects/afar`). */
+export function computerLineUrl(ticket: Ticket, provider: "code" | "terminal" | "app", computer: string, app?: { project: string; pass: string }) {
+  return `${ticket.url}?provider=${provider}&computer=${encodeURIComponent(computer)}${app ? `&project=${encodeURIComponent(app.project)}&pass=${encodeURIComponent(app.pass)}` : ""}`;
+}
+
+const FRESH_EVERY_MS = 45_000;
+
+/** Such a line lasts as long as its ticket. This shows newer ones, for as long as the person is signed in. */
+export function keepTicketFresh(socket: WebSocket) {
+  let shown = current?.ticket;
+  const timer = setInterval(() => {
+    void freshRelayTicket(150_000).then((ticket) => {
+      if (!ticket || ticket.ticket === shown || socket.readyState !== WebSocket.OPEN) return;
+      shown = ticket.ticket;
+      socket.send(JSON.stringify({ ticket: ticket.ticket }));
+    });
+  }, FRESH_EVERY_MS);
+  return () => clearInterval(timer);
 }
 
 function relayAddress(ticket: Ticket, provider: "rooms" | "store", storeId: string) {

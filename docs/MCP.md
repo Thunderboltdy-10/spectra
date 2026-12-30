@@ -139,7 +139,7 @@ search for the artifacts to include, right there in the chat.
   Every kind works by keyboard and also accepts a plain typed reply.
 - In Spectra the run waits for the answer. A host tool cannot be relied on to wait, so the answer is saved by
   Spectra and handed to the chat after the press. Which hand-over each host allows is an experiment.
-- An answer is not a permission. Deleting, sending and sharing still ask in the usual way.
+- An answer is not a permission. What the person's permissions ask about still asks in the usual way.
 - The assistant asks only when the answer changes the result, and offers likely answers first.
 
 ### Everything Spectra's assistant can do
@@ -154,8 +154,18 @@ search for the artifacts to include, right there in the chat.
   model-written markup stay ruled out.
 - Show the result in the open view whenever there is something to see.
 
+### Python for an assistant
+
+`run_python` runs on the person's own device, as it does for Spectra's assistant (HARNESS.md, "Jobs on the device"). It
+takes data from Spectra by id and needs Spectra open in a browser or the desktop app; without either it says so. The
+assistant gets what the program printed and sees the graphs. They are not kept, because a kept file belongs to a run of
+Spectra's own, so a graph can't go into an artifact this way yet.
+
 ### Fewer permission prompts
 
+- The person's choice in Settings › Permissions counts here as well, checked on the server before a tool runs. What is
+  off is refused, what asks shows Spectra's card, and email and invitations wait for Send on every profile. No tool
+  changes the permissions themselves.
 - Describe each tool honestly. Edits are versioned and can be undone, so they are not marked destructive. Deleting,
   sending and sharing are, and keep asking.
 - Setup points to the host's own setting: "Always allow" in Claude, and
@@ -176,12 +186,34 @@ No tool accepts a student, account or ManageBac user. Every read uses the accoun
 was connected, and Spectra matches that account to ManageBac by its verified email. Record ids are checked against
 the same account. A test fails if any tool offered to a host gains such an input.
 
+### A connection that only reads
+
+The person can connect an assistant without the right to change anything. That is decided on the server and holds in the
+open view as well as in the tools:
+
+- The tools that write are not in the list, and the instructions say that this connection only reads.
+- The view's own session carries the same right. Its database token is made from the Clerk template `convex-read`, and
+  every public Convex function that writes refuses it ([`looking-only.ts`](../shared/looking-only.ts)); an action that
+  only reads is made with `readingAction`. Its room in a live document is read-only, and Spectra's own routes refuse
+  anything but reading.
+- In the view, whatever would change something says once, calmly, that this connection only reads.
+
+What must wait for the person waits here too: Careful, "Suggest it first" and an area turned off hold for every tool. A
+card in the chat asks, and only their press on it answers. Work in a project on their computer can't be allowed from
+ChatGPT or Claude.
+
 ### Files, images and other connected apps
 
-- **ChatGPT:** find Spectra files from its composer, bring files in where they belong (`add_file` with a place), and
-  place its pictures in artifacts (`add_picture`). Both work.
-- **Claude:** file and image transfer [needs a directory listing](https://claude.com/docs/connectors/building/files).
-  Until then, accept text and markup the assistant passes on, or a file the person uploads.
+- **Pictures:** `add_picture` puts one in a document, slides or a board, for both. It takes a picture from the Library,
+  an artifact, an email, a connected drive or the web, through the same code as Spectra's own AI. ChatGPT can also hand
+  over a picture from the chat.
+- **Files:** ChatGPT brings them in where they belong (`add_file` with a place). For Claude, file and image transfer from
+  the chat [needs a directory listing](https://claude.com/docs/connectors/building/files). Until then, accept text and
+  markup the assistant passes on, or a file the person uploads.
+- **What needs a device:** `view_pages`, `export_artifact` and `run_python` run on a device of theirs with Spectra open,
+  never on a server. With none open, the answer says so within seconds.
+- **In a view,** kept files such as a slide's picture load straight from the files Worker, which the view's security
+  policy names. The Worker lets only spectra.ink send files to it.
 - **Calendar, email and others connected in the host:** when asked, the assistant copies specific items into
   Spectra, marked with source and date. A repeat updates the same item. Spectra never reads those apps itself.
 
@@ -198,9 +230,10 @@ the same account. A test fails if any tool offered to a host gains such an input
 
 ### Connections and setup
 
-- ChatGPT and Claude appear in Connections and on the first setup screen after Welcome, each with a working button, a
-  few short steps and a skip. That screen holds all three ways to use both: Spectra inside them, what they know
-  brought over, and their plan used in Spectra ([08](workspace/08-first-run.md#screen-2-the-ai-you-use)). The steps cover connecting, pinning and the permission setting.
+- ChatGPT and Claude appear in Connections, and on the Passport under **Your other AIs**, one step at a time: what they know brought
+  over, then Spectra opened inside them (`profile/assistant-guide.tsx`, with the steps of `connections/assistant-connection.tsx`). Setup takes the
+  person there and comes back by itself ([08](workspace/08-first-run.md#another-ai-on-the-passport)). The steps follow each product's own page as it is now and are
+  checked against it when it changes. Their plan used in Spectra is a step of its own, on their computer.
 - No automatic pinning was found in either host. Everything must work without it.
 - A connection lasts 90 days from its last use. Nobody has to stay signed in to Spectra in the browser.
 - An expired connection link says so and offers a fresh one. It never looks connected when it isn't. A connection
@@ -859,23 +892,148 @@ and logs. A card or cached selection is never evidence of current access.
 
 ### The tools a host is given
 
-One list, built from Spectra's own. [`mcp.ts`](../src/features/spectra/assistants/mcp.ts) holds the tools that open
-something or belong to a chat. [`tools.ts`](../src/features/spectra/assistants/tools.ts) passes on tools Spectra's
-own assistant uses, with the same handlers and checks.
+One place decides how everything Spectra has is there: [`reach.ts`](../src/features/spectra/assistants/reach.ts), for
+each tool of Spectra's own AI, each command, page and card. A tool is offered by its own name, stands behind one of the
+server's own in [`mcp.ts`](../src/features/spectra/assistants/mcp.ts), runs as a command through `look`, `change` and
+`risky`, or isn't there, with the reason. The server, the view and the list below read it. Something new without a
+decision fails `reach.test.ts`, and so does a list that is out of date: `npm run docs:assistants` rewrites it.
 
-| Tools | What they do |
-|---|---|
-| `open_spectra`, `open_artifact`, `resume_work` | Open a page, one artifact at a place, up to four side by side, or a work where it was left |
-| `show_passage` | Show one passage, slide, card or range of cells in the chat. Pressing it opens the artifact there |
-| `search`, `list_library`, `read_artifact`, `get_work_context`, `read_calendar`, `read_school_data`, `read_mail`, `read_memory` | Read, bounded, as the person |
-| `load_skill`, `create_artifact`, `edit_artifact`, `add_to_document`, `edit_document`, `update_work` | Make and change. Each can be undone. `edit_document` checks the passage is still what was read |
-| `undo_previous_run` | Take back what this assistant last did. It says so when something can't be taken back |
-| `set_up` | After a yes, draw what the assistant knows about their schoolwork on one card to add |
-| `add_file`, `add_picture` | Bring a file from the chat into the Library, in the folder it belongs in, or place a picture in an artifact. ChatGPT only: Claude passes files to listed connectors only, so it is never offered them |
-| `find_to_mention` | Finds Spectra artifacts from ChatGPT's composer. Offered to the app, not the model |
-| `ask_user`, `show_question` | Ask with a real control, or show again what is waiting |
-| `propose` | Draw a space, folders, moves, new names or a work before it exists, with Accept and Decline ([PROPOSALS.md](product/PROPOSALS.md)). On its own initiative, or when asked what it would do; told to do it, it does it |
-| `look`, `change`, `risky` | Everything else in the [command catalog](../src/features/spectra/commands/ai-reach.ts), by class. The server refuses a command from another class and names the right one |
+Few tools with good descriptions beat many: a host reads them all in every chat and chooses by them alone. The test
+keeps their size in bounds. Before giving something a name of its own, ask whether `look` would find it.
+
+- `add_picture` and `view_pages` are one tool each for documents, slides and boards, over the code Spectra's own AI
+  uses. ChatGPT can hand `add_picture` a file of its chat. Claude passes files only to connectors in its directory, so
+  it is offered `from` alone.
+- `export_artifact`, `run_python` and `view_pages` work on the person's own device, never on our servers. With no
+  device open they say so within seconds.
+- An outside AI's web address for a picture is loaded once by the server, never from a private network, and copied in.
+
+<!-- generated:assistants (npm run docs:assistants) -->
+
+**Tools a host is given**
+
+| Tool | Class | Does |
+| --- | --- | --- |
+| `resume_work` | Read | Find the user's own schoolwork from how they talk about it and open it, live, where they left off. |
+| `open_spectra` | Read | Open Spectra beside the chat, live: on Home, or on the page the user asks to see or go to. |
+| `open_artifact` | Read | Open one of the user's artifacts beside the chat, live, whatever it is: a document, slides, a spreadsheet, a board, flashcards, a file. |
+| `show_passage` | Read | Show one part of the user's artifact right in the chat, as it really looks: a section, a passage, a diagram, a slide, a table, a card, a question. |
+| `get_work_context` | Read | Look up where the user's work stands: its goal, what was decided, what is still open, the next step and its documents. |
+| `read_artifact` | Read | Read one of the user's artifacts as it is now. |
+| `search` | Read | Search the user's own Spectra by meaning and words: their artifacts down to the slide, section or cell, past Spectra chats, calendar and school records. |
+| `list_library` | Read | List the user's artifacts and files in Spectra, newest first, with their ids and where each lives. |
+| `load_skill` | Read | The guide and exact content format for one kind of artifact (document, presentation, sheets, whiteboard, flashcard_deck, quiz, planner_task, code), or for teaching, research and exam preparation. |
+| `create_artifact` | Change | Start, draft or make a piece of the user's schoolwork in Spectra, where they keep it, and open it live beside the chat: an essay, lab report or other document, notes, a revision sheet or study guide, slides, a spreadsheet, a board, flashcards, a quiz, a task or code. |
+| `edit_artifact` | Change | Change an artifact with a list of operations, saved straight into the live copy. |
+| `export_artifact` | By call | Turn the user's artifacts into a file to hand in, send or open elsewhere, or print them: PDF, Word, PowerPoint, Excel, an Anki deck, a picture, or a copy in their Google Drive or OneDrive. |
+| `run_python` | Read | Run Python 3 on the user's own device with data from their Spectra: statistics, a fit with uncertainties, a simulation or a graph from one of their spreadsheets or files. |
+| `read_comments` | Read | Read the comments on an artifact: who wrote each, where it is, its replies and whether it is resolved. |
+| `add_comment` | Change | Leave a comment on an artifact, marked as yours, for feedback the user asked for without changing the artifact. |
+| `organize_library` | Change | Tidy the user's Library when they ask: create_folder and create_space {name, destinationId?}, rename {targetIds: [one], name}, move and link {targetIds, destinationId} (link leaves it where it is too), pin and unpin {targetIds: [one]}. |
+| `undo_previous_run` | Change | Put back the last thing you changed in the user's Spectra, when they ask to undo it: the words, picture, event or move goes back to how it was. |
+| `works` | Change | A work is something the user is trying to finish, with its goal, next step, due day and the artifacts it needs. |
+| `read_calendar` | Read | Read the user's calendar between two dates: school deadlines, classes, events and study blocks, with their ids. |
+| `calendar` | Change | Change the user's Spectra calendar when they ask. |
+| `read_school_data` | Read | Read the user's own school records from ManageBac, as Spectra last synced them: upcoming deadlines, class resources, timetable, classes, past tasks, grades with feedback, and CAS. |
+| `read_syllabus` | Read | Read an IB course from the official guide: every sub-topic, papers, internal assessment and marking criteria, and also TOK, the extended essay and CAS. |
+| `read_mail` | Read | Read the email the user connected to Spectra: words finds emails, days lists recent ones, id reads one whole. |
+| `read_memory` | Read | What the user lets Spectra remember about them and how they like to work. |
+| `update_memory` | Change | Save one fact in Spectra's memory when the user asks for it to be remembered: file about (who they are), preferences (how they like to work) or topic with a slug, title and summary. |
+| `ask_user` | Read | Ask the user something with a card they answer by pressing: a choice, several, a day and time with what clashes, an amount, an artifact of theirs, an order, versions to compare, or a short form. |
+| `view_pages` | Read | Look at the user's slides, pages or whiteboard yourself, as pictures, just as they look there: drawings, graphs and handwriting included. |
+| `look` | Read | What Spectra can do beyond the other tools, and everything there that only reads. |
+| `show_question` | Read | Show the user a card for something that is waiting for their answer or their OK, by the id another tool gave. |
+| `change` | Change | Run a command from look that changes something in the user's Spectra and can be undone, when they asked for it: settings, versions, syncing, restoring from the trash, email drafts, undoing your last change. |
+| `risky` | Risky | Run a command from look that takes something away or reaches other people: deleting, sending email, inviting, sharing, publishing, stopping a sync. |
+| `add_to_document` | Change | Write new text in the user's own document, below the block you name, when they have asked you to write or continue it. |
+| `edit_document` | Change | Rewrite one block of the user's own document, when they have asked for that change. |
+| `add_file` | Change | Add a file from this chat to the user's Spectra Library when they ask to keep it, open it or work on it there. (ChatGPT only) |
+| `add_picture` | Change | Put a picture into the user's document, slides or whiteboard, copied in so it stays there. |
+| `propose` | Change | Draw something you would make or tidy in the user's Spectra, before it exists: a card in the chat shows it as it would look, with Accept and Decline, and nothing changes until they accept. |
+| `set_up` | Change | Draw a card of the user's schoolwork that they can add to Spectra in one press: their subjects, what they are working on, dates coming up and short notes about them. |
+| `update_work` | Change | Save one decision, a new next step, an answered question or a better title to the user's work, when they settled it in this conversation. |
+| `find_to_mention` | Read | Lists the user's works and artifacts while they type @ in the composer. (for the app, not the assistant) |
+| `open_view_session` | Read | Used by the Spectra view itself to go live. (for the app, not the assistant) |
+
+**Tools of Spectra's own AI that go another way**
+
+| Tool | From ChatGPT and Claude |
+| --- | --- |
+| `view_board` | `view_pages` |
+| `find_commands` | `look` |
+| `run_command` | `look` |
+| `web_search` | Not there. ChatGPT and Claude search the web themselves. |
+| `show_widget` | Not there. ChatGPT and Claude draw in their own chat. show_passage shows something of the user's. |
+| `show_work` | Not there. show_passage shows a part of an artifact in the chat and open_artifact opens it beside the chat. |
+| `open_in_spectra` | Not there. It moves Spectra's own screen. In a chat, open_spectra opens a page and open_artifact an artifact. |
+| `tray` | Not there. It moves Spectra's own screen. In a chat, open_spectra opens a page and open_artifact an artifact. |
+| `describe_app` | Not there. look says what Spectra can do, and open_spectra shows the page. |
+| `read_attachment` | Not there. A file attached in a chat in Spectra stays with that chat. One in this chat is already here. |
+| `update_todos` | Not there. The assistant keeps its own plan in its own chat. |
+| `manage_conversation` | Not there. It belongs to the chats in Spectra, which the user arranges there. |
+| `hand_off` | Not there. Spectra's agents answer in Spectra's own chats. Here the assistant itself does the work. |
+| `helpers` | Not there. Helpers work beside a chat in Spectra, on Spectra's own AI. Here the assistant itself does the work. |
+| `ask_chat` | Not there. Only a helper in Spectra has a chat to ask. |
+| `models` | Not there. It chooses which AI answers in Spectra. Here that is the assistant the user is talking to. |
+| `bring_conversation` | Not there. It belongs to bringing in what another AI knows, which starts on Profile in Spectra. Here set_up does the same. |
+| `open_code` | Not there. Code projects are files on the user's own computer, worked on in Spectra's Code page. A code artifact can be made and changed here. |
+| `code_project` | Not there. Code projects are files on the user's own computer, worked on in Spectra's Code page. A code artifact can be made and changed here. |
+| `read_code_project` | Not there. Code projects are files on the user's own computer, worked on in Spectra's Code page. A code artifact can be made and changed here. |
+| `github` | Not there. Code projects are files on the user's own computer, worked on in Spectra's Code page. A code artifact can be made and changed here. |
+| `computer_ask` | Not there. It carries a question from an AI on the user's computer to them, and nobody calls it by name. |
+
+**Commands**
+
+| Run through | Commands |
+| --- | --- |
+| `look` | `conversation.find_thread`, `work.embeds`, `work.history`, `devices.status`, `devices.list_names`, `sharing.invitations`, `sharing.read_shared_with_me`, `sharing.read`, `agents.releases`, `agents.bench_read` |
+| `change` | `conversation.continuation`, `work.insert_reference`, `work.manage_embed`, `work.save_version`, `work.restore_version`, `library.restore`, `library.sync_policy`, `settings.change`, `mail.write`, `mail.organize`, `calendar.show_calendars`, `schedules.make`, `schedules.change`, `schedules.run`, `devices.bring_in`, `devices.pair`, `devices.add_folder`, `devices.add_files`, `devices.retry_folder`, `devices.pause_folder`, `devices.pause`, `devices.show_logs`, `devices.update`, `devices.folder_new_files`, `devices.sync_now`, `devices.link_folders`, `connections.cloud_sync_now`, `sharing.shared_with_me`, `managebac.sync`, `managebac.select_classes`, `managebac.import_resource`, `managebac.class_workspaces`, `managebac.sync_preferences`, `managebac.sync_now`, `agents.checks`, `agents.bench_run`, `agents.bench_save_test`, `agents.compile`, `agents.approve_skills` |
+| `risky` | `work.publish_runtime`, `library.trash`, `mail.send`, `schedules.delete`, `devices.remove_folder`, `devices.remove`, `sharing.change`, `sharing.respond`, `sharing.withdraw_invitation`, `sharing.exceptions`, `sharing.public_link`, `agents.bench_remove_test` |
+| The one its action needs | `comments.manage`, `agents.release` |
+| Only the person, in Spectra | `conversation.send`, `conversation.result_cards`, `conversation.stop`, `conversation.stop_following`, `conversation.answer`, `conversation.review_ai_edit`, `work.pick_reference`, `work.request_access`, `works.chat`, `library.delete_forever`, `library.import`, `comments.open`, `comments.notifications`, `settings.clear_cache`, `permissions.ai`, `permissions.credentials`, `permissions.delete_account`, `mail.delete`, `mail.alone`, `mail.reply_ready`, `mail.settings`, `mail.sorting`, `mail.keep`, `mail.manage_draft`, `calendar.link_calendar`, `schedules.results`, `reminders.mark_read`, `devices.native_writes`, `devices.conflicts`, `connections.connect`, `connections.cloud_link`, `connections.account`, `connections.sources`, `sharing.audience`, `sharing.places`, `sharing.send_copy`, `sharing.assign`, `sharing.hand_in`, `sharing.return`, `sharing.join_school`, `managebac.mapping`, `managebac.purge_class_workspaces`, `managebac.school_files`, `managebac.task_move_undo`, `managebac.cas`, `memory.manage`, `agents.manage`, `study.practice`, `school.administration` |
+
+**Pages**
+
+| Page | Opens |
+| --- | --- |
+| Home (`/home`) | In the view, and `open_spectra` opens it as `home` |
+| Library (`/library`) | In the view, and `open_spectra` opens it as `library` |
+| An artifact (`/library/[workId]`) | In the view |
+| A copy sent to you (`/shared/[sentCopyId]`) | In the view |
+| An assignment (`/assignments/[assignmentId]`) | In the view |
+| A space (`/workspace`) | In the view |
+| Calendar (`/calendar`) | In the view, and `open_spectra` opens it as `calendar` |
+| Tasks (`/calendar/tasks`) | In the view, and `open_spectra` opens it as `tasks` |
+| Mail (`/mail`) | In the view, and `open_spectra` opens it as `mail` |
+| School (`/school`) | In the view, and `open_spectra` opens it as `school` |
+| Agents (`/agents`) | In the view, and `open_spectra` opens it as `agents` |
+| An agent (`/agents/[agentId]`) | In the view |
+| Connections (`/connections`) | In the view, and `open_spectra` opens it as `connections` |
+| Computers (`/connections/computers`) | In the view |
+| Activity (`/connections/activity`) | In the view |
+| Settings (`/connections/settings`) | In the view |
+| Profile (`/profile`) | In the view, and `open_spectra` opens it as `memory` |
+| Your activity (`/profile/activity`) | In the view |
+| Account (`/profile/account`) | In the view |
+| Settings (`/settings`) | In the view, and `open_spectra` opens it as `settings` |
+| School admin (`/admin`) | In the browser. Looking after a whole school is done in Spectra itself, never through an assistant's connection. |
+| Superadmin (`/superadmin`) | In the browser. Looking after Spectra itself is never done through an assistant's connection. |
+| Any public page | In the browser: whoever is here has an account |
+
+**What is drawn**
+
+| View | Where | Shows |
+| --- | --- | --- |
+| `home` | Beside the chat | Home, with the work in progress |
+| `choose` | Beside the chat | Which work they mean, when several fit |
+| `none` | Beside the chat | The work in progress, when nothing fits |
+| `document` | Beside the chat | One artifact, open and live, at a place in it |
+| `page` | Beside the chat | One of Spectra's pages, a work, or artifacts side by side |
+| `snippet` | In the chat | One part of an artifact as it really looks |
+| `proposal` | In the chat | A suggestion or the setup, with its two buttons |
+| `ask` | In the chat | A question, or something that waits for their OK |
+
+<!-- /generated:assistants -->
 
 Calendar items copied from another connected app carry `from` (the app and its own id). The card says "Copied from" with
 the day, and copying the same item again updates it. Undo puts back what was there.
@@ -1026,7 +1184,7 @@ establishes an ongoing relationship only when the source supports it and the per
 | Existing linked Office or cloud file | Resolve the existing work and binding. Open the same work through its actual storage home | Preserve the source and sync semantics, including pending and conflicted states |
 | Spectra back to a host | Return an authorized reference or supported user-requested export | Continuing through the reference stays live. A downloaded file is a snapshot |
 
-Run each incoming file through [existing Office intake](../src/app/api/spectra/imports/office/route.ts),
+Run each incoming file through [existing Office intake](../src/features/spectra/assistants/files.ts),
 the lenses, fidelity report and appropriate copy or binding workflow. Validate format, size, content and
 authorization. Deduplicate repeated transfers by operation and source identity. Keep arbitrary HTML,
 code and unsupported active content inert. A generated interactive app does not automatically translate

@@ -246,12 +246,9 @@ describe("pictures on a board", () => {
     expect(whiteboardReadback(board)).toContain("(figure): A plant cell, 300×225");
   });
 
-  it("takes a web picture over https and refuses what is not a picture", () => {
-    const board = applyWhiteboardEdits(null, [{ op: "picture", url: "https://pictures.test/volcano.jpg", alt: "Mount Etna erupting" }], sequentialIdFactory());
-    expect(board.nodes[0]?.content).toEqual({ url: "https://pictures.test/volcano.jpg", name: "Mount Etna erupting" });
-    expect(() => applyWhiteboardEdits(null, [{ op: "picture", url: "http://pictures.test/a.jpg", alt: "A" }])).toThrow(/https/);
+  it("refuses what is not a figure, and sends a picture that exists already to add_picture", () => {
+    expect(() => applyWhiteboardEdits(null, [{ op: "picture", url: "https://pictures.test/volcano.jpg", alt: "Mount Etna erupting" }] as unknown as WhiteboardEditOp[])).toThrow(/add_picture/);
     expect(() => applyWhiteboardEdits(null, [{ op: "picture", svg: "<svg><rect/></svg>", alt: "A" }])).toThrow(/viewBox/);
     expect(() => applyWhiteboardEdits(null, [{ op: "picture", svg: cell, alt: " " }])).toThrow(/alt/);
-    expect(() => applyWhiteboardEdits(null, [{ op: "picture", svg: cell, url: "https://pictures.test/a.jpg", alt: "A" }] as WhiteboardEditOp[])).toThrow(/one of svg/);
   });
 });

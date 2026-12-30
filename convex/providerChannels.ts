@@ -6,8 +6,9 @@ import { internalMutation } from "./orgNodeMutation";
 import { storeChannelRow } from "./providerChannelsShared";
 import { ability, abilityStates } from "./connectionsShared";
 import { applyNotionEvent } from "./cloudSync";
-import { platformStopped } from "./platformControls";
+import { platformStopped } from "./platformStop";
 import { bumpMailbox } from "./mail";
+import { OUTLOOK_EVENTS, calendarPinged } from "./calendarWatch";
 import { accountAway } from "./awayShared";
 import type { ProviderEvent } from "../shared/provider-events";
 import { nextScanDelay, scanWanted } from "./cloudSyncShared";
@@ -45,9 +46,10 @@ export const store = internalMutation({
 });
 
 async function countOn(ctx: MutationCtx, channelId: string | undefined, pings: number, at: number) {
-  if (!channelId) return;
+  if (!channelId) return null;
   const row = await ctx.db.query("providerChannels").withIndex("by_channel", (q) => q.eq("channelId", channelId)).first();
   if (row) await ctx.db.patch(row._id, { pings: row.pings + pings, batches: row.batches + 1, version: row.version + 1, lastPingAt: at, updatedAt: at });
+  return row;
 }
 
 /** Asks for one scan of a connection's change list, unless one is already on its way. */
@@ -75,6 +77,8 @@ export const batch = internalMutation({
     let flagged = 0;
     // An inbox moves once per batch, however many emails came (05, "Reading without storing").
     const bumped = new Set<string>();
+    /** A calendar is read once per batch, however many of its events moved. */
+    const pinged = new Set<string>();
     /** People nobody has seen for days: what their accounts push is passed over until they are back. */
     const away = new Map<string, boolean>();
     const isAway = async (accountId: Doc<"cloudConnections">["accountId"]) => {
@@ -101,18 +105,28 @@ export const batch = internalMutation({
       if (!connection || connection.state !== "active" || connection.provider !== event.provider || connection.errorCode === "DISCONNECTING") continue;
       // Their channels lapse by themselves; opening Spectra makes them again (cloudConnections.catchUp).
       if (await isAway(connection.accountId)) continue;
-      await countOn(ctx, event.channelId, share, at);
+      const channel = await countOn(ctx, event.channelId, share, at);
       if (event.lifecycle) {
         // Graph lost the subscription or wants it authorised again: make it afresh, then read from the saved cursor.
+        if (channel && channel.ability === "calendar" && event.lifecycle !== "missed") await ctx.db.patch(channel._id, { expiresAt: at });
         await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: connection.provider } });
-        if (event.lifecycle === "missed" && await scanSoon(ctx, connection, at)) scans += 1;
+        if (event.ability === "calendar") flagged += await calendarPinged(ctx, connection, OUTLOOK_EVENTS);
+        else if (event.lifecycle === "missed" && await scanSoon(ctx, connection, at)) scans += 1;
+        continue;
+      }
+      // Which calendar moved is what its channel was made for, not what the ping says.
+      if (channel ? channel.ability === "calendar" : event.ability === "calendar") {
+        const resource = channel?.resource ?? (connection.provider === "microsoft" ? OUTLOOK_EVENTS : event.resource);
+        if (pinged.has(`${connection._id}|${resource}`)) continue;
+        pinged.add(`${connection._id}|${resource}`);
+        flagged += await calendarPinged(ctx, connection, resource);
         continue;
       }
       if (event.ability === "mail" && !bumped.has(connection._id)) {
         bumped.add(connection._id);
         await bumpMailbox(ctx, connection._id, at);
       }
-      // Calendars, mail and tasks only bump the channel's version (04, 05); files list what changed.
+      // Files list what changed.
       if (event.ability !== "files") continue;
       if (await scanSoon(ctx, connection, at)) scans += 1;
     }

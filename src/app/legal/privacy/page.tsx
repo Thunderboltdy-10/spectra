@@ -31,6 +31,24 @@ export default function PrivacyNoticePage() {
         </p>
       </LegalSection>
 
+      <LegalSection id="spectra-ai" title="Spectra AI">
+        <p>
+          Spectra AI answers with models that other companies run. When you ask it something, or it does a job you set up,
+          Spectra&apos;s servers send them what that needs: your message, the conversation, and the parts of your artifacts, files,
+          calendar, school tasks or mail it reads for it. They aren&apos;t sent your password, or the keys of accounts you
+          connected.
+        </p>
+        <p>
+          These companies are Anthropic, and OpenRouter, which passes a request on to the company that runs the model:
+          Amazon Web Services or OpenAI. For searching by meaning, the text of your artifacts goes to OpenAI through
+          OpenRouter. When Spectra AI searches the web, the search goes to Parallel through OpenRouter.
+        </p>
+        <p>
+          So that it can go on where it was, Spectra keeps Spectra AI&apos;s own record of a conversation, encrypted, for up to
+          30 days after the last message. It is deleted with the thread or your account.
+        </p>
+      </LegalSection>
+
       <LegalSection title="Google Drive, Docs, Sheets and Slides">
         <p>
           When you connect a Google account in Profile, Connections, Spectra asks for your name, email address and the
@@ -65,6 +83,22 @@ export default function PrivacyNoticePage() {
         </p>
       </LegalSection>
 
+      <LegalSection title="GitHub">
+        <p>
+          When you connect GitHub, Spectra learns your user name, your name and the email address GitHub gives for your
+          commits. It can reach only the repositories you choose on GitHub&apos;s own page. Spectra uses this to bring a
+          repository to your computer, to send your commits, to open pull requests, and to read and write issues and the
+          results of checks, when you ask for it or press the button for it.
+        </p>
+        <p>
+          The files of a code project stay in its folder on your computer and on GitHub. Spectra keeps the
+          project&apos;s name, which repository it belongs to and what you say in its chat. The key GitHub gives Spectra is stored encrypted, lasts
+          eight hours at a time and is renewed on Spectra&apos;s servers. Your computer is lent it for one request to GitHub at a time and
+          doesn&apos;t keep it, and no AI model is ever shown it. What Spectra reads from GitHub is sent to an AI model only
+          for the request it was read for.
+        </p>
+      </LegalSection>
+
       <LegalSection title="ChatGPT and Claude">
         <p>
           When you connect ChatGPT or Claude to Spectra, that assistant can look through your Library, calendar, school
@@ -79,6 +113,31 @@ export default function PrivacyNoticePage() {
         </p>
       </LegalSection>
 
+      <LegalSection id="codex-and-claude" title="Codex and Claude on your computer">
+        <p>
+          Spectra can use the Codex and Claude Code programs on your computer. Spectra is only the interface: the programs
+          are made by OpenAI and Anthropic, and you use them with your own account, under their terms and privacy
+          policies.
+        </p>
+        <p>
+          You sign in through OpenAI&apos;s or Anthropic&apos;s own sign-in. If it gives you a code to paste, or you choose to use
+          an API key, Spectra passes it straight to the program on your computer and doesn&apos;t keep it. The program keeps
+          your sign-in. Spectra never reads, stores, sends or shares your password, sign-in tokens or saved keys, and your
+          account is only used for your own Spectra. Spectra asks the program whether you are signed in, with what kind of
+          plan, and how much of it is left, to show it to you.
+        </p>
+        <p>
+          What you send, and the files it needs, go to the company you chose. Your conversation is kept in Spectra like any
+          other thread, and a copy stays on your computer so it can continue. Deleting the thread for good deletes both, the copy as
+          soon as that computer is on. What a command printed and what changed in a file stay on the computer; Spectra
+          keeps one line for each step and the last few lines of what it printed.
+        </p>
+        <p>
+          Spectra isn&apos;t made, endorsed by or a partner of OpenAI or Anthropic. Their use counts towards your own plan&apos;s
+          limits or your own bill.
+        </p>
+      </LegalSection>
+
       <LegalSection title="Your controls">
         <p>You can update cookie preferences anytime using the cookie settings button in the app.</p>
         <p>
@@ -86,6 +145,11 @@ export default function PrivacyNoticePage() {
           token and asks Google or Notion to revoke Spectra&apos;s access. Works you brought in stay in your Library until you
           delete them; deleting a work in Spectra never deletes the file or page it was linked to. You can also remove
           Spectra&apos;s access at any time from your Google Account or Notion settings.
+        </p>
+        <p>
+          Disconnecting GitHub deletes the key and what Spectra knew of your GitHub account. Your projects and
+          repositories stay as they are. To take Spectra off your GitHub account as well, open Applications in
+          GitHub&apos;s settings.
         </p>
       </LegalSection>
     </LegalPage>

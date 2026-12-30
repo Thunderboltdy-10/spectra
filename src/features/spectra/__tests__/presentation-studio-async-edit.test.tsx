@@ -22,6 +22,11 @@ vi.mock("../components/artifact-studio-file-utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/artifact-studio-file-utils")>()),
   artifactBlobSha256: vi.fn(async () => "0".repeat(64)),
 }));
+vi.mock("convex/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("convex/react")>()),
+  useMutation: () => vi.fn(async () => null),
+  useQuery: () => undefined,
+}));
 vi.mock("../settings/preference-store", () => ({
   useSpectraPreferences: () => ({
     preferences: { workbar: {}, writing: { smartCompletion: false } },

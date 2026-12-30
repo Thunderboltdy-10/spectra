@@ -8,13 +8,16 @@ const count = (many: number) => (many === 1 ? "1 item" : `${many} items`);
 
 export const itemsWords = count;
 
+/** What a kind of place is called to people: the code's workspace is their space. */
+export const placeWord = (kind: string) => (kind === "workspace" ? "space" : kind);
+
 /** One that is folded to a line: what it would do, and why or on what it builds. */
 export function proposalLine({ places, works, renames, needs, why, title, setUp }: ProposalRead): { icon: IconName; does: string; about: string } {
   if (setUp) return { icon: "agent", does: setUp.assistantName === "Spectra" ? "Ready from what you brought in" : `Set up from ${setUp.assistantName}`, about: addedWords({ subjects: setUp.subjects.length, works: setUp.works.length, dates: setUp.dates.length, facts: setUp.facts.length }) };
   const about = needs.length ? `Builds on ${needs[0]!.title}` : (why ?? "");
   if (works.length > 1) return { icon: "work", does: `What you're working on: ${works.length} things`, about };
   const made = places.find((place) => place.isNew);
-  if (made) return { icon: made.kind === "workspace" ? "layers" : "folder", does: `New ${made.kind}: ${made.name}`, about };
+  if (made) return { icon: made.kind === "workspace" ? "layers" : "folder", does: `New ${placeWord(made.kind)}: ${made.name}`, about };
   if (works[0]) return { icon: "work", does: `New work: ${works[0].title}`, about };
   const moving = places.flatMap((place) => place.items);
   // Several places at once: what it does is sort them.
@@ -33,7 +36,7 @@ export function suggestionLine(proposal: ProposalRead): { title: string; line: s
   if (works[0]) return { title: works[0].title, line: about || "These look like one piece of work.", ...(works[0].next ? { next: works[0].next } : {}) };
   const made = places.find((place) => place.isNew);
   const moving = places.flatMap((place) => place.items);
-  if (made) return { title: made.name, line: `A new ${made.kind}${made.intoName ? ` in ${made.intoName}` : ""}${moving.length ? ` for ${count(moving.length)}` : ""}. ${needs.length ? `${about}.` : (why ?? "")}`.trim() };
+  if (made) return { title: made.name, line: `A new ${placeWord(made.kind)}${made.intoName ? ` in ${made.intoName}` : ""}${moving.length ? ` for ${count(moving.length)}` : ""}. ${needs.length ? `${about}.` : (why ?? "")}`.trim() };
   if (moving.length) return { title: does, line: why ?? `Into ${listed(places.filter((place) => place.items.length).map(({ name }) => name))}.` };
   return { title: does, line: why ?? "A clearer name would help." };
 }

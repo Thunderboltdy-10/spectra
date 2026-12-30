@@ -1,5 +1,8 @@
 import type { LoopDeps } from "../loop";
 import { describe, expect, it } from "vitest";
+import { SHIPPED_FAMILIES } from "../../../../../../shared/model-families";
+import { readChatModels, readModelSettings } from "../../../../../../shared/models";
+import type { ModelsPort } from "../backend";
 import { COMMAND_CATALOG } from "../../../commands/ai-reach";
 import { emptyLoopState, runHarnessLoop, type ModelCaller } from "../loop";
 import { MemoryBackend } from "../memory-backend";
@@ -25,8 +28,20 @@ function toolResults(messages: HarnessMessage[]) {
   return messages.flatMap((message) => (message.role === "tool" ? [message.content] : []));
 }
 
-function setup(ai: unknown = {}, policy?: LoopDeps["policy"]) {
-  const backend = new MemoryBackend();
+const models: ModelsPort = {
+  read: async () => ({
+    settings: readModelSettings({}),
+    chat: readChatModels({}),
+    standings: { claude: { models: [{ id: "opus", label: "Opus" }, { id: "haiku", label: "Haiku" }] } },
+    families: SHIPPED_FAMILIES,
+    thinking: {},
+  }),
+  picks: async () => [],
+  set: async () => {},
+};
+
+function setup(ai: unknown = {}, decide?: LoopDeps["decide"]) {
+  const backend = Object.assign(new MemoryBackend(), { models });
   // The commands below name October 2026 dates; the clock stands before them.
   const session = createSession({ backend, prompt: "test", now: () => Date.UTC(2026, 9, 5, 7, 0) });
   const tools = buildHarnessTools(session);
@@ -36,7 +51,7 @@ function setup(ai: unknown = {}, policy?: LoopDeps["policy"]) {
       systemPrompt: "test",
       tools,
       callModel: scripted(turns),
-      policy: policy ?? ((effect, category, area) => permissionDecision(effect, category, prefs, area)),
+      decide: decide ?? ((call) => permissionDecision(call.effect, call.category, prefs, call.area)),
       runId: "run",
       signal: new AbortController().signal,
     });
@@ -53,7 +68,7 @@ describe("find_commands", () => {
       { text: "Ready.", toolCalls: [] },
     ]);
     const result = toolResults(outcome.state.messages).join("\n");
-    expect(result).toContain('run_command {id: "work.insert_reference", args: {hostWorkId: string, targetWorkId: string, label?: string, after?: string, before?: string, at?: start|end, show?: one|all, sections?: array}}');
+    expect(result).toContain('run_command {id: "work.insert_reference", args: {hostWorkId: string, targetWorkId: string, label?: string, after?: string, before?: string, at?: start|end, item?: string, field?: prompt|front|back|explanation|description, slide?: string, x?: number, y?: number, width?: number, height?: number, show?: one|all, sections?: array, graph?: string, cells?: string}}');
     expect(result).toContain("after names a heading");
     expect(result).not.toContain("call insert_reference directly");
   });
@@ -90,7 +105,7 @@ describe("find_commands", () => {
   it("says how to run a command, or why only the user can", async () => {
     const { run } = setup();
     const outcome = await run([
-      { text: "", toolCalls: [call("f1", "find_commands", { query: "add an event to my calendar" }), call("f2", "find_commands", { query: "give spectra full control" })] },
+      { text: "", toolCalls: [call("f1", "find_commands", { query: "add an event to my calendar" }), call("f2", "find_commands", { query: "give spectra full access" })] },
       { text: "Done.", toolCalls: [] },
     ]);
     const [calendar, permissions] = toolResults(outcome.state.messages);
@@ -120,20 +135,20 @@ describe("run_command", () => {
     ]);
     expect(outcome.status).toBe("paused");
     if (outcome.status !== "paused") return;
-    expect(outcome.pending).toMatchObject({ kind: "approval", toolName: "run_command", category: "sharing" });
+    expect(outcome.pending).toMatchObject({ kind: "approval", toolName: "run_command", category: "external_send", options: [{ key: "allow", label: "Send" }, { key: "deny", label: "Don't send" }] });
     expect(outcome.pending.question).toMatch(/Share .* so they can view it\?/);
     expect(backend.commands).toEqual([]);
   });
 
   it("refuses commands only the user may run, and every self-grant", async () => {
-    const { backend, run } = setup({ permissionFullControl: true });
+    const { backend, run } = setup({ permissionProfile: "full" });
     const outcome = await run([
       {
         text: "",
         toolCalls: [
-          call("r1", "run_command", { id: "permissions.ai", args: { permissionFullControl: true } }),
-          call("r2", "run_command", { id: "settings.change", args: { patch: { ai: { permissionAllow: ["sharing"] } } } }),
-          call("r3", "run_command", { id: "settings.change", args: { patch: { ai: { permissionDeny: [] } } } }),
+          call("r1", "run_command", { id: "permissions.ai", args: { permissionProfile: "full" } }),
+          call("r2", "run_command", { id: "settings.change", args: { patch: { ai: { permissionProfile: "full" } } } }),
+          call("r3", "run_command", { id: "settings.change", args: { patch: { ai: { permissionRows: [] } } } }),
           call("r4", "run_command", { id: "devices.native_writes", args: {} }),
           call("r5", "run_command", { id: "nope.missing", args: {} }),
         ],
@@ -141,7 +156,7 @@ describe("run_command", () => {
       { text: "I cannot do those.", toolCalls: [] },
     ]);
     const results = toolResults(outcome.state.messages);
-    expect(results[0]).toMatch(/Only the user can do "Change Spectra AI permissions"/);
+    expect(results[0]).toMatch(/Only the user can do "Change what an AI may do"/);
     expect(results[1]).toMatch(/cannot change its own permissions/);
     expect(results[2]).toMatch(/cannot change its own permissions/);
     expect(results[3]).toMatch(/Only the user can do "Change native writes"/);
@@ -188,7 +203,7 @@ describe("run_command", () => {
     const withExamples = COMMAND_CATALOG.flatMap((entry) => (entry.reach.kind === "tool" ? [{ entry, reach: entry.reach }] : []));
     for (const { entry, reach } of withExamples) {
       // Optional backend capabilities are offered only when supported.
-      if (!["hand_off", "undo_previous_run"].includes(reach.tool)) expect(runnable.has(reach.tool), entry.id).toBe(true);
+      if (!["hand_off", "undo_previous_run", "add_picture", "export_artifact"].includes(reach.tool)) expect(runnable.has(reach.tool), entry.id).toBe(true);
     }
     for (const { entry, reach } of withExamples.filter(({ reach }) => reach.appCommand)) {
       expect(reach.example, entry.id).toBeDefined();

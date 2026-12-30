@@ -19,8 +19,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { ArtifactTypeKey } from "../artifacts/types";
 import { workTypeFilters } from "./node-identity";
-import { hiddenAsDefault, hiddenTypesLabel } from "./hidden-types";
-import type { ReactNode } from "react";
+import { hiddenAsDefault, hiddenTypesLabel, withoutFilter } from "./hidden-types";
+import { useEffect, useRef, type ReactNode } from "react";
+import type { SearchLabel } from "../library-index/search-box";
 import type { CardSize } from "./library-view";
 import type { ListOrder, SortDirection } from "./tree-model";
 
@@ -52,6 +53,11 @@ export const controlActiveClass =
 export function SurfaceSearch({
   value,
   onChange,
+  labels = [],
+  onRemoveLabel,
+  onTakeBackLabel,
+  onRest,
+  onClear,
   scopeLabel,
   className,
   onMoveToResults,
@@ -60,6 +66,14 @@ export function SurfaceSearch({
 }: {
   value: string;
   onChange: (next: string) => void;
+  /** What the search was understood to say (library-index/search-box.ts). */
+  labels?: readonly SearchLabel[];
+  onRemoveLabel?: (index: number) => void;
+  /** Backspace in front of the words turns the last label back into words. */
+  onTakeBackLabel?: () => void;
+  /** The box is left: what stands at its end is finished. */
+  onRest?: () => void;
+  onClear?: () => void;
   /** What is being searched, so the placeholder tells the truth about scope. */
   scopeLabel: string;
   className?: string;
@@ -67,13 +81,51 @@ export function SurfaceSearch({
   onOpenFirstResult?: () => void;
   descriptionId?: string;
 }) {
+  const field = useRef<HTMLInputElement>(null);
+  const shown = useRef<HTMLSpanElement>(null);
+  // More labels than there is room for: the last one said stays in view, beside the words.
+  useEffect(() => {
+    if (shown.current) shown.current.scrollLeft = shown.current.scrollWidth;
+  }, [labels.length]);
   return (
     <SearchField
+      ref={field}
       value={value}
       onChange={onChange}
+      onClearAll={onClear}
       label={`Search ${scopeLabel}`}
+      placeholder={labels.length ? "" : `Search ${scopeLabel}`}
       aria-describedby={descriptionId}
+      leading={
+        labels.length ? (
+          <span ref={shown} className="search-labels" role="group" aria-label="Looking for">
+            {labels.map((label, index) => (
+              <button
+                key={label.key}
+                type="button"
+                className="search-label"
+                title={`Stop looking for ${label.label}`}
+                aria-label={`${label.label}. Press to stop looking for it`}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onRemoveLabel?.(index);
+                  field.current?.focus();
+                }}
+              >
+                <span className="truncate">{label.label}</span>
+                <X aria-hidden className="size-3" />
+              </button>
+            ))}
+          </span>
+        ) : undefined
+      }
+      onBlur={onRest}
       onKeyDown={(event) => {
+        if (event.key === "Backspace" && labels.length && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+          event.preventDefault();
+          onTakeBackLabel?.();
+          return;
+        }
         if (event.key === "ArrowDown" && onMoveToResults) {
           event.preventDefault();
           onMoveToResults();
@@ -200,7 +252,7 @@ function ShownTypes({ hidden, onChange }: { hidden: readonly string[]; onChange:
             <button
               type="button"
               tabIndex={-1}
-              className="-my-1 ml-2 rounded-chip px-1.5 py-1 text-micro text-[var(--text-secondary)] opacity-0 hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] group-hover/type:opacity-100 group-data-[highlighted]/type:opacity-100"
+              className="-my-1 ml-2 rounded-chip px-1.5 py-1 text-micro text-[var(--text-secondary)] opacity-0 hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)] group-hover/type:opacity-100 group-data-[highlighted]/type:opacity-100"
               title={`Show only ${type.label}`}
               onClick={(event) => {
                 event.preventDefault();
@@ -217,15 +269,41 @@ function ShownTypes({ hidden, onChange }: { hidden: readonly string[]; onChange:
   );
 }
 
-/** Said beside the place while something is out of sight, with the way back. */
-export function SurfaceHiddenTypes({ hidden, onClear }: { hidden: readonly string[]; onClear: () => void }) {
+/**
+ * A filter that is on: its button stands in the bar and says which one, its
+ * name opens the choices and its cross takes it off in one press. Without a
+ * filter there is no button; the choices wait in View options.
+ */
+export function SurfaceFilter({ label, glyph, choices, onClear, clearLabel, width = "w-[230px]" }: { label: string; glyph: ReactNode; choices: ReactNode; onClear: () => void; clearLabel: string; width?: string }) {
+  return (
+    <span role="group" aria-label={`Filter: ${label}`} className="surface-filter" data-surface-filter>
+      <DropdownMenu>
+        <DropdownMenuTrigger className="surface-filter-name" title={`Showing ${label}. Press to change it`}>
+          {glyph}
+          <span className="truncate">{label}</span>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className={width}>
+          {choices}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <button type="button" className="surface-filter-clear" title={clearLabel} aria-label={clearLabel} onClick={onClear}>
+        <X className="size-3.5" />
+      </button>
+    </span>
+  );
+}
+
+/** The kinds left in sight, while the reader has put some out of it. Tasks start out of sight, which is no filter. */
+export function SurfaceHiddenTypes({ hidden, onChange }: { hidden: readonly string[]; onChange: (next: readonly string[]) => void }) {
   if (!hidden.length || hiddenAsDefault(hidden)) return null;
   return (
-    <button type="button" className={cn(controlClass, "shrink-0 text-[var(--text-secondary)]")} title="Show everything again" aria-label={`${hiddenTypesLabel(hidden)}. Show everything again`} onClick={onClear}>
-      <SlidersHorizontal className="size-3.5" />
-      <span className="surface-bar-label">{hiddenTypesLabel(hidden)}</span>
-      <X className="size-3" />
-    </button>
+    <SurfaceFilter
+      label={hiddenTypesLabel(hidden)}
+      glyph={<SlidersHorizontal className="size-3.5" />}
+      choices={<ShownTypes hidden={hidden} onChange={onChange} />}
+      clearLabel="Take this filter off"
+      onClear={() => onChange(withoutFilter(hidden))}
+    />
   );
 }
 
@@ -263,7 +341,7 @@ export function SurfaceAddButton({ disabled, importing, onAdd }: { disabled?: bo
       {...commandTarget("library.import")}
     >
       {importing ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5 surface-add-glyph" />}
-      Add
+      <span className="surface-make-word">Add</span>
     </button>
   );
 }
@@ -292,12 +370,12 @@ export function SurfaceNewButton({
       type="button"
       className={cn(controlClass, "font-semibold text-[var(--text-primary)]")}
       disabled={disabled}
-      title={disabled ? disabledTitle : undefined}
+      title={disabled ? disabledTitle : label}
       onClick={onNew}
       {...commandTarget("work.create")}
     >
       <Plus className="size-3.5" />
-      {label}
+      <span className="surface-make-word">{label}</span>
     </button>
   );
   if (!(disabled && disabledTitle)) return button;
@@ -385,18 +463,17 @@ export function SurfaceMoreMenu<View extends string>({
   /** Chooses everything in view, the way Ctrl+A does. */
   onSelectAll?: () => void;
 }) {
-  // Tasks start out of sight; only a choice the reader made shows the dot.
-  const narrowed = (hidden.length > 0 && !hiddenAsDefault(hidden)) || (ordered && sortKey !== "sections");
+  const reordered = ordered && sortKey !== "sections";
   return (
     <DropdownMenu>
-      {/* A filter or an order in force shows as a dot on the menu, never as a pressed button. */}
+      {/* An order of the reader's own shows as a dot here. A filter has its own button in the bar while it is on (SurfaceFilter). */}
       <DropdownMenuTrigger
         className={cn(controlClass, "relative w-8 justify-center px-0 data-[state=open]:bg-[var(--bg-hover)]")}
-        aria-label={narrowed ? "View options, a filter or order is on" : "View options"}
+        aria-label={reordered ? "View options, an order is on" : "View options"}
         title="View options"
       >
         <MoreHorizontal className="size-4" />
-        {narrowed ? <span aria-hidden className="absolute right-1 top-1.5 size-1.5 rounded-full bg-[var(--brand-primary)]" /> : null}
+        {reordered ? <span aria-hidden className="absolute right-1 top-1.5 size-1.5 rounded-full bg-[var(--brand-primary)]" /> : null}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[230px]">
         {place}

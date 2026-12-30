@@ -31,11 +31,13 @@ function publicConvexWrites() {
     if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file.endsWith(".d.ts")) continue;
     const moduleName = file.slice(0, -3);
     const source = readFileSync(join(CONVEX_DIR, file), "utf8");
+    // An action that only reads has a builder of its own.
+    const made = ["mutation", "action", "readingAction"];
     const builders = new Set(["mutation", "action"]);
     for (const imported of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']\.\/(?:functions|orgNodeMutation)["']/g)) {
       for (const binding of imported[1].split(",")) {
         const [original, alias] = binding.trim().split(/\s+as\s+/);
-        if (original === "mutation" || original === "action") builders.add(alias ?? original);
+        if (made.includes(original)) builders.add(alias ?? original);
       }
     }
     for (const match of source.matchAll(/^export const (\w+) = (\w+)\b/gm))

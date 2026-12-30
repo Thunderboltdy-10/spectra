@@ -1,5 +1,6 @@
 import type { ModelRequest } from "@/features/spectra/ai/harness/model";
-import { subscriptionProviderFrom } from "@/features/spectra/ai/harness/subscription-runtime";
+import { orderOf, SPECTRA, spectraMayAnswer } from "@/features/spectra/ai/harness/who-answers";
+import { onPlan } from "../../../../../shared/models";
 import { readRunPreferences } from "../run/harness/environment";
 import { query } from "../run/harness/io";
 
@@ -11,12 +12,12 @@ import { query } from "../run/harness/io";
  */
 export async function agentRuntime(actorClerkId: string): Promise<ModelRequest["runtime"]> {
   const prefs = await readRunPreferences(actorClerkId).catch(() => null);
-  if (!prefs || !subscriptionProviderFrom(prefs.runtime.provider)) return undefined;
-  const then = prefs.runtime.then.includes("spectra") ? prefs.runtime.then : [...prefs.runtime.then, "spectra" as const];
+  const order = orderOf(prefs?.runtime);
+  if (!prefs || !onPlan(order[0]?.maker ?? "spectra")) return undefined;
   const me = await query<unknown & object, { accountId?: unknown } | null>("identity:me", { actorClerkId }).catch(() => null);
   return {
     ...prefs.runtime,
-    then,
+    ...(spectraMayAnswer(prefs.runtime) ? {} : { order: [...order, SPECTRA] }),
     ...(me?.accountId ? { accountId: String(me.accountId) } : {}),
   };
 }

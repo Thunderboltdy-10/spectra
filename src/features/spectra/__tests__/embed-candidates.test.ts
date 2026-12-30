@@ -36,9 +36,9 @@ describe("embed picker candidates", () => {
     expect(ids(rankEmbedCandidates({ artifacts, containerId: "self", query: "potato osmosis" }))).toEqual(["mid"]);
   });
 
-  it("lists semantic hits first, in their order, then the word matches", () => {
+  it("lists the one named by the words first, then semantic hits in their order, then the other word matches", () => {
     expect(
       ids(rankEmbedCandidates({ artifacts, containerId: "self", query: "cell", searchIds: ["new", "self", "gone"] })),
-    ).toEqual(["new", "mid", "old"]);
+    ).toEqual(["old", "new", "mid"]);
   });
 });

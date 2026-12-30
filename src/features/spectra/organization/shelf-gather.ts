@@ -10,11 +10,13 @@ import { treeFailureMessage, useTreeActions } from "./tree-client";
 import { useWorkUnitActions } from "../work-units/use-work-units";
 import { placeNameOnPage, undoMove } from "./workspace-transfer";
 import { useWorkspaceFrom } from "./make-workspace";
+import { dropOnOpenPage, openPageDropAt, showOpenPageDrop, type OpenPageDrop } from "./open-page-drop";
 
 /*
  * Dragging cards on a shelf (LIBRARY.md, "Folders"). The card itself follows
  * the hand. Let go on another card, the two go into a new folder; let go on a
- * workspace, a folder or a step of the path, it moves there; let go anywhere
+ * workspace, a folder or a step of the path, it moves there; let go on the page
+ * open beside the Library, it is shown in it or beside it; let go anywhere
  * else, nothing happens, unless a folder opened under the hand on the way:
  * then its own page takes it. Let go on "New workspace", it becomes one. A picked card brings everything picked along,
  * and the tray takes what is let go on it. Pointer events, like the rest of the organiser's
@@ -45,10 +47,21 @@ export function useShelfGather(): ShelfGather {
     const held = useTray.getState().items;
     const carried = node && trayHolds(held)(node) ? [...new Set([nodeId, ...held.flatMap((item) => (item.nodeId ? [item.nodeId] : []))])] : [nodeId];
     const targets = placesOnly || (carried.length > 1 && held.some((item) => item.kind !== "artifact")) ? "[data-tray-drop],[data-work-unit-drop],[data-workspace-drop],[data-shelf-place]" : "[data-tray-drop],[data-work-unit-drop],[data-workspace-drop],[data-shelf-item],[data-shelf-place]";
+    const works = [
+      ...new Map(
+        [node, ...(carried.length > 1 ? held : [])].flatMap((each) => {
+          const item = each && ("key" in each ? each : trayItemOf(each));
+          return item?.kind === "artifact" ? [[item.id, { id: item.id, title: item.title, ...(item.type ? { type: item.type } : {}) }] as const] : [];
+        }),
+      ).values(),
+    ];
+    // A page shows artifacts: with a folder or a thread among them, it takes none.
+    const forPage = works.length === carried.length ? works.map((work) => work.id) : [];
     const spring = folderSpring();
     const start = { x: event.clientX, y: event.clientY };
     let dragging = false;
     let over: HTMLElement | null = null;
+    let onPage: { drop: OpenPageDrop; at: { x: number; y: number } } | null = null;
     let ghost: HTMLElement | null = null;
 
     const move = (moved: PointerEvent) => {
@@ -75,6 +88,10 @@ export function useShelfGather(): ShelfGather {
         under?.setAttribute("data-gather-over", "true");
         over = under;
       }
+      const at = { x: moved.clientX, y: moved.clientY };
+      const drop = under ? null : openPageDropAt(document.elementFromPoint(at.x, at.y), at.x, at.y, forPage);
+      onPage = drop && { drop, at };
+      showOpenPageDrop(drop);
     };
 
     // A press on a card is never the start of selecting text.
@@ -88,6 +105,7 @@ export function useShelfGather(): ShelfGather {
       window.removeEventListener("keydown", escape, true);
       over?.removeAttribute("data-gather-over");
       spring.stop();
+      showOpenPageDrop(null);
       if (dragging) useTray.setState({ dragging: false });
       ghost?.remove();
       ghost = null;
@@ -108,12 +126,11 @@ export function useShelfGather(): ShelfGather {
       }
       const unitId = over?.dataset.workUnitDrop;
       if (unitId) {
-        const nodes = [node, ...(carried.length > 1 ? held : [])];
-        const works = nodes.flatMap((each) => {
-          const item = each && ("key" in each ? each : trayItemOf(each));
-          return item?.kind === "artifact" ? [{ id: item.id, title: item.title, ...(item.type ? { type: item.type } : {}) }] : [];
-        });
-        void drop.current.join({ id: unitId, title: over?.dataset.workUnitName ?? "" }, [...new Map(works.map((work) => [work.id, work])).values()]);
+        void drop.current.join({ id: unitId, title: over?.dataset.workUnitName ?? "" }, works);
+        return;
+      }
+      if (onPage) {
+        dropOnOpenPage(onPage.drop, works, onPage.at);
         return;
       }
       if (over?.dataset.workspaceDrop !== undefined) {

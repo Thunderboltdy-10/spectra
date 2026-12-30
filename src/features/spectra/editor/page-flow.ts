@@ -167,9 +167,9 @@ export function measureGaps(view: EditorView): Gap[] {
   const isPlaced = (top: number, height: number) =>
     placed.some((gap) => Math.abs(gap.top - top) < 0.5 && Math.abs(gap.height - height) < 0.5);
 
-  /** Every line of the text in `node` at `pos`, as laid out now. */
+  /** Every line of the text in `node` at `pos`, as laid out now. What isn't text (an embed, a picture, a table) counts as one line, as tall as it is. */
   const linesOf = (node: ProseMirrorNode, pos: number, added: number): Line[] => {
-    const textblocks: Array<{ pos: number; node: ProseMirrorNode }> = [];
+    const textblocks: Array<{ pos: number; node: ProseMirrorNode; whole?: true }> = [];
     if (node.isTextblock) textblocks.push({ pos, node });
     else
       node.descendants((child, offset) => {
@@ -177,13 +177,22 @@ export function measureGaps(view: EditorView): Gap[] {
           textblocks.push({ pos: pos + 1 + offset, node: child });
           return false;
         }
-        // A table inside a list or a quote moves as a whole.
-        return child.type.name !== "table";
+        // A table inside a list or a quote moves as a whole, and so does an embed or a picture.
+        if (child.type.name !== "table" && !(child.isBlock && child.isAtom)) return true;
+        textblocks.push({ pos: pos + 1 + offset, node: child, whole: true });
+        return false;
       });
     const lines: Line[] = [];
     for (const textblock of textblocks) {
       const element = view.nodeDOM(textblock.pos);
-      if (!(element instanceof HTMLElement) || !textblock.node.content.size) continue;
+      if (!(element instanceof HTMLElement)) continue;
+      if (textblock.whole) {
+        const box = element.getBoundingClientRect();
+        const line = { rawTop: local(box.top), rawBottom: local(box.bottom) };
+        if (box.height) lines.push({ ...line, top: unshift(line.rawTop) + added, bottom: unshift(line.rawBottom) + added, textblock, index: 0 });
+        continue;
+      }
+      if (!textblock.node.content.size) continue;
       const range = document.createRange();
       range.selectNodeContents(element);
       const rects = [...range.getClientRects()]
@@ -341,7 +350,9 @@ export function measureGaps(view: EditorView): Gap[] {
         // A whole paragraph goes over with its bullet: the gap goes before its list item.
         const startPos = breakAt === first ? itemStart(target.textblock.pos) : lineStart(target);
         if (startPos === null) continue;
-        const gap = Math.max(nextTop(sheets, targetTop) - targetTop, target.bottom - target.top);
+        const over = nextTop(sheets, targetTop) - targetTop;
+        // The spacer of a split line is a line itself, so at least as tall as one.
+        const gap = breakAt === first ? over : Math.max(over, target.bottom - target.top);
         if (gap <= 0.5) continue;
         gaps.push({ kind: breakAt === first ? "block" : "line", pos: startPos, height: gap });
         lastBreak = breakAt;
@@ -470,6 +481,18 @@ function settled(a: Gap[], b: Gap[]) {
       );
     })
   );
+}
+
+/** More rounds than any page takes: a table pushed over, then what follows it. */
+const MOST_ROUNDS = 24;
+
+/** Lays the page out now, until no break moves, for a page that is drawn once and not lived in. */
+export function settlePages(view: EditorView) {
+  for (let round = 0; round < MOST_ROUNDS; round += 1) {
+    const gaps = measureGaps(view);
+    if (settled(gaps, pageFlowKey.getState(view.state)?.gaps ?? [])) return;
+    view.dispatch(view.state.tr.setMeta(pageFlowKey, gaps).setMeta("addToHistory", false));
+  }
 }
 
 export const PageFlow = Extension.create({

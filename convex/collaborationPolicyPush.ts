@@ -20,12 +20,12 @@ export function collaborationGatewayOrigin() {
 
 /** Tell the gateway which rooms to check now. Its sweep still catches a missed one. */
 export const notify = internalAction({
-  args: { artifactIds: v.array(v.string()) },
+  args: { artifactIds: v.array(v.string()), /** Folders, works and spaces whose people changed, as "folder:id" (convex/placeRooms.ts). */ places: v.optional(v.array(v.string())) },
   handler: async (_ctx, args) => {
     const origin = collaborationGatewayOrigin();
     const secret = process.env.SPECTRA_COLLAB_BRIDGE_KEY;
     if (!origin || !secret) return;
-    const body = JSON.stringify({ artifactIds: args.artifactIds, at: Date.now() });
+    const body = JSON.stringify({ artifactIds: args.artifactIds, ...(args.places ? { places: args.places } : {}), at: Date.now() });
     const encoder = new TextEncoder();
     const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(body));

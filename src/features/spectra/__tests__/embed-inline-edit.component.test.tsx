@@ -123,7 +123,7 @@ describe("editing an embedded artifact where it is embedded", () => {
     const open = vi.fn();
     render(<ArtifactEmbedById embedId="embed-1" editInPlace onOpenSource={open} />);
     fireEvent.click(preview());
-    await waitFor(() => expect(open).toHaveBeenCalledWith("deck-1"));
+    await waitFor(() => expect(open).toHaveBeenCalledWith("deck-1", undefined));
     expect(document.querySelector("[data-embed-editor]")).toBeNull();
   });
 

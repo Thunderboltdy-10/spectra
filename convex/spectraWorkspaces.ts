@@ -21,6 +21,7 @@ import { isWorkspaceMotif } from "../shared/workspace-motifs";
 import { readMotifSoon } from "./workspaceMotifs";
 import { workspacePage } from "./catalogPages";
 import { moveOwnNodes, removeEmptyFolder } from "./orgTree";
+import { forgetPlace } from "./placeForgetting";
 import { suggestFolderName } from "../shared/folder-name";
 import {
   createFolderNode,
@@ -1033,6 +1034,7 @@ export const continuePermanentDelete = internalMutation({
         });
       } else {
         await purgeSourceNodes(ctx, "workspace", workspace._id);
+        await forgetPlace(ctx, "space", workspace._id);
         await ctx.db.delete(workspace._id);
         await ctx.db.patch(job._id, {
           phase: "complete",

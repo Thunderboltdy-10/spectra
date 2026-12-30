@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextStepsOf, readNextStep, splitNextSteps, withoutNextSteps } from "../ai/next-steps";
+import { freshSteps, nextStepsOf, readNextStep, splitNextSteps, withoutNextSteps } from "../ai/next-steps";
 
 describe("next steps after a reply", () => {
   it("takes the line off the reply and keeps up to three steps", () => {
@@ -36,5 +36,17 @@ describe("next steps after a reply", () => {
     expect(readNextStep("email: Draft a reply to Ms Okafor")).toEqual({ text: "Draft a reply to Ms Okafor", kind: "mail" });
     expect(readNextStep("Why: is it so?")).toEqual({ text: "Why: is it so?", kind: "ask" });
     expect(readNextStep("Explain crossing over")).toEqual({ text: "Explain crossing over", kind: "ask" });
+  });
+});
+
+describe("doing it again at a set time", () => {
+  const offered = (...steps: string[]) => ({ metadata: { nextSteps: steps } });
+  it("is a step of its own kind", () => {
+    expect(readNextStep("schedule: Do this every Monday")).toEqual({ text: "Do this every Monday", kind: "schedule" });
+  });
+  it("is offered once in a thread, and leaves the other steps alone", () => {
+    const steps = nextStepsOf(offered("schedule: Do this every Monday", "Explain the second one").metadata);
+    expect(freshSteps(steps, [{}, offered("quiz: Quiz me")])).toHaveLength(2);
+    expect(freshSteps(steps, [offered("schedule: Do this every day")])).toEqual([{ text: "Explain the second one", kind: "ask" }]);
   });
 });

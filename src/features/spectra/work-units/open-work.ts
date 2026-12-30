@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { openWorkInSide } from "../components/side-open";
+import { isPracticeId } from "../data/practice";
 import type { SetWork } from "../panes/library-sets";
 
 /*
@@ -11,8 +12,8 @@ import type { SetWork } from "../panes/library-sets";
  */
 
 export type OpenWork = { id: string; title: string };
-/** On its own page with its chat beside it, or with what comes next, or alone; or with one of its artifacts full size in it. */
-export type OpenHow = "chat" | "continue" | "overview" | { full: string };
+/** On its own page with its chat beside it, or with what comes next, or alone; or with one of its artifacts beside it, or full size in it. */
+export type OpenHow = "chat" | "continue" | "overview" | { beside: string } | { full: string };
 
 type State = {
   /** The work in front, which Spectra is told about. */
@@ -32,7 +33,10 @@ type State = {
 
 export const useOpenWork = create<State>()(() => ({ front: null, asked: null, from: {}, overview: {}, aside: {}, naming: null, starting: null }));
 
-export const continueWork = (id: string, how: OpenHow = "continue") => useOpenWork.setState({ asked: { id, how } });
+/** A work practised with in Setup has no page. */
+export const continueWork = (id: string, how: OpenHow = "continue") => {
+  if (!isPracticeId(id)) useOpenWork.setState({ asked: { id, how } });
+};
 /**
  * Opens one of a work's artifacts in the same panel as any other artifact, and
  * nothing about the work changes. Full size, from there, it gets its tab in the work.

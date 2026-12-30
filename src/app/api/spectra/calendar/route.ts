@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireActor } from "@/lib/auth-server";
+import { requireAccount, requireActor } from "@/lib/auth-server";
+import { addOutsideEvent, changeOutsideEvent, removeOutsideEvent } from "@/lib/connectors/calendar-write";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { badRequest, ok } from "@/lib/http";
 import { withRouteErrorHandling } from "@/lib/route-handler";
@@ -63,11 +64,34 @@ export async function GET(request: NextRequest) {
   }, request);
 }
 
+/** An event in Google Calendar or Outlook, changed there and then here (04, "Changing an outside event"). */
+async function outsideAction(action: string, body: Record<string, unknown>) {
+  const { accountId } = await requireAccount();
+  const timeZone = text(body.timezone, 100) || "UTC";
+  const layerId = text(body.layerId, 180);
+  if (action === "addOutside") {
+    const startAt = finite(body.startAt);
+    const endAt = finite(body.endAt);
+    if (startAt === undefined || endAt === undefined) return badRequest("An event needs a start and an end.");
+    return ok({ data: await addOutsideEvent(accountId, {
+      layerId, title: text(body.title, 300), startAt, endAt, allDay: body.allDay === true, timeZone, requestId: text(body.requestId, 100) || crypto.randomUUID(),
+      ...(text(body.location, 300) ? { location: text(body.location, 300) } : {}), ...(text(body.notes, 8_000) ? { notes: text(body.notes, 8_000) } : {}),
+    }) });
+  }
+  const target = { layerId, providerId: text(body.providerId, 900), which: body.which === "all" ? "all" as const : "this" as const, ...(finite(body.date) !== undefined ? { date: finite(body.date)! } : {}) };
+  if (action === "removeOutside") return ok({ data: await removeOutsideEvent(accountId, target) });
+  return ok({ data: await changeOutsideEvent(accountId, target, {
+    ...(typeof body.title === "string" ? { title: text(body.title, 300) } : {}), ...(typeof body.notes === "string" ? { notes: text(body.notes, 8_000) } : {}),
+    ...(finite(body.startAt) !== undefined ? { startAt: finite(body.startAt)! } : {}), ...(finite(body.endAt) !== undefined ? { endAt: finite(body.endAt)! } : {}),
+  }, timeZone) });
+}
+
 export async function POST(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     await requireActor();
     const body = object(await request.json());
     const action = text(body.action, 100);
+    if (action === "addOutside" || action === "changeOutside" || action === "removeOutside") return outsideAction(action, body);
     if (action === "ensureMigration")
       return ok({
         data: await convexMutation("calendar:ensureLegacyMigration", {}),

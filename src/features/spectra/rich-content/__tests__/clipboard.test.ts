@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { Editor, Node } from "@tiptap/core";
+import { StarterKit } from "@tiptap/starter-kit";
 import { cleanOfficeHtml, pastedFiles, pastedText } from "../clipboard";
 
 const word = (body: string) =>
@@ -27,6 +30,57 @@ describe("pasting from Word", () => {
 
   it("leaves other HTML alone", () => {
     expect(cleanOfficeHtml("<p><b>Web</b> text</p>")).toBe("<p><b>Web</b> text</p>");
+  });
+});
+
+describe("a web page that writes the editor's own note", () => {
+  const note = (context: unknown) => `1 1 ${JSON.stringify(context)}`.replace(/"/g, "&quot;");
+  const Card = Node.create({
+    name: "card",
+    group: "block",
+    content: "block+",
+    addAttributes: () => ({ src: { default: null }, tone: { default: null } }),
+    parseHTML: () => [{ tag: "never" }],
+    renderHTML: ({ node }) => ["a", { href: node.attrs.src, "data-tone": node.attrs.tone }, 0],
+  });
+  const paste = (html: string, clean: boolean) => {
+    let made = "";
+    const editor = new Editor({
+      extensions: [StarterKit, Card],
+      content: "<p></p>",
+      editorProps: { ...(clean ? { transformPastedHTML: cleanOfficeHtml } : {}), transformPasted: (slice) => ((made = JSON.stringify(slice)), slice) },
+    });
+    editor.view.pasteHTML(html, new Event("paste") as ClipboardEvent);
+    editor.destroy();
+    return made;
+  };
+
+  it("can't put an address, markup or an element in through it", () => {
+    const html = `<p data-pm-slice="${note(["card", { src: "javascript:alert(1)", tone: "warm" }])}">Words</p>`;
+    expect(paste(html, false)).toContain("javascript:");
+    const made = paste(html, true);
+    expect(made).toContain("Words");
+    expect(made).toContain('"tone":"warm"');
+    expect(made).not.toContain("javascript:");
+  });
+
+  it("keeps plain values only, whatever the note looks like", () => {
+    const read = (context: string) => /data-pm-slice="([^"]*)"/.exec(cleanOfficeHtml(`<p DATA-PM-SLICE='${context}'>x</p>`))?.[1]?.replace(/&quot;/g, '"');
+    expect(read('1 1 ["table",{"colwidth":[120,null],"id":"a-1","wide":true}]')).toBe('1 1 ["table",{"colwidth":[120,null],"id":"a-1","wide":true}]');
+    expect(read('2 2 -1 ["listItem",null]')).toBe('2 2 -1 ["listItem",null]');
+    expect(read('1 1 ["card",{"tone":["img",{"onerror":"x"}],"html":"<b>","__proto__":{"onclick":"x"}}]')).toBe('1 1 ["card",{}]');
+    expect(read("1 1 {}")).toBe("1 1 []");
+    expect(read("nonsense")).toBe("0 0 []");
+  });
+
+  it("keeps loose table rows, and leaves other HTML exactly as it was", () => {
+    expect(cleanOfficeHtml('<tr data-pm-slice="1 1 []"><td>a</td></tr>')).toBe('<tr data-pm-slice="1 1 []"><td>a</td></tr>');
+    expect(cleanOfficeHtml("<p>Any <b>page")).toBe("<p>Any <b>page");
+  });
+
+  it("is what every editor uses", () => {
+    for (const name of ["artifact-rich-text-editor", "slide-text-field", "document-studio"])
+      expect(readFileSync(`src/features/spectra/components/${name}.tsx`, "utf8")).toMatch(/transformPastedHTML: cleanOfficeHtml/);
   });
 });
 

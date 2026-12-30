@@ -1,6 +1,8 @@
 import "server-only";
 
 import { cleanDescription, icsTime } from "../../../shared/outside-calendar";
+import { randomUUID } from "node:crypto";
+import { channelToken } from "../../../shared/provider-events";
 import { connectorGateway } from "./gateway";
 import { GoogleError, googleClient, type GoogleConnection } from "./google/api";
 import { GraphError, graphClient, GRAPH, type MicrosoftConnection } from "./microsoft/api";
@@ -21,16 +23,17 @@ const CAP = 2_000;
 const BATCH = 400;
 
 type Ability = "on" | "needs_permission" | undefined;
+export type CalendarConnection = Connection;
 type Connection = (GoogleConnection | MicrosoftConnection) & {
   provider: string;
   state: string;
   abilities?: { calendar?: Ability; tasks?: Ability };
 };
 type Layer = { id: string; kind: "calendar" | "tasks"; providerId: string; shown: boolean; cursor?: string; writable: boolean };
-type Row = {
+export type Row = {
   providerId: string; icalUid?: string; title: string; startAt?: number; endAt?: number; allDay: boolean; timezone?: string;
   location?: string; description?: string; status?: "confirmed" | "tentative" | "cancelled"; declined?: boolean; dueAt?: number;
-  doneAt?: number; rule?: string; exdates?: number[]; seriesId?: string; originalStartAt?: number; webUrl?: string; version?: string;
+  doneAt?: number; rule?: string; exdates?: number[]; seriesId?: string; originalStartAt?: number; masterId?: string; guests?: boolean; webUrl?: string; version?: string;
 };
 type Found = { providerId: string; name: string; writable: boolean; primary?: boolean; owned?: boolean };
 
@@ -99,11 +102,11 @@ const nearestFirst = (rows: Row[], now = Date.now()) => rows.sort((a, b) => Math
 
 // ------------------------------------------------------------------- Google
 
-type GoogleTime = { date?: string; dateTime?: string; timeZone?: string };
-type GoogleEvent = {
+export type GoogleTime = { date?: string; dateTime?: string; timeZone?: string };
+export type GoogleEvent = {
   id: string; iCalUID?: string; status?: string; summary?: string; location?: string; description?: string; htmlLink?: string; etag?: string;
   start?: GoogleTime; end?: GoogleTime; recurrence?: string[]; recurringEventId?: string; originalStartTime?: GoogleTime;
-  attendees?: Array<{ self?: boolean; responseStatus?: string }>;
+  attendees?: Array<{ self?: boolean; resource?: boolean; responseStatus?: string }>;
 };
 
 const googleAt = (time: GoogleTime | undefined) => {
@@ -113,8 +116,9 @@ const googleAt = (time: GoogleTime | undefined) => {
   return Number.isFinite(at) ? { at, allDay: false } : undefined;
 };
 
-function googleRow(event: GoogleEvent, zone: string | undefined): Row | null {
-  const start = googleAt(event.start);
+export function googleRow(event: GoogleEvent, zone: string | undefined): Row | null {
+  // One date of a series taken off comes with nothing but which date it was.
+  const start = googleAt(event.start) ?? (event.status === "cancelled" ? googleAt(event.originalStartTime) : undefined);
   if (!start) return null;
   const end = googleAt(event.end) ?? start;
   const rule = event.recurrence?.find((line) => line.startsWith("RRULE:"))?.slice(6);
@@ -142,6 +146,7 @@ function googleRow(event: GoogleEvent, zone: string | undefined): Row | null {
     ...(event.description ? { description: cleanDescription(event.description) } : {}),
     ...(event.status === "tentative" || event.status === "cancelled" ? { status: event.status } : {}),
     ...(declined ? { declined: true } : {}),
+    ...(event.attendees?.some((person) => !person.self && !person.resource) ? { guests: true } : {}),
     ...(rule ? { rule } : {}),
     ...(exdates.length ? { exdates } : {}),
     ...(event.recurringEventId && original ? { seriesId: event.recurringEventId, originalStartAt: original.at } : {}),
@@ -150,12 +155,13 @@ function googleRow(event: GoogleEvent, zone: string | undefined): Row | null {
   };
 }
 
+export const GOOGLE_CAL = "https://www.googleapis.com/calendar/v3";
 /** Pages read in one go, of 2,500 events each. Only the last one carries the mark to go on from: stopping before it would read them all again every time. */
 const GOOGLE_PAGES = 40;
 
 function googleCalendars(connection: GoogleConnection & Connection) {
   const client = googleClient(connection);
-  const CAL = "https://www.googleapis.com/calendar/v3";
+  const CAL = GOOGLE_CAL;
   const TASKS = "https://tasks.googleapis.com/tasks/v1";
   return {
     async calendars(): Promise<Found[]> {
@@ -261,11 +267,11 @@ function googleCalendars(connection: GoogleConnection & Connection) {
 
 // ---------------------------------------------------------------- Microsoft
 
-type GraphTime = { dateTime?: string; timeZone?: string };
-type GraphEvent = {
+export type GraphTime = { dateTime?: string; timeZone?: string };
+export type GraphEvent = {
   id: string; iCalUId?: string; subject?: string; bodyPreview?: string; isAllDay?: boolean; isCancelled?: boolean; showAs?: string;
   start?: GraphTime; end?: GraphTime; location?: { displayName?: string }; webLink?: string; changeKey?: string;
-  responseStatus?: { response?: string }; "@removed"?: unknown;
+  responseStatus?: { response?: string }; type?: string; seriesMasterId?: string; attendees?: Array<{ type?: string }>; "@removed"?: unknown;
 };
 
 /** Graph's times come in UTC (the Prefer header below); an all-day event keeps its date. */
@@ -276,7 +282,7 @@ const graphAt = (time: GraphTime | undefined, allDay: boolean) => {
   return Number.isFinite(at) ? at : undefined;
 };
 
-function graphRow(event: GraphEvent): Row | null {
+export function graphRow(event: GraphEvent): Row | null {
   const allDay = event.isAllDay === true;
   const startAt = graphAt(event.start, allDay);
   if (startAt === undefined) return null;
@@ -291,6 +297,8 @@ function graphRow(event: GraphEvent): Row | null {
     ...(event.bodyPreview ? { description: event.bodyPreview.slice(0, 1_500) } : {}),
     ...(event.isCancelled ? { status: "cancelled" as const } : event.showAs === "tentative" ? { status: "tentative" as const } : {}),
     ...(event.responseStatus?.response === "declined" ? { declined: true } : {}),
+    ...(event.seriesMasterId ? { masterId: event.seriesMasterId } : {}),
+    ...(event.attendees?.some((person) => person.type !== "resource") ? { guests: true } : {}),
     ...(event.webLink ? { webUrl: event.webLink } : {}),
     ...(event.changeKey ? { version: event.changeKey } : {}),
   };
@@ -329,8 +337,10 @@ function microsoftCalendars(connection: MicrosoftConnection & Connection) {
       const born = layer.cursor ? deltaAge(layer.cursor) : now;
       if (layer.cursor && now - born > 14 * DAY) return this.events({ ...layer, cursor: undefined });
       const incremental = safe(layer.cursor);
-      const upserts: Row[] = [];
+      const came: GraphEvent[] = [];
       const removed: string[] = [];
+      /** What a date of a series says when it comes with only its hours. */
+      const series = new Map<string, GraphEvent>();
       let link: string | undefined = incremental ?? fresh;
       let next: string | undefined;
       try {
@@ -341,8 +351,9 @@ function microsoftCalendars(connection: MicrosoftConnection & Connection) {
               removed.push(event.id);
               continue;
             }
-            const row = graphRow(event);
-            if (row) upserts.push(row);
+            // The series itself isn't something on a day; its dates are.
+            if (event.type === "seriesMaster") series.set(event.id, event);
+            else came.push(event);
           }
           next = result["@odata.deltaLink"] ?? next;
           link = safe(result["@odata.nextLink"]);
@@ -355,6 +366,17 @@ function microsoftCalendars(connection: MicrosoftConnection & Connection) {
         }
         throw error;
       }
+      const unsaid = [...new Set(came.flatMap((event) => (event.subject === undefined && event.seriesMasterId && !series.has(event.seriesMasterId) ? [event.seriesMasterId] : [])))];
+      for (const id of unsaid.slice(0, 50)) {
+        const master = await client.request<GraphEvent>("GET", `/me/events/${encodeURIComponent(id)}`, undefined, prefer).catch(() => null);
+        if (master) series.set(id, master);
+      }
+      const upserts = came.flatMap((event) => {
+        const master = event.seriesMasterId ? series.get(event.seriesMasterId) : undefined;
+        // Its own words where it has any: a date changed by itself differs from its series.
+        const row = graphRow(master ? { ...master, ...event, id: event.id } : event);
+        return row ? [row] : [];
+      });
       const cursor = next ? stamp(next, born) : undefined;
       if (incremental) await sendChanges(layer, upserts, removed, cursor);
       else await sendWhole(layer, nearestFirst(upserts, now), cursor);
@@ -387,6 +409,82 @@ function microsoftCalendars(connection: MicrosoftConnection & Connection) {
       return rows;
     },
   };
+}
+
+// ---------------------------------------------------------------- pushes
+
+/** The events Worker, which is the only one that tells one calendar's ping from another's. None on a computer of one's own. */
+function pushTo(provider: "google" | "microsoft") {
+  const events = process.env.SPECTRA_EVENTS_URL?.trim().replace(/\/$/, "");
+  const key = process.env.SPECTRA_EVENTS_KEY?.trim();
+  return events?.startsWith("https://") && key ? { address: `${events}/${provider}`, key } : null;
+}
+
+type Channel = { resource: string; channelId: string; resourceId?: string; expiresAt: number };
+const GOOGLE_CHANNEL_MS = 6.9 * DAY;
+/** Graph keeps a subscription on events for under seven days. */
+const OUTLOOK_CHANNEL_MS = 6.5 * DAY;
+const RENEW_AHEAD_MS = 25 * 3_600_000;
+/** Outlook has one subscription for every calendar in the account (convex/calendarWatch.ts). */
+const OUTLOOK_EVENTS = "events";
+
+/**
+ * Keeps an account's shown calendars watched, so a change made there comes in
+ * by itself: Google calendar by calendar, Outlook with one subscription. What
+ * ends soon is made again, what is no longer shown is let go. A calendar that
+ * can't be watched is read every half hour instead (calendarWatch.check).
+ */
+export async function watchCalendars(connectionId: string): Promise<{ state: string }> {
+  const connection = await connectorGateway<Connection | null>("connection", { connectionId });
+  if (!connection || connection.state !== "active" || connection.abilities?.calendar !== "on") return { state: "skipped" };
+  const provider = connection.provider === "microsoft" ? "microsoft" as const : "google" as const;
+  const target = pushTo(provider);
+  if (!target) return { state: "unreachable" };
+  const { calendars, channels } = await calendar<{ calendars: string[]; channels: Channel[] }>({ action: "watching", connectionId });
+  const token = await channelToken(target.key, provider, connectionId);
+  const soon = Date.now() + RENEW_AHEAD_MS;
+  const keep = (resource: string, channel: { id: string; resourceId?: string }, expiresAt: number) =>
+    calendar({ action: "watched", connectionId, resource, channelId: channel.id, ...(channel.resourceId ? { resourceId: channel.resourceId } : {}), expiresAt });
+  let watched = 0;
+  if (provider === "microsoft") {
+    const client = graphClient(connection as MicrosoftConnection);
+    const held = channels.find((channel) => channel.resource === OUTLOOK_EVENTS);
+    if (!calendars.length || (held && held.expiresAt > soon)) return { state: calendars.length ? "watching" : "none" };
+    const expiresAt = Date.now() + OUTLOOK_CHANNEL_MS;
+    const made = (held ? await client.renewSubscription(held.channelId, expiresAt).catch(() => null) : null)
+      ?? await client.subscribe({ resource: "me/events", notificationUrl: target.address, expiresAt, clientState: token, changeType: "created,updated,deleted" });
+    await keep(OUTLOOK_EVENTS, made, Date.parse(made.expirationDateTime) || expiresAt);
+    return { state: "watching" };
+  }
+  const client = googleClient(connection as GoogleConnection);
+  const stop = async (channel: Channel) => {
+    if (channel.resourceId) await client.request("POST", `${GOOGLE_CAL}/channels/stop`, { id: channel.channelId, resourceId: channel.resourceId }).catch(() => undefined);
+  };
+  for (const id of calendars) {
+    const held = channels.find((channel) => channel.resource === id);
+    if (held && held.expiresAt > soon) {
+      watched += 1;
+      continue;
+    }
+    try {
+      const expiration = Date.now() + GOOGLE_CHANNEL_MS;
+      const made = await client.request<{ id: string; resourceId?: string; expiration?: string }>(
+        "POST", `${GOOGLE_CAL}/calendars/${encodeURIComponent(id)}/events/watch`,
+        { id: randomUUID(), type: "web_hook", address: target.address, token, expiration });
+      await keep(id, made, Number(made.expiration) || expiration);
+      if (held) await stop(held);
+      watched += 1;
+    } catch (error) {
+      // Holidays and other calendars Google runs itself can't be watched. A lost permission or a limit stops the rest too.
+      if (!(error instanceof GoogleError)) throw error;
+    }
+  }
+  for (const channel of channels) {
+    if (calendars.includes(channel.resource)) continue;
+    await stop(channel);
+    await calendar({ action: "unwatched", connectionId, channelId: channel.channelId });
+  }
+  return { state: watched ? "watching" : "none" };
 }
 
 /** A delta link carries when its window was set, so an old one is let go. */

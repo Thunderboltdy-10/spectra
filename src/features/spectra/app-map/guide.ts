@@ -12,6 +12,8 @@ import type { AppHelp, AppIntro, AppTip, PageManifest } from "./types";
 
 /** What appears only once something is open or picked, in the order it matters. */
 export const TIPS: readonly AppTip[] = [
+  // The island marks itself after the third message sent from it (island/sends.ts), and never during Setup.
+  { id: "tip.island", at: "[data-island-tip] [data-agent-switch]", text: "Press the icon to change the agent or model." },
   { id: "tip.beside", at: ".pane-row--side .pane-tab:has([aria-selected='true'])", text: "Want more room? Drag this tab to the top row, or press full screen." },
   { id: "tip.tray", at: ".tray", text: "What you pick stays here while you look around." },
   { id: "tip.work", at: ".work-tab-slot", text: "Everything for this work is up here. Press one to open it." },
@@ -30,6 +32,7 @@ export const GUIDES: Readonly<Record<string, Guide>> = {
       { question: "Where do I ask Spectra something?", answer: "In the bar at the bottom of every page. Press Ctrl J to jump to it.", show: ["conversation.send"] },
       { question: "Where did my conversation go?", answer: "Your recent threads are on Home. Ctrl Shift F finds any of them.", show: ["conversation.find_thread"] },
       { question: "How do I find something fast?", answer: "Press Ctrl K anywhere to find artifacts, pages and settings, or to ask Spectra.", show: ["work.search"] },
+      { question: "Can Spectra do something every week by itself?", answer: "Yes. Press + beside Schedules on Home, say what to do and when. You can have five." },
     ],
   },
   library: {
@@ -73,6 +76,7 @@ export const GUIDES: Readonly<Record<string, Guide>> = {
     help: [
       { question: "How do I write an email?", answer: "Press Write. You can undo a send for ten seconds after it goes.", show: ["mail.write"] },
       { question: "Which accounts show here?", answer: "Google and Microsoft accounts connected with Mail ticked. Change that in Connections." },
+      { question: "What does Reply ready mean?", answer: "Spectra wrote an answer for you to check. Nothing is sent until you press Send." },
     ],
   },
   school: {

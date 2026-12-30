@@ -1,3 +1,4 @@
+import { requireFreshUpload } from "./durableStorageBindings";
 import { type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalAction, internalQuery, query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
@@ -7,7 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { resolveActorContext } from "./identityShared";
 import { writeAuditEvent } from "./auditShared";
-import { bumpPolicyVersion } from "./authorityShared";
+import { bumpShareable } from "./authorityShared";
 import { releaseClaimsForAccount } from "./regionClaims";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
@@ -805,7 +806,7 @@ export const changeMember = mutation({
         affectedResources.set(`${grant.resourceType}:${grant.resourceId}`, grant);
       }
       for (const grant of affectedResources.values()) {
-        await bumpPolicyVersion(ctx, grant.resourceType, grant.resourceId, grant.schoolId ?? school._id, actor.accountId);
+        await bumpShareable(ctx, grant.resourceType, grant.resourceId, grant.schoolId ?? school._id, actor.accountId);
         if (grant.resourceType === "artifact" || grant.resourceType === "agent") {
           const artifactId = ctx.db.normalizeId("spectraArtifacts", grant.resourceId);
           if (artifactId) await releaseClaimsForAccount(ctx, artifactId, membership.accountId, now);
@@ -1647,6 +1648,9 @@ export const submitFeedback = mutation({
     const message = args.message.trim().slice(0, 50_000);
     if (subject.length < 2 || message.length < 3)
       throw new Error("FEEDBACK_CONTENT_REQUIRED: Add a subject and detail.");
+    const files = args.attachments?.slice(0, FEEDBACK_ATTACHMENT_LIMIT) ?? [];
+    for (const file of new Set([args.screenshotStorageId, ...files.map((one) => one.storageId)]))
+      if (file) await requireFreshUpload(ctx, file);
     const now = Date.now();
     const feedbackId = await ctx.db.insert("feedbackReports", {
       schoolId: actor.membershipSchool?._id,
@@ -1657,9 +1661,9 @@ export const submitFeedback = mutation({
       message,
       ...(args.screenshotStorageId ? { screenshotStorageId: args.screenshotStorageId } : {}),
       ...(args.pagePath ? { pagePath: clean(args.pagePath, 300) } : {}),
-      ...(args.attachments?.length
+      ...(files.length
         ? {
-            attachments: args.attachments.slice(0, FEEDBACK_ATTACHMENT_LIMIT).map((file) => ({
+            attachments: files.map((file) => ({
               storageId: file.storageId,
               name: clean(file.name, 200) || "Attachment",
               mediaType: clean(file.mediaType, 120) || "application/octet-stream",
@@ -4205,6 +4209,8 @@ export const PURGE_SCHOOL_TABLES = [
   "spectraRunTabs",
   "spectraRunJobs",
   "spectraMessages",
+  "spectraThreadHistory",
+  "spectraTalks",
   "spectraAiRuns",
   "spectraThreads",
   "orgNodes",
@@ -4281,6 +4287,8 @@ export const PURGE_SCHOOL_INDEXES: Partial<
   artifactSnapshotObjects: "by_school_hash",
   collaborationRooms: "by_school_status",
   spectraMessages: "by_school_created",
+  spectraThreadHistory: "by_school",
+  spectraTalks: "by_school",
   spectraThreads: "by_school_status",
   spectraArtifacts: "by_school_status",
   spectraWorkspaces: "by_school_status",

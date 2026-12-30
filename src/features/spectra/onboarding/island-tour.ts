@@ -2,31 +2,32 @@
 
 import { spectraBus } from "../events";
 import { getRunTabs } from "../island/run-tabs";
+import { practiceHelping } from "../data/practice";
 import { demoHand, stopped } from "./demo-hand";
 import { LESSON } from "./practice-replies";
 import { setSetupScene } from "./setup-scene";
 
 /*
- * The island, shown by using it (08, "The island"): Spectra's own cursor
- * types, starts threads, opens one and carries it on, on the real island
- * with practice answers (practice-world.ts). A line above says what is being
- * shown. While it runs the island listens to it alone, so a hand passing over
- * can't pull it apart; leaving it early puts everything back.
+ * The island, shown by doing one small thing with it (08, "The island"): in
+ * the chat of a practice work, Spectra's own cursor asks for a paragraph to be
+ * read and two sources to be found. The reply comes, a helper works beside it,
+ * and what it found lands in the same chat. All of it is the real island with
+ * practice answers (practice-world.ts); a line above says what is going on.
+ * While it runs the island listens to it alone, so a hand passing over can't
+ * pull it apart; leaving it early puts everything back.
  */
 
 export const TOUR_LINES = {
-  ask: { title: "Ask me anything, the way you'd say it.", about: "" },
-  tab: { title: "It gets a tab, and I get to work.", about: "Each tab is a conversation, or a work with a chat of its own. The page you were on stays where it is." },
-  more: { title: "You don't have to wait for me.", about: "Press the plus and ask the next thing. I work on both." },
-  look: { title: "Press a tab to open it.", about: "The answer is there, without leaving what you're doing." },
-  carry: { title: "Then carry on.", about: "What you type now goes to that conversation." },
-  knows: { title: "And a new one already knows.", about: "It hasn't been told about the flashcards or the maths. I have your work, your calendar and every thread in mind." },
+  chat: { title: "This is the chat of a work.", about: "What we said before is here, so you never explain it again." },
+  ask: { title: "Ask for the next thing.", about: "Say it the way you'd say it to a person." },
+  helper: { title: "A bigger job gets a helper.", about: "It looks for the sources while I read your paragraph. You can close this and go on with something else." },
+  back: { title: "It all comes back to the same chat.", about: "Come back tomorrow or next week, and it goes on from here." },
 } as const;
 export type TourLine = keyof typeof TOUR_LINES;
 
 const KEY_MS = 42;
 
-export async function tourIsland(say: (line: TourLine) => void, signal: AbortSignal) {
+export async function tourIsland(work: { threadId: string; title: string }, say: (line: TourLine) => void, signal: AbortSignal) {
   const { quick, wait, until, seen, point, lift, press } = demoHand(signal);
   let over: Element | null = null;
   const composer = "[data-island-composer]";
@@ -45,31 +46,18 @@ export async function tourIsland(say: (line: TourLine) => void, signal: AbortSig
   };
 
   const type = async (text: string) => {
-    if (quick) spectraBus.emit("island.compose", { text });
+    if (quick) spectraBus.emit("island.compose", { text, thread: work });
     else for (let at = 1; at <= text.length; at += 1) {
-      spectraBus.emit("island.compose", { text: text.slice(0, at) });
+      spectraBus.emit("island.compose", { text: text.slice(0, at), ...(at === 1 ? { thread: work } : {}) });
       // A person's pace: a little longer after a word.
       await wait(text[at - 1] === " " ? KEY_MS * 1.7 : KEY_MS * (0.7 + ((at * 37) % 10) / 16));
     }
     await wait(260);
   };
-  const send = async () => {
-    const button = await until(() => seen(`${composer} .composer-send[data-ready]`), 2_000);
-    if (!button) return;
-    await point(button);
-    press(button);
-  };
-  const tabOf = (match: RegExp) => {
-    const tab = getRunTabs().find((entry) => match.test(entry.thread.title) || match.test(entry.run.userPrompt ?? ""));
-    return tab ? seen(`[data-island-tab][data-run-id="${CSS.escape(tab.runId)}"]`) : null;
-  };
-  const finished = (match: RegExp) => getRunTabs().some((entry) => match.test(entry.thread.title) && entry.run.status === "completed");
-  const newThread = async () => {
-    hover(seen(composer));
-    const add = await until(() => seen("[data-island-rail][data-raised] [data-new]"), 3_000);
-    await point(add);
-    if (add) press(add);
-    await wait(420);
+  const run = () => getRunTabs().find((entry) => entry.threadId === work.threadId);
+  const tab = () => {
+    const mine = run();
+    return mine ? seen(`[data-island-tab][data-run-id="${CSS.escape(mine.runId)}"]`) : null;
   };
 
   // While it is shown, the island listens to the tour alone: a hand passing over can't pull it apart.
@@ -79,66 +67,41 @@ export async function tourIsland(say: (line: TourLine) => void, signal: AbortSig
     if (event.cancelable && event.type !== "wheel") event.preventDefault();
   };
   const HANDS = ["pointerover", "pointerout", "pointermove", "pointerdown", "pointerup", "mousedown", "mouseup", "click", "focusin"] as const;
-  for (const type of HANDS) window.addEventListener(type, mine, { capture: true });
+  for (const name of HANDS) window.addEventListener(name, mine, { capture: true });
   setSetupScene({ wake: "prism", held: true });
   try {
-    await until(() => seen(composer) && !document.querySelector(`${composer}`)?.closest("[inert]"), 4_000);
+    await until(() => seen(composer) && !document.querySelector(composer)?.closest("[inert]"), 4_000);
+    hover(seen(composer));
+
+    say("chat");
+    const its = await until(tab, 5_000);
     await wait(500);
+    await point(its);
+    if (its) press(its);
+    await until(() => seen("[data-island-thread]"), 2_500);
+    await wait(3_400);
 
     say("ask");
+    const before = run()?.runId;
     await point(seen(composer));
-    hover(seen(composer));
-    await type(LESSON.week);
-    await send();
+    await type(LESSON);
+    const button = await until(() => seen(`${composer} .composer-send[data-ready]`), 2_000);
+    await point(button);
+    if (button) press(button);
 
-    await until(() => tabOf(/due/i), 5_000);
-    say("tab");
-    await wait(300);
-    await point(tabOf(/due/i));
-    await wait(1_900);
+    await until(() => practiceHelping(work.threadId).length, 8_000);
+    say("helper");
+    await until(() => run()?.runId !== before && run()?.run.status === "completed", 16_000);
+    await until(() => !practiceHelping(work.threadId).length, 10_000);
 
-    say("more");
-    await wait(500);
-    await newThread();
-    await point(seen(composer));
-    await type(LESSON.cards);
-    await send();
-    await until(() => tabOf(/flashcards/i), 5_000);
-    await until(() => finished(/^Due/i), 14_000);
-    await wait(700);
-
-    say("look");
-    const week = tabOf(/due/i);
-    await point(week);
-    if (week) press(week);
-    await until(() => seen("[data-island-thread]"), 2_500);
-    await wait(3_600);
-
-    say("carry");
-    await point(seen(composer));
-    await type(LESSON.move);
-    await send();
-    await until(() => tabOf(/due/i)?.dataset.state === "working", 3_000);
-    await until(() => finished(/^Due/i), 9_000);
-    await wait(3_000);
-
-    say("knows");
-    await until(() => finished(/flashcards/i), 12_000);
-    await newThread();
-    await point(seen(composer));
-    await type(LESSON.tonight);
-    await send();
-    const tonight = await until(() => tabOf(/tonight/i), 5_000);
-    await point(tonight);
-    if (tonight) press(tonight);
-    await until(() => finished(/tonight/i), 14_000);
-    await wait(3_800);
+    say("back");
+    await wait(5_200);
   } catch (error) {
     if (!stopped(error)) throw error;
   } finally {
     lift();
     leaveIt();
-    for (const type of HANDS) window.removeEventListener(type, mine, { capture: true });
+    for (const name of HANDS) window.removeEventListener(name, mine, { capture: true });
     setSetupScene({ held: false });
     // Left halfway through a line: the field is theirs, and empty.
     if (signal.aborted) spectraBus.emit("island.compose", { text: "" });

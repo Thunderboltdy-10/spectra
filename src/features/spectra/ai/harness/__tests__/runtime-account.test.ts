@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AsyncLocalStorage } from "node:async_hooks";
-const io = vi.hoisted(() => ({ query: vi.fn(), local: vi.fn(), urls: [] as string[], starts: [] as Record<string, unknown>[], inference: false, toolOnce: false,
+const io = vi.hoisted(() => ({ query: vi.fn(), local: vi.fn(), urls: [] as string[], starts: [] as Record<string, unknown>[], inference: false, toolOnce: false, keeps: null as unknown[] | null,
   turns: [] as Record<string, unknown>[], interrupts: [] as Record<string, unknown>[],
   traces: [] as Array<{ path: string; kind: string; method?: string }> }));
 vi.mock("@/lib/convex-server", () => ({ convexQuery: io.query }));
 vi.mock("@/lib/local-bridge-relay", () => ({ localBridgeRelay: io.local }));
 vi.mock("node:fs", async original => ({ ...await original<typeof import("node:fs")>(), mkdirSync: vi.fn(),
   appendFileSync: (path: string, data: string) => io.traces.push({ path, ...JSON.parse(data) }) }));
-import { runtimeStatus, subscriptionOneShot, subscriptionModelCaller, warmRuntime } from "../subscription-runtime";
+import { runtimeStatus, updateProgram, subscriptionOneShot, subscriptionModelCaller, warmRuntime } from "../subscription-runtime";
 import { withRunTrace } from "../run-trace";
 import { emptyLoopState, runHarnessLoop } from "../loop";
 
@@ -16,6 +16,11 @@ class Socket extends EventTarget {
   constructor(url: string) { super(); io.urls.push(url); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
   send(text: string) {
     const frame = JSON.parse(text);
+    if (frame.programs) {
+      const reply = io.keeps ? { relay: "programs", detail: { at: 7, more: true, programs: io.keeps } } : { relay: "error", detail: "This Bridge starts Claude only from Spectra's own request. Update Spectra." };
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply) })));
+      return;
+    }
     if (frame.claude?.mode === "auth-status" || frame.claude?.mode === "usage") {
       const usage = frame.claude.mode === "usage";
       queueMicrotask(() => {
@@ -63,7 +68,7 @@ class Socket extends EventTarget {
 beforeEach(() => {
   io.urls.length = 0; io.query.mockReset(); io.local.mockReset();
   io.starts.length = 0;
-  io.inference = false; io.toolOnce = false; io.traces.length = 0; io.turns.length = 0; io.interrupts.length = 0;
+  io.keeps = null; io.inference = false; io.toolOnce = false; io.traces.length = 0; io.turns.length = 0; io.interrupts.length = 0;
   vi.stubEnv("SPECTRA_RUN_TRACE_DIR", undefined);
   vi.stubEnv("SPECTRA_AGENT_HUB_URL", undefined);
   vi.stubGlobal("WebSocket", Socket);
@@ -93,7 +98,7 @@ it("keeps an explicitly bound one-shot account/model instead of the current brow
   await expect(subscriptionOneShot("codex", { accountId: "selected-owner", model: "gpt-6-luna", messages: [],
     signal: new AbortController().signal })).rejects.toThrow("fixture stops before inference");
   expect(io.query).not.toHaveBeenCalled();
-  expect(io.local).toHaveBeenCalledWith("selected-owner");
+  expect(io.local).toHaveBeenCalledWith("selected-owner", expect.any(Number));
   expect(io.starts[0]?.model).toBe("gpt-6-luna");
 });
 
@@ -145,7 +150,7 @@ it("finishes the real harness budget summary after an outstanding CLI tool reque
   const caller = subscriptionModelCaller("codex", { accountId: "owner", model: "gpt-6-luna" });
   try {
     const outcome = await runHarnessLoop(emptyLoopState([{ role: "user", content: "Find the notes." }]), {
-      runId: "budget-summary", callModel: caller, systemPrompt: "Use your tools.", signal: new AbortController().signal, policy: () => "allow",
+      runId: "budget-summary", callModel: caller, systemPrompt: "Use your tools.", signal: new AbortController().signal, decide: () => "allow",
       tools: [{ name: "look", description: "Look", parameters: { type: "object" }, effect: "read", label: () => "Looking", parse: raw => raw, execute }],
       budgets: { maxTurns: 1, wallClockMs: 60_000 },
     });
@@ -165,25 +170,34 @@ it("does not open a CLI socket after status disposal during async preflight", as
   let resolve!: (value: { token: string; accountId: string; query: string }) => void;
   io.local.mockReturnValue(new Promise(value => { resolve = value; }));
   const pending = runtimeStatus("owner");
-  await vi.advanceTimersByTimeAsync(12_001);
+  await vi.advanceTimersByTimeAsync(25_001);
   await pending;
   resolve({ token: "dummy", accountId: "owner", query: "deviceId=owner&generation=1" });
   await vi.runAllTimersAsync();
   expect(io.urls).toEqual([]);
 });
 
-it("returns both providers' subscription usage only when requested", async () => {
+it("takes what a newer Spectra for desktop keeps, in one question and with no program started", async () => {
+  io.keeps = [{ provider: "codex", is: "signed-out" }, { provider: "claude", is: "ready", account: { subscriptionType: "max" }, limits: { five_hour: { utilization: 3 } }, update: { is: "updating", version: "2.0.0", newest: "2.1.0", can: false } }];
+  const status = await runtimeStatus("keeping-owner", true);
+  expect(status).toMatchObject({ at: 7, more: true, codex: { state: "signed-out" }, claude: { state: "ready", plan: "max", usage: { fiveHour: { usedPercent: 3 } }, update: { is: "updating", newest: "2.1.0" } } });
+  expect(await updateProgram("claude", "keeping-owner")).toMatchObject({ claude: { update: { is: "updating" } } });
+  expect(io.urls).toHaveLength(2);
+});
+
+it("asks the programs themselves with an older Spectra for desktop, and has no update there", async () => {
   const regular = await runtimeStatus("owner");
-  expect(regular.codex.usage).toBeUndefined();
-  expect(regular.claude.usage).toBeUndefined();
-  expect(regular.claude.models).toEqual([{ id: "opus", label: "Opus 5.5" }]);
+  expect(await updateProgram("codex", "owner")).toBeNull();
+  expect(regular.codex?.usage).toBeUndefined();
+  expect(regular.claude?.usage).toBeUndefined();
+  expect(regular.claude?.models).toEqual([{ id: "opus", label: "Opus 5.5" }]);
   // Asked once for its models, and not again for the next look.
-  expect(io.urls).toHaveLength(3);
+  expect(io.urls).toHaveLength(4);
   await runtimeStatus("owner");
-  expect(io.urls).toHaveLength(5);
+  expect(io.urls).toHaveLength(6);
   const status = await runtimeStatus("owner", true);
-  expect(status.codex.usage).toEqual({ fiveHour: { usedPercent: 14, resetsAt: 1_800_000_000_000 }, weekly: { usedPercent: 25 } });
-  expect(status.claude.usage).toEqual({ fiveHour: { usedPercent: 8.5, resetsAt: Date.parse("2026-11-22T21:00:00Z") }, weekly: { usedPercent: 0 } });
+  expect(status.codex?.usage).toMatchObject({ fiveHour: { usedPercent: 14, resetsAt: 1_800_000_000_000 }, weekly: { usedPercent: 25 } });
+  expect(status.claude?.usage).toMatchObject({ fiveHour: { usedPercent: 8.5, resetsAt: Date.parse("2026-11-22T21:00:00Z") }, weekly: { usedPercent: 0 } });
 });
 
 it("warms a Codex connection on composer focus so the first turn reuses it", async () => {

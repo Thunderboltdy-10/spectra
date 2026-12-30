@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spectraBus } from "@/features/spectra/events";
 import { forgetListedWorks } from "@/features/spectra/threads/work-list";
-import { activeRailDestination, Rail, RAIL_DESTINATIONS } from "./rail";
+import { activeRailDestination, inRailOrder, RAIL_DESTINATIONS } from "@/features/spectra/app-map";
+import { Rail } from "./rail";
 
 const route = vi.hoisted(() => ({ pathname: "/calendar", push: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useRouter: () => ({ push: route.push }), useSearchParams: () => new URLSearchParams() }));
@@ -51,7 +52,13 @@ afterEach(() => cleanup());
 describe("the rail", () => {
   it("lists the destinations in SHELL.md's order, then the admin pages for those who hold them", () => {
     expect(RAIL_DESTINATIONS.map((destination) => destination.label)).toEqual(["Home", "Library", "Calendar", "Mail", "School", "Agents", "Connections", "Profile", "School admin", "Superadmin"]);
-    expect(RAIL_DESTINATIONS.map((destination) => destination.group)).toEqual(["main", "main", "main", "main", "main", "tools", "tools", "menu", "admin", "admin"]);
+    expect(RAIL_DESTINATIONS.map((destination) => destination.group)).toEqual(["main", "main", "main", "main", "main", "tools", "tools", "tools", "admin", "admin"]);
+  });
+
+  it("puts a page the person's own order doesn't know after its usual neighbour", () => {
+    const pages = ["home", "library", "school", "code", "mail"].map((key) => ({ key, group: "main" as const }));
+    expect(inRailOrder(pages, ["school", "home", "mail"]).map(({ key }) => key)).toEqual(["school", "code", "home", "library", "mail"]);
+    expect(inRailOrder(pages, []).map(({ key }) => key)).toEqual(["home", "library", "school", "code", "mail"]);
   });
 
   it("marks the current destination", () => {

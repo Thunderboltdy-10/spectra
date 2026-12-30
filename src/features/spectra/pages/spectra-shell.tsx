@@ -59,7 +59,7 @@ import { useSetupScene } from "../onboarding/setup-scene";
 import { reportLibrarySets, setAnswered, tilesMade, useLibrarySets, type SetWork } from "../panes/library-sets";
 import { useTilesReady } from "../components/use-tiles-ready";
 import { KeepAsWork } from "../work-units/keep-as-work";
-import { setAside, showOverview, useOpenWork, workInFront, workOpened, type OpenHow } from "../work-units/open-work";
+import { continueWork, setAside, showOverview, useOpenWork, workInFront, workOpened, type OpenHow } from "../work-units/open-work";
 import { layoutOnScreen, layTilesOut, restoreSide, useKeepArrangement } from "../work-units/use-arrangement";
 import { useChatOfWork } from "../work-units/use-work-chat";
 import { useWorkUnitActions } from "../work-units/use-work-units";
@@ -69,10 +69,11 @@ import { PlaceNav } from "../components/place-nav";
 import { fullInWork, openFromWork } from "../work-units/open-work";
 import { resumeOf } from "../work-units/work-unit-model";
 import { revealPlace } from "../work/place";
-import { forgetBeside, leaveBeside, leaveSide, threadSeed } from "../panes/pane-drop";
+import { bringForward, forgetBeside, leaveBeside, leaveSide, threadSeed } from "../panes/pane-drop";
 import { frontBeside } from "../panes/pane-model";
 import { BesideRail } from "../panes/beside-rail";
-import { BesidePlace, besideRoom } from "../panes/beside-place";
+import { BesidePlace, besideRoom, sideHostRoom } from "../panes/beside-place";
+import { useSideWidth } from "../panes/side-width";
 import { SideTabRow } from "../panes/side-tab-row";
 import { useWorkBeside } from "../panes/use-work-beside";
 import { ChatBrowserPanel } from "../components/chat-browser-panel";
@@ -103,6 +104,7 @@ import {
   WorkspaceEditDialog,
 } from "../components/shell-dialogs";
 import { LibraryOrganizer } from "../organization/library-organizer";
+import { steady as keptSteady, useSteady } from "@/components/ui/steady";
 import { LibrarySideElsewhere, LibrarySideFrame } from "../organization/library-side";
 import { askLibraryView } from "../organization/library-side-store";
 import type { OrganizerLocation } from "../organization/organizer-rail";
@@ -169,6 +171,7 @@ import {
   projectOfficeImportWithLens,
   projectLibraryImportContent,
 } from "../organization/library-import";
+import { OfficeFileError } from "../lenses/office-import-client";
 import { besideFloor } from "../work/registry/responsive";
 import {
   allocateWorkbenchPanes,
@@ -219,6 +222,11 @@ type Selection =
 const SECOND_ROW = { row: <SideTabRow /> };
 
 /** A run's own pane: a whole conversation, read once the page has settled. */
+/** The large parts of the page: this shell draws on every step of a run, they only on what they show. */
+const SteadyLibrary = keptSteady(LibraryOrganizer);
+const SteadyStudio = keptSteady(ArtifactStudio);
+const SteadyTabs = keptSteady(StudioTabRail);
+
 const RunDetailPanel = readyPart<ComponentProps<typeof RunPanel>>(() => import("../components/run-detail-panel").then((module) => module.RunDetailPanel), StudioSplitPlaceholder);
 
 type ShellNavEntry = {
@@ -980,7 +988,7 @@ export function SpectraShell({
   const previousRequestedArtifactIdRef = useRef<string | undefined>(
     requestedArtifactId,
   );
-  const [studioPanelWidth, setStudioPanelWidth] = useState(720);
+  const studioPanelWidth = useSideWidth((state) => state.kept);
   /* Room the open work's own pane (comments, history, references) needs
      beside its page; the work's floor and width grow by it while it is open. */
   const [studioPaneRoom, setStudioPaneRoom] = useState(0);
@@ -996,7 +1004,8 @@ export function SpectraShell({
      allocator turns intents into actual widths in one pass, so panels can
      never oscillate or sum over budget. */
   const workbenchRowRef = useRef<HTMLDivElement | null>(null);
-  const [workbenchRowWidth, setWorkbenchRowWidth] = useState(0);
+  /** The page and whatever stands beside it, and how much of that is a thread or a page of the side's own. */
+  const [workbenchRoom, setWorkbenchRoom] = useState({ whole: 0, side: 0 });
   const [workbenchWindowWidth, setWorkbenchWindowWidth] = useState(0);
   const [paneOverlay, setPaneOverlay] = useState<Record<string, boolean>>({});
   const paneOverlayRef = useRef<Record<string, boolean>>({});
@@ -1007,7 +1016,7 @@ export function SpectraShell({
   const notePaneIntent = useCallback(
     (pane: "studio" | "thread" | "run" | "chat-browser", width: number) => {
       paneRecencyRef.current[pane] = Date.now();
-      if (pane === "studio") setStudioPanelWidth(width);
+      if (pane === "studio") useSideWidth.getState().pull(width);
       else if (pane === "thread") setLiveThreadPanelWidth(width);
       else if (pane === "run") setRunPanelWidth(width);
       else setChatBrowserWidth(width);
@@ -1647,8 +1656,9 @@ export function SpectraShell({
     if (!row) return;
     const measure = () => {
       // What stands beside the page is part of the room they share.
-      const next = Math.round(row.getBoundingClientRect().width + besideRoom());
-      setWorkbenchRowWidth((current) => (current === next ? current : next));
+      const side = Math.round(sideHostRoom());
+      const whole = Math.round(row.getBoundingClientRect().width + besideRoom()) + side;
+      setWorkbenchRoom((current) => (current.whole === whole && current.side === side ? current : { whole, side }));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -1675,8 +1685,8 @@ export function SpectraShell({
         activeWorkSetTab?.unit
         ? WORKBENCH_CONTENT_RESERVE_PX
         : stageMinimumFor(pathname);
-  const threadStepsAside = studio.mode === "tab" && studioPaneRoom > 0 && workbenchRowWidth > 0 &&
-    workbenchRowWidth < workbenchReserve + SIDE_PANEL_FLOOR_PX;
+  const threadStepsAside = studio.mode === "tab" && studioPaneRoom > 0 && workbenchRoom.whole > 0 &&
+    workbenchRoom.whole - workbenchRoom.side < workbenchReserve + SIDE_PANEL_FLOOR_PX;
 
   // A work being made takes the panel's place before it opens there.
   const creatingType = usePendingCreation();
@@ -1685,6 +1695,12 @@ export function SpectraShell({
   const workBeside = studio.mode === "split" ? studio.activeArtifact : null;
   const workShown = Boolean(workBeside) && !sideTucked && sideFront?.kind !== "thread";
   const studioBeside = creatingBeside || workShown;
+  // An artifact that takes a thread's place beside the page has the thread's room from its first frame.
+  const workbenchRowWidth = studioBeside ? workbenchRoom.whole : workbenchRoom.whole - workbenchRoom.side;
+  // A thread or a page beside this one stands as wide as an artifact does.
+  const sideLimit = workbenchRoom.whole - (workbenchReserve - studioPaneRoom);
+  useLayoutEffect(() => useSideWidth.getState().setLimit(sideLimit >= SIDE_PANEL_FLOOR_PX ? sideLimit : null), [sideLimit]);
+  useLayoutEffect(() => () => useSideWidth.getState().setLimit(null), []);
   useWorkBeside(studio.mode === "tab" ? "library:full" : "library", workBeside, dropBeside);
   const workbenchPanes = useMemo<WorkbenchPaneSpec[]>(() => {
     const panes: WorkbenchPaneSpec[] = [];
@@ -3031,8 +3047,10 @@ export function SpectraShell({
   useEffect(() => {
     if (!libraryAsk) broughtForwardRef.current = false;
     if (!libraryAsk || !hubTabsRestored || !libraryCovered || broughtForwardRef.current) return;
-    broughtForwardRef.current = true;
     const { pathname: at, search } = window.location;
+    // Answered already, and taken out of the address: what is in front now was opened after it.
+    if (!new URLSearchParams(search).has(libraryAsk)) return;
+    broughtForwardRef.current = true;
     goToHomeHub();
     // Going there tidied the address; what was asked for is still to be done.
     window.history.replaceState(null, "", `${at}${search}`);
@@ -3042,8 +3060,8 @@ export function SpectraShell({
   const libraryAway = libraryCovered || Boolean(currentLibraryNodeId);
   useEffect(() => {
     if (shownFor && hubTabsRestored && libraryAway) goToLibraryTop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- goToLibraryTop is new every render; asked once for each thing Setup shows
-  }, [shownFor, hubTabsRestored]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- goToLibraryTop is new every render; asked whenever something comes in front of what Setup shows
+  }, [shownFor, hubTabsRestored, libraryAway]);
   const unitInFront = studio.mode === "tab" ? undefined : activeWorkSetTab?.unit;
   const unitLabel = activeWorkSetTab?.label;
   useEffect(() => {
@@ -3180,7 +3198,10 @@ export function SpectraShell({
   }
 
   /** Opens a work in its tab: as it was left, or on its own page. */
-  async function openWorkUnit(id: string, how: OpenHow) {
+  async function openWorkUnit(id: string, asked: OpenHow) {
+    // An artifact it was opened from stays beside its page; a phone has room for the page alone.
+    const kept = typeof asked === "object" && "beside" in asked ? asked.beside : null;
+    const how = typeof asked === "object" && "beside" in asked ? (isPhone() ? "overview" : "continue") : asked;
     const unit = await convex.query(api.workUnits.open, { workUnitId: id }).catch(() => null);
     workOpened();
     if (!unit) {
@@ -3218,10 +3239,11 @@ export function SpectraShell({
     if (typeof how === "object") return;
     // Its chat stands beside it; going on with it puts what comes next in front of that.
     if (chat) setLiveThread({ id: String(chat.threadId), title: chat.title });
-    if (how === "chat" || !resume.front) return;
+    const front = kept ?? resume.front;
+    if (how === "chat" || !front) return;
     // Its page, with what comes next beside it.
-    if (beside) openFromWork(id, resume.front);
-    if (resume.reveal) revealPlace(resume.reveal);
+    if (beside) openFromWork(id, front);
+    if (!kept && resume.reveal) revealPlace(resume.reveal);
   }
 
   /** The title comes along for one this page has not loaded yet. */
@@ -3275,6 +3297,7 @@ export function SpectraShell({
     openedDeepLinkRef.current = artifact._id;
     // Open beside existing work by default; expand to full-page via Maximize.
     studio.openSplit(artifact);
+    bringForward(artifact._id);
     if (historyMode !== "none") pushShellNav(
       {
         kind: "artifact-split",
@@ -3659,9 +3682,10 @@ export function SpectraShell({
     enterPlace(next.id, undefined, null);
   }
 
-  function closeHubTab(tabId: string) {
+  /** With `unit`, every tab of that work closes: it is gone, or no longer theirs. */
+  function closeHubTab(tabId: string, unit?: string) {
     const closingIndex = hubTabs.findIndex((tab) => tab.id === tabId);
-    const remaining = hubTabs.filter((tab) => tab.id !== tabId);
+    const remaining = hubTabs.filter((tab) => tab.id !== tabId && !(unit && tab.unit === unit));
     setHubTabs(remaining);
     if (activeHubTabId !== tabId) return;
     const fallbackHub =
@@ -3740,11 +3764,21 @@ export function SpectraShell({
         invitationId,
       });
       spectraBus.emit("notifications.changed", {});
+      const accepted = response === "accept" ? shareInvitations.find((each) => each.invitationId === invitationId) : undefined;
       toast.success(
-        response === "accept"
-          ? "Shared artifact added to your Library."
-          : "Invitation declined.",
+        response !== "accept"
+          ? "Invitation declined."
+          : accepted?.resourceType === "work"
+            ? `${accepted.resource.title} is with your works now.`
+            : accepted?.resourceType === "folder"
+              ? `${accepted.resource.title} is under Shared in your Library.`
+              : "Shared artifact added to your Library.",
       );
+      if (accepted?.resourceType === "folder") router.push(`/library?shared=${encodeURIComponent(accepted.resourceId)}`);
+      if (accepted?.resourceType === "work") {
+        spectraBus.emit("works.changed", {});
+        continueWork(accepted.resourceId, "overview");
+      }
       await Promise.all([
         refreshInvitations(),
         loadOverview(selectedWorkspaceId, true),
@@ -3860,9 +3894,8 @@ export function SpectraShell({
       const officeProjection = officeImport
         ? await projectOfficeImportWithLens(file, created.artifactId)
         : null;
-      // Prefer the server lens projection. Re-parsing a formal paper in the
-      // tab (mammoth + TipTap) after a successful office import previously
-      // spiked memory into Chrome Aw Snap 9.
+      // The projection the import worker made: opening a long paper again on
+      // the page itself once filled the tab's memory.
       const canonicalImportedContent =
         !portable &&
         blueprintKey === "document" &&
@@ -3954,21 +3987,8 @@ export function SpectraShell({
           importJobId,
           "Library import failed",
         ).catch(() => undefined);
-      const durableFailed =
-        Boolean(
-          error &&
-            typeof error === "object" &&
-            "durableFailed" in error &&
-            (error as { durableFailed?: boolean }).durableFailed,
-        ) ||
-        (error instanceof Error &&
-          /IMPORT_SNAPSHOT_TOO_LARGE|too large to open/i.test(error.message));
       const unknown = "Could not import this file.";
-      const reason = durableFailed
-        ? error instanceof Error
-          ? error.message
-          : "This Office file is too large to import into the editor without crashing the tab."
-        : describeFailure(error, { fallback: unknown }).message;
+      const reason = describeFailure(error, { fallback: error instanceof OfficeFileError ? error.message : unknown }).message;
       // The caller names what didn't come in; only a reason worth knowing is said here, once.
       if (!options.quiet) toast.error(reason);
       else if (reason !== unknown) toast.error(`${file.name}: ${reason}`, { id: "library-import-failed" });
@@ -4338,13 +4358,32 @@ export function SpectraShell({
     ),
   );
 
-  const steps = {
-    onBack: navCursor > 0 ? navigateShellBack : undefined,
-    onForward: navCursor >= 0 && navCursor < navStackRef.current.length - 1 ? navigateShellForward : undefined,
-  };
+  // What stands in the Library's bar is kept between draws, so the Library itself draws again only when it changed.
+  const canStepBack = navCursor > 0;
+  const canStepForward = navCursor >= 0 && navCursor < navStackRef.current.length - 1;
+  const steady = useSteady({
+    back: navigateShellBack,
+    forward: navigateShellForward,
+    top: () => goToLibraryTop(),
+    shareSpace: () => workspaceHeader && openShare({ resourceType: "workspace", resourceId: workspaceHeader._id, title: workspaceHeader.title }),
+    openThreads: () =>
+      spectraBus.emit("threads.open", {
+        scope: workspaceHeader?._id ? { workspaceId: workspaceHeader._id, title: workspaceHeader.title } : undefined,
+      }),
+    editSpace: () => openWorkspaceEdit(),
+    exportSpace: () => void exportWorkspaceManifest(),
+    deleteSpace: () => {
+      setWorkspaceDeleteConfirmation("");
+      setWorkspaceDeleteOpen(true);
+    },
+  });
+  const steps = { onBack: canStepBack ? steady.back : undefined, onForward: canStepForward ? steady.forward : undefined };
   /** In the Library's own bar the path starts with home; a work's bar has no path, so home is with these. */
-  const placeNav = <PlaceNav {...steps} />;
-  const workNav = <PlaceNav {...steps} onTop={() => goToLibraryTop()} />;
+  const placeNav = useMemo(
+    () => <PlaceNav onBack={canStepBack ? steady.back : undefined} onForward={canStepForward ? steady.forward : undefined} />,
+    [canStepBack, canStepForward, steady],
+  );
+  const workNav = <PlaceNav {...steps} onTop={steady.top} />;
   /** Pressed in the side while a work or an artifact fills the page. */
   const goFromSide = (to: OrganizerLocation, workspaceId?: string) => {
     if (to.kind === "folder") {
@@ -4362,37 +4401,28 @@ export function SpectraShell({
     replacedTabRef.current = studio.activeArtifactId ?? null;
     openArtifactById(artifactId, "tab");
   };
-  const placeTools = workspace ? (
-    <WorkspacePeople
-      workspace={workspaceHeader}
-      onShare={() => workspaceHeader && openShare({ resourceType: "workspace", resourceId: workspaceHeader._id, title: workspaceHeader.title })}
-    />
-  ) : (
-    <PlaceLinks folderId={currentLibraryNodeId} />
+  const inSpace = Boolean(workspace);
+  const placeTools = useMemo(
+    () => (inSpace ? <WorkspacePeople workspace={workspaceHeader} onShare={steady.shareSpace} /> : <PlaceLinks folderId={currentLibraryNodeId} />),
+    [currentLibraryNodeId, inSpace, steady, workspaceHeader],
   );
-  const placeEntries = workspace ? (
-    <WorkspaceEntries
-      onOpenThreads={() =>
-        spectraBus.emit("threads.open", {
-          scope: workspaceHeader?._id ? { workspaceId: workspaceHeader._id, title: workspaceHeader.title } : undefined,
-        })
-      }
-      onEdit={() => openWorkspaceEdit()}
-      onExport={() => void exportWorkspaceManifest()}
-      onDelete={() => {
-        setWorkspaceDeleteConfirmation("");
-        setWorkspaceDeleteOpen(true);
-      }}
-    />
-  ) : (
-    <PlaceEntries folderId={currentLibraryNodeId} onOpenThreads={() => spectraBus.emit("threads.open", {})} />
+  const placeEntries = useMemo(
+    () =>
+      inSpace ? (
+        <WorkspaceEntries onOpenThreads={steady.openThreads} onEdit={steady.editSpace} onExport={steady.exportSpace} onDelete={steady.deleteSpace} />
+      ) : (
+        <PlaceEntries folderId={currentLibraryNodeId} onOpenThreads={() => spectraBus.emit("threads.open", {})} />
+      ),
+    [currentLibraryNodeId, inSpace, steady],
   );
+  const scopeLabel = workspace?.title;
+  const libraryScope = useMemo(() => (scopeNodeId && scopeLabel !== undefined ? { nodeId: scopeNodeId, label: scopeLabel } : null), [scopeLabel, scopeNodeId]);
   /** The artifact open beside the page, or beside a work. */
   const besideStudio =
     workShown && studio.activeArtifact ? (
       <BesidePlace over={paneOverlay.studio ?? false}>
       <BesideRail value={SECOND_ROW}>
-      <ArtifactStudio
+      <SteadyStudio
         key={studio.activeArtifact._id}
         mode="split"
         artifact={studio.activeArtifact}
@@ -4453,7 +4483,7 @@ export function SpectraShell({
         }}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <StudioTabRail
+        <SteadyTabs
           hubTabs={
             workSetIsolated && activeHubTabId && !activeWorkSetTab
               ? hubTabs.map((tab) =>
@@ -4559,7 +4589,7 @@ export function SpectraShell({
                   open={tileArtifactIds}
                   tabs={activeWorkSetTab?.row}
                   onTitle={(title) => activeWorkSetTab && setHubTabs((current) => current.map((tab) => (tab.id === activeWorkSetTab.id && tab.label !== title ? { ...tab, label: title } : tab)))}
-                  onGone={() => activeWorkSetTab && closeHubTab(activeWorkSetTab.id)}
+                  onGone={() => activeWorkSetTab && closeHubTab(activeWorkSetTab.id, activeWorkSetTab.unit)}
                   onShow={(work) => activeWorkSetTab?.unit && showWorkArtifact(activeWorkSetTab.unit, work)}
                   onBeside={(work) => activeWorkSetTab?.unit && besideInWork(activeWorkSetTab.unit, work)}
                   onPutAway={closeTileArtifact}
@@ -4606,7 +4636,7 @@ export function SpectraShell({
                 </div>
               ) : studio.mode === "tab" && studio.activeArtifact ? (
                 <div className="relative flex min-h-0 min-w-0 flex-1">
-                <ArtifactStudio
+                <SteadyStudio
                   key={studio.activeArtifact._id}
                   mode="tab"
                   onPaneRoomChange={setStudioPaneRoom}
@@ -4664,7 +4694,7 @@ export function SpectraShell({
                           }
                         />
                       ) : surfaceLoading || !scopeReady ? (
-                        <div className="spectra-space-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
                           <WorkspaceContentSkeleton
                             lead={placeNav}
                             shelf={surface === "library" && !requestedWorkspaceId && !currentLibraryNodeId}
@@ -4674,17 +4704,10 @@ export function SpectraShell({
                         /* One surface. The Library scoped to whatever is open owns
                        the location, the search, the filter, the create menu and
                        the rail (CANON D41). */
-                        <div className="spectra-space-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
-                          <LibraryOrganizer
+                        <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
+                          <SteadyLibrary
                             key={scopeNodeId ?? "root"}
-                            scope={
-                              scopeNodeId && workspace
-                                ? {
-                                    nodeId: scopeNodeId,
-                                    label: workspace.title,
-                                  }
-                                : null
-                            }
+                            scope={libraryScope}
                             firstRun={firstRun}
                             initialNodeId={requestedNodeId ?? scopeNodeId}
                             toolbarLead={placeNav}

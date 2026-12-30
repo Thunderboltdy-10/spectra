@@ -5,7 +5,8 @@ import type { MutationCtx } from "./_generated/server";
 import { findPrimaryNode } from "./orgTreeShared";
 import { copiedKey } from "./calendarShared";
 import { isTaskProjection, restoreTaskWork } from "./calendarTaskWork";
-import { getAuthenticatedActor } from "./identityShared";
+import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
+import { workFor } from "./workPeople";
 import type { Doc, Id } from "./_generated/dataModel";
 import { commandHasNothingToUndo, type RunUndoCounts } from "../shared/run-undo";
 import { sameTopicText } from "../shared/memory-files";
@@ -31,10 +32,6 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
       const item = await calendarItem();
       return item ? { startAt: item.startAt, endAt: item.endAt, revision: item.revision } : undefined;
     }
-    case "complete_calendar_block": {
-      const item = await calendarItem();
-      return item ? { revision: item.revision } : undefined;
-    }
     case "create_calendar_personal_event": {
       const from = args.copiedFrom as { id?: unknown } | undefined;
       if (typeof from?.id !== "string") return undefined;
@@ -58,6 +55,13 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
             itemIds.push(String(other._id));
       }
       return { itemIds };
+    }
+    case "manage_schedule": {
+      const id = args.action === "make" ? null : ctx.db.normalizeId("schedules", String(args.id ?? ""));
+      const schedule = id ? await ctx.db.get(id) : null;
+      if (schedule?.accountId !== accountId) return undefined;
+      const { name, words, when, timeZone, state } = schedule;
+      return { name, words, when, timeZone, state };
     }
     case "manage_comment": {
       if (args.action !== "edit") return undefined;
@@ -107,8 +111,9 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
     }
     case "change_works": {
       const id = args.action === "start" ? null : ctx.db.normalizeId("workUnits", String(args.workId ?? ""));
-      const unit = id ? await ctx.db.get(id) : null;
-      if (!unit || unit.ownerAccountId !== accountId) return undefined;
+      const actor = await getActorForAccountId(ctx, accountId);
+      const unit = id && actor ? (await workFor(ctx, actor, id))?.unit : null;
+      if (!unit) return undefined;
       const { title, goal, cardMessage, next, options, decisions, openQuestions, dueDay, dueTime, status, links } = unit;
       return { title, goal, cardMessage, decisions, openQuestions, status, links, ...(next ? { next } : {}), ...(options ? { options } : {}), ...(dueDay ? { dueDay } : {}), ...(dueTime ? { dueTime } : {}) };
     }
@@ -135,8 +140,20 @@ function inverseFor(command: string, args: Row, result: Row, state: Row, runId: 
       if (typeof state.revision !== "number") return { left: "a calendar block's time" };
       return { kind: "events", name: "calendar:moveWorkBlock", args: { itemId, startAt: state.startAt, endAt: state.endAt, expectedRevision: state.revision + 1 } };
     case "complete_calendar_block":
+      if (typeof row(result.before).done === "boolean") return { kind: "events", name: "aiCalendar:markDone", args: { itemId: args.itemId, done: row(result.before).done } };
+      // From before one command ticked off every kind of task.
       if (typeof state.revision !== "number") return { left: "a completed calendar block" };
       return { kind: "events", name: "calendar:completeWorkBlock", args: { itemId, expectedRevision: state.revision + 1, done: false } };
+    case "edit_calendar_item":
+      return { kind: "events", name: "aiCalendar:edit", args: { itemId: args.itemId, ...row(result.before) } };
+    case "show_calendars":
+      return { kind: "settings", name: "aiCalendar:showCalendars", args: { before: result.before } };
+    // One that was there already stays.
+    case "plan_calendar_item":
+      return result.made === true ? { kind: "works", name: "spectraRunUndo:trashMade", args: { artifactId: result.artifactId } } : null;
+    case "answer_sent_copy":
+      if (args.action === "remove") return { kind: "sharing", name: "sentCopies:putBack", args: { sentCopyId: args.sentCopyId } };
+      return result.made === true ? { kind: "works", name: "spectraRunUndo:trashMade", args: { artifactId: result.artifactId } } : null;
     case "remove_calendar_event":
       return { kind: "events", many: strings(state.itemIds).map((id) => ({ name: "spectraRunUndo:bringBackCalendarItem", args: { itemId: id } })) };
     case "add_comment":
@@ -201,10 +218,24 @@ function inverseFor(command: string, args: Row, result: Row, state: Row, runId: 
       if (args.action === "start") return { kind: "library", name: "workUnits:remove", args: { workUnitId: result.workUnitId } };
       if (args.action === "take_chat") return { kind: "library", name: "workChats:undoMove", args: { threadId: result.threadId, to: result.from ?? null, title: result.title } };
       if (args.action === "delete") return { kind: "library", name: "workUnits:restore", args: { workUnitId: args.workId } };
-      return Array.isArray(state.links) ? { kind: "library", name: "workUnits:putBack", args: { workUnitId: args.workId, fields: state } } : { left: "a change to a work" };
+      return Array.isArray(state.links) ? { kind: "library", name: "workUnits:putBack", args: { workUnitId: args.workId, fields: state, ...(typeof result.revision === "number" ? { revision: result.revision } : {}) } } : { left: "a change to a work" };
     case "propose":
       if (args.action === "offer") return null;
       return { kind: "library", name: "proposals:undo", args: { proposalIds: [result.proposalId, ...(Array.isArray(result.also) ? result.also.map((base) => row(base).proposalId).reverse() : [])] } };
+    case "manage_schedule":
+      if (args.action === "make") return { kind: "settings", name: "schedules:remove", args: { scheduleId: result.id } };
+      // What it answered is kept by itself, and nothing else came of it.
+      if (args.action === "run") return null;
+      if (typeof state.words !== "string") return { left: "a schedule" };
+      // One that is deleted comes back without its results.
+      if (args.action === "delete") return state.state === "done" ? { left: "a schedule that had run" } : { kind: "settings", name: "schedules:make", args: { name: state.name, words: state.words, when: state.when, timeZone: state.timeZone, key: `undo:${runId}:${operationId}` } };
+      return { kind: "settings", name: "schedules:change", args: { scheduleId: args.id, name: state.name, words: state.words, when: state.when, paused: state.state === "paused" } };
+    // What was changed in somebody else's calendar or mailbox is put back there.
+    case "write_outside_event":
+    case "remove_outside_event":
+      return { left: "a change in Google Calendar or Outlook" };
+    case "organize_mail":
+      return { left: "emails that were put in order" };
     default:
       return commandHasNothingToUndo(command) ? null : { left: command.replaceAll("_", " ") };
   }
@@ -224,6 +255,17 @@ async function trashCreatedWork(ctx: MutationCtx, accountId: Id<"accounts">, art
   if (!node) throw new Error("UNDO_WORK_NOT_FILED");
   await ctx.runMutation(makeFunctionReference<"mutation">("orgTree:trash"), { nodeIds: [node._id] });
 }
+
+/** Something a command made on the way: a task's plan, a copy that was kept. */
+export const trashMade = mutation({
+  args: { artifactId: v.id("spectraArtifacts") },
+  handler: async (ctx, { artifactId }) => {
+    const actor = await getAuthenticatedActor(ctx);
+    const artifact = await ctx.db.get(artifactId);
+    if (!actor || !artifact || artifact.ownerAccountId !== actor.accountId) throw new Error("UNDO_WORK_NOT_FILED");
+    await trashCreatedWork(ctx, actor.accountId, artifact);
+  },
+});
 
 /**
  * What a run wrote to the memory files goes back too, newest first, and only where

@@ -70,13 +70,28 @@ export type SpectraCommands = {
     hostWorkId: string;
     target?: WorkAnchor;
     reference?: ReferenceNode;
+    /** What the given reference shows, for the name and the room it takes. */
+    source?: { workId: string; type: string; title: string };
+    /** Where in the page: where the caret is when not said. A point is in viewport pixels. */
+    place?: "end" | { x: number; y: number };
     /** Lay it on this embed's card as another tab instead of a new card. */
     stackOnto?: string;
   };
   "reference.remove": { hostWorkId: string; embedId: string };
-  "reference.beginPicking": { hostWorkId: string };
+  /** Shows this artifact in another: what of it, then where (embed-elsewhere). */
+  "reference.showElsewhere": { artifactId: string };
   /** Finds work to add as a reference, in a picker at the caret (`at`, in viewport pixels). */
-  "reference.add": { hostWorkId: string; at?: { x: number; y: number }; stackOnto?: string };
+  "reference.add": {
+    hostWorkId: string;
+    at?: { x: number; y: number };
+    stackOnto?: string;
+    /** Already chosen (a pasted link, one dropped here): on to what of it to show. */
+    artifactId?: string;
+    /** It goes where it was dropped, not where the caret is. */
+    place?: { x: number; y: number };
+    /** Closed without choosing: puts back what was typed or pasted. */
+    onDismiss?: (typed: string | null) => void;
+  };
   "settings.manageAccount": Record<string, never>;
   "settings.clearLocalComputeCache": Record<string, never>;
   "settings.change": { patch: Record<string, unknown>; section?: string };
@@ -87,7 +102,7 @@ export type SpectraCommands = {
     memoryId?: string;
   };
   "sharing.change": {
-    resourceType: "workspace" | "artifact" | "agent";
+    resourceType: "workspace" | "artifact" | "agent" | "folder" | "work";
     resourceId: string;
     action: "invite" | "change_level" | "revoke";
     subjectId?: string;

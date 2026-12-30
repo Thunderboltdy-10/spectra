@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import { SignIn } from "@clerk/nextjs";
 import { AuthShell } from "@/components/auth/auth-shell";
@@ -6,6 +7,7 @@ import { DesktopSignInChoice } from "@/features/spectra/desktop/desktop-sign-in"
 import { SignInConnectionState } from "@/components/account-connection-state";
 import { authHrefForRedirect } from "@/lib/invitation-session";
 import { fromAssistant } from "@/lib/from-assistant";
+import { returnPath } from "@/lib/own-path";
 import {
   invitationLanding,
   invitationRoleLabel,
@@ -79,7 +81,7 @@ export default async function SignInPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const redirectUrl = getSearchParam(params.redirect_url);
+  const redirectUrl = returnPath(getSearchParam(params.redirect_url), (await headers()).get("host"));
   const invitation = await invitationLanding(joinTokenFromRedirect(redirectUrl));
   return <SignInCard redirectUrl={redirectUrl} invitation={invitation} />;
 }

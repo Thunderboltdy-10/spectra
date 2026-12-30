@@ -120,7 +120,7 @@ export function htmlToMarkdown(html: string) {
   let out = "";
   const marks: string[] = [];
   let link: string | undefined;
-  const pattern = /<(\/?)([a-z]+)([^>]*)>|([^<]+)/gi;
+  const pattern = /<(\/?)([a-z]+)([^<>]*)>|([^<]+)/gi;
   for (const match of html.matchAll(pattern)) {
     if (match[4] !== undefined) {
       out += escapeMarkdown(decodeEntities(match[4]));
@@ -289,7 +289,7 @@ function styledChars(html: string): StyledChar[] {
   const out: StyledChar[] = [];
   const styles: Array<Array<[string, string]>> = [];
   const links: Array<string | undefined> = [];
-  for (const match of html.matchAll(/<(\/?)([a-z]+)([^>]*)>|([^<]+)/gi)) {
+  for (const match of html.matchAll(/<(\/?)([a-z]+)([^<>]*)>|([^<]+)/gi)) {
     if (match[4] !== undefined) {
       const style = flatStyle(styles);
       const href = [...links].reverse().find((link) => link !== undefined);
@@ -488,7 +488,7 @@ export function linesMarkdown(lines: OutlineLine[]) {
 export function normalizeOutlineMath(markdown: string) {
   return normalizeMath(markdown.replace(/\r\n?/g, "\n"))
     .replace(/^[ \t]*\$\$[ \t]*\n([\s\S]+?)\n[ \t]*\$\$[ \t]*$/gm, (_, math: string) =>
-      `$$${math.trim().replace(/\s*\n\s*/g, " ")}$$`);
+      `$$${math.trim().replace(/(?<!\s)\s*\n\s*/g, " ")}$$`);
 }
 
 /** Markdown as lines. A run of table rows is one line. Blank lines separate nothing. */

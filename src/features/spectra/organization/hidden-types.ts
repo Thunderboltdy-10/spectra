@@ -42,6 +42,9 @@ export function hiddenAsDefault(hidden: readonly string[]) {
   return hidden.length === DEFAULT_HIDDEN.length && DEFAULT_HIDDEN.every((type) => hidden.includes(type));
 }
 
+/** With what the reader put out of sight back in it. What starts out of sight stays as it was. */
+export const withoutFilter = (hidden: readonly string[]) => hidden.filter((type) => DEFAULT_HIDDEN.includes(type));
+
 function read(): readonly string[] {
   if (typeof window === "undefined") return DEFAULT_HIDDEN;
   try {
@@ -83,14 +86,17 @@ export function onlyType(hidden: readonly string[]): string | null {
 export function hiddenTypesLabel(hidden: readonly string[]): string {
   if (!hidden.length) return "Everything";
   const label = (key: string) => workTypeFilters.find((type) => type.key === key)?.label ?? key;
-  const plural = (name: string) => (name.endsWith("s") || name === "Code" ? name : name === "Quiz" ? "Quizzes" : `${name}s`);
+  const plural = (name: string) => (name.endsWith("s") ? name : name === "Quiz" ? "Quizzes" : `${name}s`);
   const only = onlyType(hidden);
   if (only) return `${plural(label(only))} only`;
   const shown = workTypeFilters.filter((type) => !hidden.includes(type.key));
-  if (hidden.length === 1) return `${plural(label(hidden[0]!))} hidden`;
+  // What starts out of sight is only worth naming when nothing else is.
+  const chosen = hidden.filter((type) => !DEFAULT_HIDDEN.includes(type));
+  const named = chosen.length ? chosen : hidden;
+  if (named.length === 1) return `${plural(label(named[0]!))} hidden`;
   if (shown.length <= 2) return `${shown.map((type) => plural(type.label)).join(" and ")} only`;
-  if (hidden.length === 2) return `${hidden.map((key) => plural(label(key))).join(" and ")} hidden`;
-  return `${hidden.length} types hidden`;
+  if (named.length === 2) return `${named.map((key) => plural(label(key))).join(" and ")} hidden`;
+  return `${named.length} types hidden`;
 }
 
 const THREADS_KEY = "spectra.library.show-threads";

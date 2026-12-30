@@ -140,12 +140,37 @@ a paragraph in a document.
 
 Embedding one artifact inside another must be easy, and the embed must be useful where it sits:
 
-- **Inserting:** `/` → Reference opens a small search at the caret (`inline-reference-picker.tsx`). Recent and related work comes first; Enter or a click sets the work into the page right there. Nothing else on screen moves, dims or blurs.
-- **The card:** the Library overview's index card set into the page. The tab names the work, its kind is in the icon and hue, and the face is the work itself.
+- **One picker** (`inline-reference-picker.tsx`, `embed-show-chooser.tsx`): a small search where the hand is, recent and related work first, then what of it to show beside a live picture of it: a slide, a graph, a sheet or a range of cells, a card, a question, a section, a PDF's page. Enter twice shows it whole; one with nothing to choose goes straight in. Nothing else on screen moves, dims or blurs.
+- **Ways in,** all through that picker: `/` → Reference, "@" at the start of a word, a pasted link to the artifact, a drag from the Library onto the open page (in the middle it goes in, near an edge it opens beside: `organization/open-page-drop.ts`), and "Show in another artifact" from the artifact's own menu. In a chat, "@" or a pasted link adds the artifact to the message.
+- **Every kind of artifact with words takes "@"** (`use-embeds-into-page.ts`, `embed-host.ts`). In a document, a quiz's question or explanation, a card's face and a task's description it stands among the words, so it is stored in them (`shared/text-embeds.ts`), and taking those words out lets go of its record until an undo brings them back. From a slide's text it goes on the slide where there is room, from a board's note beside the note. An empty field says so in its placeholder ("@ for an artifact"), only where it works. Left without choosing, what was typed stays, at the caret. Not in spreadsheets, code, or one-line answers; in a comment "@" names people.
+- **The search knows the whole Library** (`use-findable-artifacts.ts`): what the page has at hand, the device's index by name, and the meaning search. One whose name has the words typed is first and stays there while the rest arrive.
+- **It keeps its own type:** set in large or centred words (a card, a question), what is shown reads as it does in its own page.
+- **Documents, slides and boards** all hold embeds, and show the thing itself: never a text box that names it. Its size is dragged; on a slide or a board it is an object like any other, used in place after a double-click.
+- **A graph follows its sheet,** also one that came in an Excel file. An Excel file read before Spectra kept its graphs is read again when it is next opened (`lenses/use-office-reading.ts`).
+- **A copy is its own** (`use-copied-embeds.ts`): duplicating or pasting makes a new record, so changing or removing one leaves the other. Undoing a delete puts the same record back. The same holds for a question or a card that is duplicated, or deleted and brought back. A copy keeps an older version only for someone who can open where it was put, or who was sent that content (`carriedEmbed`, `convex/embedCopies.ts`).
+- **Both ways:** the embed opens its source at the part shown, and the source's "Shown in" lists where it stands and jumps there (`goes-with.tsx`).
+- **Kept on a computer:** where its contents can't be reached, the embed says whose computer it is on and how to see it (`kept-on-words.ts`), never a blank. Someone else is told only whose it is.
+- **Not shared with the reader:** the embed says so without naming the artifact, and the page never keeps its name in its own content (`EMBEDDED`, `presentation/embed-object.ts`): readers get that content too. A public link gives only the place it stands in (`withoutEmbedded`, `shared/text-embeds.ts`). "Request access" is right there, in the text, on a slide or a board, and during a quiz.
+- **Never as code:** titles, previews, search, the calendar and notices hold the words alone (`components/preview-text.ts`).
+- **The frame:** the app's rounded corners and one quiet border. A bar holds the kind's icon and the artifact's name; under it is the artifact itself, as tall as what it shows. Nothing inside draws a second border: a flashcard, a slide or a question lies as paper on the kind's ground, and a sheet runs to the frame's edges. It looks the same in a reply and inside another artifact.
+- **In a reply:** an embed stands where the reply put it, between its paragraphs (`show_work`, `displayPreferences.textAt`). Only one placed before that was kept follows the reply.
 - **The face is the work, nothing else:** flashcards show the cards (turn and step), a quiz shows its questions to answer (a published quiz keeps answers as a private practice attempt and checks them at the end), a presentation shows its real slides, a visualisation runs. No editing tools or summaries on the face.
-- **Options:** everything about the embed itself (open, edit here, show more or less, keep this version or follow the live work, remove) sits in one three-dots menu on the card's border.
+- **Options:** everything about the embed itself (open, edit here, show more or less, keep this version or follow the live work, remove) sits in one three-dots menu at the end of the bar.
 - **Opening:** a click on the face opens the work in the Side. A double-click edits it inline where the type allows.
 - **Stacking:** several works can share one card, a tab each (no folder here; that is the Library overview's). "Add another work here" in the menu opens the picker beside the card, and a reference dragged by its grip onto another joins it. "Give it a card of its own" splits one out again. The others ride in the node's `stack` attribute with their placement ids, so each is as placed, saved and seen by Spectra as any reference (`reference-stack.ts`).
+
+## Exports and printing
+
+What is exported or printed looks as it does in Spectra, in every format, and nothing is lost without a word.
+
+- **One list everywhere** (`organization/export-dialog.tsx`): the artifact's menu, the Library, several chosen things and the tray. It offers only what makes sense for the type, best first (`files/export-plan.ts`). Print, Mod+P and a studio's own export entries make the same files at once (`files/export-now.ts`).
+- **One renderer** (`files/paper.tsx`): the real components, drawn off screen in the light look, on pages of the artifact's own size. PDF, print and pictures all come from these pages. There is no second layout; a new block or type is drawn once. `/dev/exports` shows a small set of works holding everything, in every format (closed in production).
+- **Read whole first** (`files/paper-load.ts`): content as it stands on the open page, pictures, embeds and what is inside them, and a still of whatever runs. What an embed shows, and its size, is read only through `embedPart` (`files/embed-part.ts`).
+- **An embed becomes the thing itself** where the format has it: a sheet's range is a table, its graph a chart, an equation an equation, code styled text. Otherwise it is a sharp picture. In Anki, Moodle and QTI files it is a picture in the question or card; CSV, Quizlet and Kahoot hold only words, so it is left out and the note says how many. An SVG goes beside the PNG only when it holds no words, because Office sets words in the fonts of the computer it is opened on.
+- **Fonts:** a PDF holds its own look. Word and PowerPoint files use Calibri, Georgia and Consolas in place of Spectra's fonts; a PowerPoint export says so.
+- **What a file can't hold** is said in one plain line after the export, by name and number (`files/export-notes.ts`). A failure says why and what to do.
+- **All on the person's device.** For Google Drive and OneDrive the server only asks the service for an address; the browser puts the file there itself.
+- **The AI** exports and prints with `export_artifact`, a job on the person's open page. The reply holds a card that makes the file again from the artifact as it is when Save is pressed.
 
 ## Per-artifact notes
 

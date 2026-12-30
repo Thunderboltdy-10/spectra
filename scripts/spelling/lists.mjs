@@ -5,10 +5,12 @@
  * missing and decides what to skip.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SPELLING_FILES, spellingUrl } from "../../shared/spelling-files.ts";
 
-export const SPELLING_DIR = ".spectra-local/spelling";
+/** From the repository's root, wherever the caller was started. */
+export const SPELLING_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../.spectra-local/spelling");
 
 export const spellingPath = (language) => join(SPELLING_DIR, SPELLING_FILES[language]);
 

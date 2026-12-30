@@ -7,7 +7,7 @@ import type { SpectraArtifactEmbed } from "../data/api";
 afterEach(cleanup);
 
 describe.each(["compact", "expanded"] as const)("%s embedded flashcards", (mode) => {
-  it("reveals the saved explanation with its answer and hides it on the next card", () => {
+  it("reveals the saved explanation with its answer and hides it on the next card", async () => {
     const embed: SpectraArtifactEmbed = {
       embedId: "deck-embed", containerType: "thread", containerId: "thread",
       containerRegionId: "reply:run", sourceArtifactId: "deck", mode,
@@ -22,7 +22,8 @@ describe.each(["compact", "expanded"] as const)("%s embedded flashcards", (mode)
     const original = structuredClone(embed);
     render(<EmbedFace embed={embed} />);
     expect(screen.queryByText(/The adjective agrees/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show the answer" }));
+    // The card is read on its own, a moment after the rest.
+    fireEvent.click(await screen.findByRole("button", { name: "Show the answer" }, { timeout: 20_000 }));
     expect(screen.getByText("Elles sont intéressantes.")).toBeTruthy();
     expect(screen.getByText("The adjective agrees with the feminine plural subject.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Next card" }));

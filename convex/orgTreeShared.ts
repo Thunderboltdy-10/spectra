@@ -1,7 +1,10 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { spacePlace } from "./placeAccess";
 import { queueDeletionDispatch } from "./artifactDeletionScheduling";
 import { internal } from "./_generated/api";
+import { countMade } from "./activityCountsShared";
+import { dropWrittenDown } from "./threadHistoryShared";
 import {
   FIRST_ORDER_KEY,
   between,
@@ -298,7 +301,10 @@ export async function upsertArtifactSummary(
       existing.deletionGeneration === value.deletionGeneration &&
       JSON.stringify(existing.projection) === JSON.stringify(value.projection);
     if (!unchanged) await ctx.db.patch(existing._id, value);
-  } else await ctx.db.insert("spectraArtifactSummaries", value);
+  } else {
+    await ctx.db.insert("spectraArtifactSummaries", value);
+    await countMade(ctx, artifact);
+  }
 }
 
 export async function deleteArtifactSummary(
@@ -808,6 +814,7 @@ export async function stampSubtreeContext(
   ctx: OrgWriteCtx,
   root: OrgNode,
   context: Id<"spectraWorkspaces"> | undefined,
+  options?: { /** Nothing in it is shared by arriving there, whatever the space does with new work. */ startsPrivate?: boolean },
 ) {
   const rootContext = ownWorkspaceContext(root) ?? context;
   const nodes = await subtreeNodes(ctx, root, {
@@ -829,8 +836,9 @@ export async function stampSubtreeContext(
     const owned =
       artifactId !== null &&
       (await artifactSummaryFor(ctx, artifactId))?.ownerAccountId === node.accountId;
+    // Kept private by its owner in a shared folder: it stays so wherever it goes.
     const projection =
-      node.kind === "work" ? await startingProjection(ctx, value, owned) : undefined;
+      node.accessProjection === false ? false : node.kind === "work" ? await startingProjection(ctx, value, owned && !options?.startsPrivate) : undefined;
     await ctx.db.patch(node._id, {
       workspaceContextId: value,
       ...(node.kind === "work" && projection !== node.accessProjection
@@ -1030,6 +1038,20 @@ async function startingProjection(
   return workspace?.shareNewWork === true ? true : undefined;
 }
 
+/**
+ * Made in somebody else's space, which shares new work: it is kept in its
+ * maker's own Library and put in the space for everybody in it. In any other
+ * space it starts private, and its page offers to share it there.
+ */
+async function putInSharedSpace(ctx: OrgWriteCtx, params: PlaceSourceParams, spaceId: Id<"spectraWorkspaces">) {
+  const space = await ctx.db.get(spaceId);
+  const artifactId = ctx.db.normalizeId("spectraArtifacts", params.sourceId);
+  if (!artifactId || !space?.shareNewWork || space.status !== "active" || space.ownerAccountId === params.accountId || !params.schoolId) return;
+  if ((await spacePlace(ctx, { accountId: params.accountId, schoolId: params.schoolId }, spaceId))?.level !== "modify") return;
+  const already = await ctx.db.query("sharedPlaceItems").withIndex("by_artifact", (q) => q.eq("artifactId", artifactId)).take(50);
+  if (!already.some((item) => item.placeType === "space" && item.placeId === spaceId)) await ctx.db.insert("sharedPlaceItems", { placeType: "space", placeId: spaceId, artifactId, accountId: params.accountId, createdAt: Date.now() });
+}
+
 export type PlaceSourceParams = {
   accountId: Id<"accounts">;
   schoolId?: Id<"schools">;
@@ -1136,6 +1158,7 @@ export async function placeSourceNode(
     params.schoolId,
     params.kind,
   );
+  if (params.kind === "work" && params.mayShare && target.workspaceId) await putInSharedSpace(ctx, params, target.workspaceId);
   await assertParentWorkspaceWritable(ctx, parent);
   assertParentAcceptsChild(parent, params.kind);
   const context = workspaceContextForParent(parent);
@@ -1161,7 +1184,7 @@ export async function placeSourceNode(
           ? existing.orderKey
           : await appendOrderKey(ctx, params.accountId, parent?._id ?? null),
       accessProjection:
-        existing.workspaceContextId === context && existing.deletedAt === undefined
+        existing.accessProjection === false || (existing.workspaceContextId === context && existing.deletedAt === undefined)
           ? existing.accessProjection
           : await startingProjection(ctx, context, params.mayShare),
       pinned: params.pinned ?? existing.pinned,
@@ -1479,7 +1502,7 @@ export async function moveNode(
   ctx: OrgWriteCtx,
   node: OrgNode,
   target: MoveTarget,
-  options?: { allowDeletingSourceWorkspace?: boolean },
+  options?: { allowDeletingSourceWorkspace?: boolean; startsPrivate?: boolean },
 ) {
   const parent =
     target.parentId != null
@@ -1516,7 +1539,7 @@ export async function moveNode(
     await adjustChildCount(ctx, nextParentId, 1);
   }
   const moved = (await ctx.db.get(node._id))!;
-  await stampSubtreeContext(ctx, moved, context);
+  await stampSubtreeContext(ctx, moved, context, { startsPrivate: options?.startsPrivate });
   return (await ctx.db.get(node._id))!;
 }
 
@@ -1955,7 +1978,13 @@ async function purgeOwnedThread(
         .take(INDEX_DRAIN_PAGE),
     (row) => ctx.db.delete(row._id),
   );
+  await dropWrittenDown(ctx, thread._id);
   await purgeSourceNodes(ctx, "thread", thread._id);
+  // Its helpers' conversations were only ever for it.
+  if (thread.hasHelpers && !thread.workUnitId) {
+    const helpers = await ctx.db.query("spectraThreads").withIndex("by_helper_of", (q) => q.eq("helperOf", thread._id)).collect();
+    for (const helper of helpers) await purgeOwnedThread(ctx, helper);
+  }
   await drainIndexPage(
     () =>
       ctx.db

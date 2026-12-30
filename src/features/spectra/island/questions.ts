@@ -1,11 +1,12 @@
 import { toast } from "@/components/ui/toast";
 import type { CommandAttachment } from "../components/command-attachments";
 import { postSpectra, type SpectraRunTab } from "../data/api";
+import { threadRow } from "../questions/approval";
 import type { ResultCardStreamView } from "../ai/stream-events";
 import { deriveLiveDockTab } from "../runs/live-dock";
 import type { SpectraRunEngine } from "./engine";
 import { runTabCard, runTabSource } from "./run-tabs";
-import { answersLine, partsOf, SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
+import { answersLine, asksPermission, partsOf, SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
 
 /*
  * Everything Spectra is waiting on the user for, as one list of questions the
@@ -28,7 +29,11 @@ export type PendingQuestion = {
   /** What to answer: one part, or a short form. An approval has none. */
   parts: QuestionPart[];
   allowText: boolean;
-  /** "Always allow" with its category on the second line ("Deleting files"). */
+  /** Yes or no to something a program on the computer would do: there is nothing to skip. */
+  permission?: boolean;
+  /** What the two answers are called, when they have words of their own ("Send"). */
+  said?: Array<{ key: string; label: string }>;
+  /** "Allow in this thread" with what it covers on the second line. */
   alwaysAllow?: { label: string; description: string };
   /** The run wants a file. */
   file?: { accept?: string };
@@ -45,9 +50,9 @@ export type QuestionAnswer =
 export function questionAnswerLabel(question: PendingQuestion, answer: QuestionAnswer) {
   switch (answer.kind) {
     case "allow":
-      return "Allowed";
+      return question.said?.find((option) => option.key === "allow")?.label ?? "Allowed";
     case "deny":
-      return answer.text?.trim() || "Not allowed";
+      return answer.text?.trim() || (question.said?.find((option) => option.key === "deny")?.label ?? "Not allowed");
     case "answers":
       return answersLine(question.parts, answer.answers);
     case "text":
@@ -57,11 +62,7 @@ export function questionAnswerLabel(question: PendingQuestion, answer: QuestionA
   }
 }
 
-/** "Always allow sharing" → { label: "Always allow", description: "Sharing" }. */
-export function splitAlwaysAllow(label: string) {
-  const rest = label.replace(/^always allow\s*/i, "").trim();
-  return { label: "Always allow", description: rest ? rest[0].toUpperCase() + rest.slice(1) : "This kind of step" };
-}
+const approvalWords = (options: ReadonlyArray<{ key: string; label: string }>) => options.map(({ key, label }) => ({ key, label }));
 
 type SavedOption = { key?: string | null; title: string; displayTitle?: string | null; description?: string | null };
 
@@ -76,6 +77,27 @@ const savedPart = (id: string, prompt: string, options: readonly SavedOption[]):
 });
 
 const written = (prompt: string): QuestionPart[] => [{ id: "q1", kind: "text", prompt }];
+
+/**
+ * The questions the island puts over the page, and the ones that wait on their
+ * thread's tab. A question whose thread is open is answered there, and until it
+ * is, no other thread's question comes to stand in front of it.
+ */
+export function sortQuestions(questions: readonly PendingQuestion[], isOpen: (threadId: string) => boolean, isPutAside: (question: PendingQuestion) => boolean) {
+  const opened = (question: PendingQuestion) => Boolean(question.threadId && isOpen(question.threadId));
+  const busy = questions.some(opened);
+  const others = questions.filter((question) => !opened(question));
+  const waits = (question: PendingQuestion) => busy || isPutAside(question);
+  return { asking: others.filter((question) => !waits(question)), waiting: [...others.filter(waits), ...questions.filter((question) => opened(question) && isPutAside(question))] };
+}
+
+/**
+ * Whether only Spectra's icon can hand this waiting question back. One with a
+ * tab on the rail, or whose thread is on the page, has its own place, so a
+ * press on the icon opens the field: writing never waits for a question from
+ * somewhere else.
+ */
+export const onlyOnIcon = (question: PendingQuestion, held: ReadonlySet<string>) => !question.threadId || !held.has(question.threadId);
 
 export function pendingQuestions(engine: SpectraRunEngine | null, tabs: readonly SpectraRunTab[]): PendingQuestion[] {
   const list: PendingQuestion[] = [];
@@ -92,7 +114,9 @@ export function pendingQuestions(engine: SpectraRunEngine | null, tabs: readonly
       prompt: input.question,
       parts: input.kind === "question" ? partsOf(input) : [],
       allowText: input.kind === "question" && (Boolean(input.allowText) || !input.options?.length),
-      alwaysAllow: input.alwaysAllowLabel ? splitAlwaysAllow(input.alwaysAllowLabel) : undefined,
+      permission: asksPermission(input),
+      alwaysAllow: input.alwaysAllowLabel ? threadRow(input.alwaysAllowLabel) : undefined,
+      ...(input.kind === "approval" && input.options?.length ? { said: approvalWords(input.options) } : {}),
     });
   }
   for (const tab of tabs) {
@@ -109,6 +133,8 @@ export function pendingQuestions(engine: SpectraRunEngine | null, tabs: readonly
         prompt: saved.question,
         parts: saved.kind === "question" ? partsOf(saved) : [],
         allowText: saved.kind === "question" ? saved.allowText : true,
+        permission: asksPermission(saved),
+        ...(saved.kind === "approval" && saved.options.length ? { said: approvalWords(saved.options) } : {}),
       });
       continue;
     }
@@ -148,6 +174,19 @@ export function pendingQuestions(engine: SpectraRunEngine | null, tabs: readonly
     }
   }
   return list;
+}
+
+/**
+ * The questions nobody has answered yet, by the keys of the answered ones.
+ * Between taking an answer and going on, a run is briefly saved as "asked
+ * something" without saying which question: that is the one just answered.
+ */
+export function stillOpen(questions: readonly PendingQuestion[], answered: readonly string[]) {
+  const keys = new Set(answered);
+  const runs = new Set(answered.flatMap((key) => (key.startsWith("live:") ? [key.split(":")[1]] : [])));
+  return questions.filter(
+    (question) => !keys.has(question.key) && !(question.messageId && keys.has(`message:${question.messageId}`)) && !(question.key === `tab:${question.runId}` && runs.has(question.runId)),
+  );
 }
 
 /** Send the user's answer to whichever run asked. True when the run took it. */

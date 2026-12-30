@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "rea
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { PanelResizer } from "@/components/ui/panel-resizer";
 import { PhonePanelTab } from "@/components/ui/side-panel";
+import { useSetupScene } from "../onboarding/setup-scene";
 import { useLayoutProfile } from "../shell/layout-profile";
 import { besideRoom } from "../panes/beside-place";
 import { usePhone, useScene } from "../shell/phone";
@@ -128,6 +129,15 @@ function WideFrame({ elsewhere, artifactOpen = false, children }: FrameProps) {
     setState({ slot: slot.current, open: kept ? kept !== "closed" : !beside, over: false });
     return () => setState({ slot: null, over: false });
   }, [beside]);
+
+  // Setup talks about what is on the page (08): the side is away meanwhile, and back as it was afterwards.
+  const shownInSetup = useSetupScene().library !== null;
+  useLayoutEffect(() => {
+    if (!shownInSetup) return;
+    const was = getState().open;
+    setState({ open: false });
+    return () => setState({ open: was });
+  }, [shownInSetup]);
 
   useLayoutEffect(() => {
     const element = frame.current;

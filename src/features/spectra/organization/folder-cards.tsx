@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
+import { steady } from "@/components/ui/steady";
 import { FolderIssueMark } from "../bridge/folder-issues";
 import { createPortal } from "react-dom";
 import { layerRoot } from "@/components/ui/layer-root";
@@ -73,7 +74,7 @@ export function FolderCards({
   );
 }
 
-function FolderCard({
+const FolderCard = steady(function FolderCard({
   node,
   now,
   onOpen,
@@ -159,6 +160,7 @@ function FolderCard({
           <span className="folder-card-meta">
             <Icon name="folder" size={14} style={color ? { color } : undefined} />
             {held ? `${held} ${held === 1 ? "item" : "items"}` : "Empty"}
+            {node.sharedOut ? <Icon name="people" size={13} label="Shared with people" /> : null}
             <span className="folder-card-when">{relativeTime(node.activityAt, now)}</span>
           </span>
         </span>
@@ -187,7 +189,7 @@ function FolderCard({
         : null}
     </li>
   );
-}
+});
 
 /** One of the folder's artifacts, peeking over its edge: its kind's colour and its name. */
 function Sheet({ node }: { node: TreeNode }) {

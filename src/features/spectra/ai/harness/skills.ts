@@ -1,5 +1,6 @@
 import { SKILL_BUNDLE } from "../skills/bundle.generated";
 import type { BundledSkill } from "../skills/types";
+import { CODE_AVAILABLE } from "../../code/projects/available";
 import { AUTHORING_FORMATS } from "./authoring/formats";
 import { ToolInputError, type HarnessTool } from "./types";
 
@@ -12,9 +13,12 @@ import { ToolInputError, type HarnessTool } from "./types";
 
 export type SkillIndexEntry = { name: string; description: string };
 
-const SKILLS = new Map<string, BundledSkill>(SKILL_BUNDLE.map((skill) => [skill.name, skill]));
+/** Working in a project is only told about where projects are there to open. */
+const HERE = SKILL_BUNDLE.filter((skill) => skill.name !== "code" || CODE_AVAILABLE);
 
-export const SKILL_INDEX: readonly SkillIndexEntry[] = SKILL_BUNDLE.map(({ name, description }) => ({ name, description }));
+const SKILLS = new Map<string, BundledSkill>(HERE.map((skill) => [skill.name, skill]));
+
+export const SKILL_INDEX: readonly SkillIndexEntry[] = HERE.map(({ name, description }) => ({ name, description }));
 
 const SKILL_NAMES = SKILL_INDEX.map((entry) => entry.name);
 
@@ -22,9 +26,13 @@ export function skillIndexText() {
   return SKILL_INDEX.map((entry) => `- ${entry.name}: ${entry.description}`).join("\n");
 }
 
+/** What runs in Spectra is stored as the type `code`; the skill of that name is for projects in a folder. */
+const FORMAT_OF: Record<string, keyof typeof AUTHORING_FORMATS | null> = { visual: "code", code: null };
+
 function authoringFormat(name: string) {
-  if (!(name in AUTHORING_FORMATS)) return "";
-  const format = AUTHORING_FORMATS[name as keyof typeof AUTHORING_FORMATS];
+  const type = name in FORMAT_OF ? FORMAT_OF[name] : name;
+  if (!type || !(type in AUTHORING_FORMATS)) return "";
+  const format = AUTHORING_FORMATS[type as keyof typeof AUTHORING_FORMATS];
   return [
     "## Authoring format",
     `Create (create_artifact content): ${format.create}`,

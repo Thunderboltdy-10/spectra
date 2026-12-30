@@ -11,7 +11,7 @@ type Read = (params: Params, ask: Ask) => Promise<unknown>;
 /** A request that can't be answered as asked: the caller's to correct. */
 export class BadRead extends Error {}
 
-const RESOURCE_TYPES = new Set(["workspace", "artifact", "agent"]);
+const RESOURCE_TYPES = new Set(["workspace", "artifact", "agent", "folder", "work"]);
 const MEMORY_STATUSES = ["proposed", "active", "disputed", "superseded", "expired"];
 const MEMORY_SCOPES = ["private_global", "private_school", "workspace", "shared_artifact", "system"];
 

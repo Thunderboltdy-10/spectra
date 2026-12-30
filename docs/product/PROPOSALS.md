@@ -30,21 +30,25 @@ A question ([MCP.md](../MCP.md#questions-people-answer-in-place)) is none of the
     or in General belongs. First by its own name, then by what it is about: most of what is closest in meaning already
     shares a place (`shared/placement.ts`, the same rules the Add sheet uses). One card can send things to several places,
     and make a space for three or more things of a subject that has none. A folder is only sorted while it is new.
-  - **When something new comes in**, below. This one asks a small model, a few times a day at most.
-  - One of each can wait at a time. It only looks while the person is in Spectra, never fills a space that shows new
-    things to others, and never puts what syncs one way inside a folder that syncs another.
+  - **When something new comes in**, below. This one asks a small model, and only when there is something it hasn't read.
+  - One of each can wait at a time. The first two only look while the person is in Spectra. None ever fills a space that shows new
+    things to others or puts what syncs one way inside a folder that syncs another.
 
 ## When something new comes in
 
-An account connected, folders brought in, a memory pasted from another AI, classes from ManageBac: each can hold work worth
-having ready. Spectra looks through it by itself, out of sight.
+An account connected, folders brought in, a memory pasted from another AI, classes from ManageBac, a change in the calendar: each
+can hold work worth having ready. Spectra looks through it by itself, with Spectra open or not.
 
 - **One look** reads what is there already (spaces, works, what was turned down), the school's tasks, the calendar's dates,
   the titles of their artifacts and their memory, and asks the small daily model once which works and spaces are worth having
   (`shared/context-look.ts`, `proposals/look-server.ts`).
-- **Few, and never twice.** News waits 20 seconds for the burst to end. Outside Setup a look runs at most every 45 minutes and three
-  times a day, and offers two works at most, each a card of its own on Home. The same news isn't read again, and what they have, had or
-  turned down isn't offered under another name (`sameWork`).
+- **Few, and never twice.** It runs through the background queue ([06-data.md](../workspace/06-data.md#background-work)): 20 seconds
+  after the burst ends, or shortly before they usually come when only the calendar changed. It offers two works at most, each a card of
+  its own on Home that says why, and three wait at a time. The same news isn't read again, and what they have, had or turned down
+  isn't offered under another name (`sameWork`).
+- **Kept true.** A suggestion goes away when what it was for does: the event was taken off the calendar, its day passed, or the memory
+  says it is done. One whose day moved comes back with the new day. The model has to point at the words that show it, so one that
+  still fits never disappears.
 - **What is worth a work**: it has an end and takes more than one sitting. Not homework for tomorrow, not a whole subject. One that would
   hold nearly everything in a space is left out, unless the space is new or small and that work really is the one thing in it.
 - **In Setup** there is one look, at everything at once, for up to six works. With **Set it all up for me** on (it is, to begin with)

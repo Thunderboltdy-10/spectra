@@ -9,7 +9,7 @@ import { subPagesOf } from "../app-map";
 
 const LOOK: Record<string, { icon: IconName; description: string }> = {
   profile: { icon: "person", description: "What Spectra knows about you, all of it in view and yours to change." },
-  "profile.activity": { icon: "analytics", description: "What you made and ran, over the days you choose." },
+  "profile.activity": { icon: "analytics", description: "The tokens you used, what came of them, and when you were here." },
   "profile.account": { icon: "people", description: "Your sign-in and email, signing out, and deleting your account." },
 };
 

@@ -9,15 +9,17 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/components/ui/toast";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
-import { getSpectraArtifactVersions, type SpectraArtifactEmbed } from "../data/api";
+import { getSpectraArtifactVersions, postSpectra, type SpectraArtifactEmbed } from "../data/api";
 import { spectraBus } from "../events";
 import { launchFrom } from "../life/use-life";
-import { ArtifactEmbed, embedLifeKey } from "./artifact-embed";
-import type { EmbedShown } from "../../../../shared/embed-sections";
+import { ArtifactEmbed, embedLifeKey, pressedControl } from "./artifact-embed";
+import type { EmbedShown, EmbedSize } from "../../../../shared/embed-sections";
+import type { WorkRegion } from "../anchors/locate";
 import { EDITABLE_IN_PLACE, InlineEmbedEditor } from "./artifact-embed-inline";
 
-function openSource(artifactId: string) {
-  spectraBus.command("work.open", { workId: artifactId, surface: "panel" });
+/** Beside the page, at the part the embed showed. */
+function openSource(artifactId: string, region?: WorkRegion) {
+  spectraBus.command("work.open", { workId: artifactId, surface: "panel", ...(region ? { region } : {}) });
 }
 
 export function useArtifactEmbedContainer(
@@ -45,6 +47,19 @@ export function editableInPlace(embed: SpectraArtifactEmbed) {
   );
 }
 
+/** Someone who can't open what is embedded asks for it, or takes the request back, where they met it. */
+function askForAccess(embedId: string) {
+  return postSpectra({ action: "requestArtifactAccess", embedId, requestedLevel: "read" }).catch((error) =>
+    toast.error(describeFailure(error, { fallback: "Could not ask for access. Try again, or ask the owner to share it." }).message),
+  );
+}
+
+function cancelAccessRequest(requestId: string) {
+  return postSpectra({ action: "cancelArtifactAccessRequest", requestId }).catch((error) =>
+    toast.error(describeFailure(error, { fallback: "Could not cancel the request. Try again in a moment." }).message),
+  );
+}
+
 export function ArtifactEmbedById({
   embedId,
   className,
@@ -55,11 +70,13 @@ export function ArtifactEmbedById({
   onStackAnother,
   onUnstack,
   seamless,
+  boxed = false,
+  held,
   onLost,
 }: {
   embedId: string;
   className?: string;
-  onOpenSource?: (artifactId: string) => void;
+  onOpenSource?: (artifactId: string, region?: WorkRegion) => void;
   onRemove?: () => void;
   /** The host is an editor: the embedded work can be edited here too. */
   editInPlace?: boolean;
@@ -71,6 +88,10 @@ export function ArtifactEmbedById({
   onUnstack?: () => void;
   /** In running text, a visualisation shows without a card around it. */
   seamless?: boolean;
+  /** Its place gives it its size (a board's object), so it fills that and has no corner of its own to pull. */
+  boxed?: boolean;
+  /** The object it is on the board isn't chosen yet. */
+  held?: boolean;
   /** The record behind this placement is gone while the page still holds it: put it back. */
   onLost?: () => Promise<void>;
 }) {
@@ -165,7 +186,8 @@ export function ArtifactEmbedById({
       ref={hostRef}
       className={className}
       data-reference-host="true"
-      onPointerDown={(event) => event.stopPropagation()}
+      // In a box a press that nothing inside uses is the box's: it is chosen and moved by it.
+      onPointerDown={(event) => { if (!boxed || showEditor || pressedControl(event)) event.stopPropagation(); }}
     >
       <ArtifactEmbed
         embed={embed}
@@ -174,6 +196,8 @@ export function ArtifactEmbedById({
         onStackAnother={onStackAnother ? () => onStackAnother(hostRef.current) : undefined}
         onUnstack={onUnstack}
         seamless={seamless}
+        boxed={boxed}
+        held={held && !showEditor}
         onShow={
           embed.canConfigure
             ? (shown: EmbedShown) => {
@@ -183,7 +207,24 @@ export function ArtifactEmbedById({
               }
             : undefined
         }
+        onResize={
+          embed.canConfigure && !boxed
+            ? (size: EmbedSize) => {
+                void update({ embedId: embedId as Id<"artifactEmbeds">, size }).catch((error) =>
+                  toast.error(describeFailure(error, { fallback: "The embed size could not be changed." }).message),
+                );
+              }
+            : undefined
+        }
         onOpenSource={onOpenSource}
+        onRequestAccess={() => {
+          setBusy(true);
+          void askForAccess(embedId).finally(() => setBusy(false));
+        }}
+        onCancelAccessRequest={(requestId) => {
+          setBusy(true);
+          void cancelAccessRequest(requestId).finally(() => setBusy(false));
+        }}
         onEdit={
           editable
             ? () => {
@@ -281,24 +322,21 @@ export function ArtifactEmbedList({
   className,
   onOpenSource = openSource,
   region,
+  only,
 }: {
   containerType: "artifact" | "thread";
   containerId: string;
   className?: string;
-  onOpenSource?: (artifactId: string) => void;
+  onOpenSource?: (artifactId: string, region?: WorkRegion) => void;
   /** Only the embeds placed in these regions; the container shares one subscription across lists. */
   region?: (regionId: string) => boolean;
+  /** Only these embeds, by id: the ones that belong at one point of a reply. */
+  only?: readonly string[];
 }) {
   const result = useArtifactEmbedContainer(containerType, containerId);
   const update = useMutation(api.artifactEmbeds.update);
   const remove = useMutation(api.artifactEmbeds.remove);
-  const placed = region ? result?.embeds.filter((embed) => region(embed.containerRegionId)) : result?.embeds;
-  // One reply shows a work once, even if it was placed twice (older replies,
-  // a retried step): the first placement wins.
-  const embeds = placed?.filter((embed, index) => {
-    if (!embed.containerRegionId?.startsWith("reply:")) return true;
-    return placed.findIndex((other) => other.containerRegionId === embed.containerRegionId && String(other.sourceArtifactId) === String(embed.sourceArtifactId)) === index;
-  });
+  const embeds = result?.embeds.filter((embed) => (!region || region(embed.containerRegionId)) && (!only || only.includes(String(embed.embedId))));
 
   if (!result || !embeds?.length) return null;
   return (
@@ -315,6 +353,8 @@ export function ArtifactEmbedList({
           key={embed.embedId}
           embed={embed}
           onOpenSource={onOpenSource}
+          onRequestAccess={() => void askForAccess(String(embed.embedId))}
+          onCancelAccessRequest={(requestId) => void cancelAccessRequest(requestId)}
           onModeChange={
             result.canConfigure
               ? (mode) =>
@@ -327,6 +367,14 @@ export function ArtifactEmbedList({
                     toast.error(
                       describeFailure(error, { fallback: "The embed size could not be changed." }).message,
                     ),
+                  )
+              : undefined
+          }
+          onResize={
+            result.canConfigure
+              ? (size) =>
+                  void update({ embedId: embed.embedId as Id<"artifactEmbeds">, size }).catch((error) =>
+                    toast.error(describeFailure(error, { fallback: "The embed size could not be changed." }).message),
                   )
               : undefined
           }

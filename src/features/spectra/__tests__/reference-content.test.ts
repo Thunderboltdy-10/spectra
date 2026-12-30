@@ -98,6 +98,26 @@ describe("unmounted reference content", () => {
     expect(presentationContentSchema.safeParse(changed).success).toBe(true);
   });
 
+  it("puts one graph on the slide that was named, under its title, at the size it was given", () => {
+    const deck = createDefaultPresentationContent();
+    const first = { ...deck.slides[0]!, id: "first", title: "Results", objects: [{ id: "title", type: "text" as const, x: 60, y: 40, width: 880, height: 80, rotation: 0, content: { text: "Results" }, readingOrder: 0 }] };
+    const two = { ...deck, slides: [first, { ...first, id: "second", title: "Method" }] };
+    const graph = { ...reference, label: "Rain by month", displayPreferences: { sourceWorkType: "sheets", show: "one", chart: "c1", width: 600 } };
+    for (const slide of ["1", "slide 1", "results", "first"]) {
+      const changed = insertOperationReference("presentation", two, graph, { slide }) as typeof deck;
+      const placed = changed.slides[0]!.objects.at(-1)!;
+      expect(changed.slides[1]!.objects).toHaveLength(1);
+      expect(placed).toMatchObject({ type: "embed", altText: "Rain by month", width: 600, height: 375 });
+      expect(placed.y).toBeGreaterThanOrEqual(120);
+      expect(presentationContentSchema.safeParse(changed).success).toBe(true);
+    }
+    const pointed = insertOperationReference("presentation", two, graph, { slide: "2", x: 900, y: 10 }) as typeof deck;
+    expect(pointed.slides[1]!.objects.at(-1)).toMatchObject({ x: 400, y: 10 });
+    expect(() => insertOperationReference("presentation", two, graph, { slide: "Ending" })).toThrow('1 "Results", 2 "Method"');
+    const full = { ...two, slides: [{ ...first, objects: [{ ...first.objects[0]!, x: 0, y: 0, width: 1_000, height: 562 }] }] };
+    expect(() => insertOperationReference("presentation", full, graph, { slide: "1" })).toThrow("no room");
+  });
+
   it("keeps the exact pinned version through presentation insertion and normalization", () => {
     const pinned = { ...reference, versionPolicy: "pinned", pinnedVersionId: "version-old", label: "Retained work" };
     const inserted = insertOperationReference("presentation", createDefaultPresentationContent(), pinned);
@@ -131,7 +151,7 @@ describe("unmounted reference content", () => {
   it("rejects identity conflicts and gives unsupported hosts a supported alternative", () => {
     const saved = insertOperationReference("document", { blocks: [] }, reference);
     expect(() => insertOperationReference("document", saved, { ...reference, embedId: "other" })).toThrow("CONFLICT");
-    expect(() => insertOperationReference("quiz", {}, reference)).toThrow("documents, whiteboards, and presentations");
+    expect(() => insertOperationReference("spreadsheet", {}, reference)).toThrow("documents, whiteboards, presentations, quizzes");
   });
   it("removes an embed's node from each host and leaves other content alone", () => {
     const doc = insertOperationReference("document", { blocks: [{ id: "paragraph", type: "paragraph", text: "Kept" }] }, reference);

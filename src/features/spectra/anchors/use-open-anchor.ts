@@ -14,7 +14,7 @@
 import { createContext, createElement, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { sendInto } from "../life/use-life";
 import { getSpectraMotionSnapshot } from "../motion/motion-level";
-import { claimLanding, usePendingLanding, type PendingLanding } from "./open-anchor";
+import { claimLanding, landsQuietly, usePendingLanding, type PendingLanding } from "./open-anchor";
 import type { WorkRegion } from "./locate";
 
 /** Marks an element as the place a region id names, for studios whose content is not otherwise addressable. */
@@ -103,6 +103,7 @@ function land(target: AnchorLanding, landing: PendingLanding, rootOf: () => Pare
   const arrive = (element: Element) => {
     const { reduced } = getSpectraMotionSnapshot();
     if (target.scroll !== false) element.scrollIntoView?.({ block: "center", inline: "nearest", behavior: reduced ? "auto" : "smooth" });
+    if (landsQuietly(landing.workId)) return;
     timer = setTimeout(
       () => {
         if (cancelled || !element.isConnected) return;

@@ -5,6 +5,7 @@ import { clearThreadCache } from "@/features/spectra/data/thread-cache";
 import { clearKeptThreadIndex } from "@/features/spectra/data/api";
 import { forgetListedWorks } from "@/features/spectra/threads/work-list";
 import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
+import { HANDOFF_STORAGE_KEY } from "@/features/spectra/desktop/handoff";
 import { resetPanes } from "@/features/spectra/panes/pane-store";
 import { resetTray } from "@/features/spectra/tray/tray-store";
 import { ACCOUNT_SCOPE_KEY, prepareAccountStorageScope, retireAccountStorageRequests } from "./account-storage-scope";
@@ -44,7 +45,8 @@ export function clearAccountScopedStorage() {
     useSpectraContextStore.setState(useSpectraContextStore.getInitialState(), true);
     removeMatching(window.localStorage, ACCOUNT_LOCAL_PREFIXES);
     for (const key of Object.keys(window.sessionStorage))
-      if (key.startsWith("spectra.") || key.startsWith("spectra:"))
+      // The app's own request to be signed in belongs to no account: the person signs in here because of it.
+      if (key !== HANDOFF_STORAGE_KEY && (key.startsWith("spectra.") || key.startsWith("spectra:")))
         window.sessionStorage.removeItem(key);
   } catch {
     // Storage can be unavailable in hardened/private browser contexts.

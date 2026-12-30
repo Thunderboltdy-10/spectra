@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
@@ -211,6 +211,21 @@ describe("reading outside calendars", () => {
     expect(readLinkAddress("https://100.20.1.1/a.ics")).toBe("https://100.20.1.1/a.ics");
     for (const host of ["localhost", "10.0.0.1", "169.254.169.254", "100.64.0.1", "100.127.9.9", "[::1]", "[::ffff:10.0.0.1]", "[fd00::1]", "[fe80::1]"])
       expect(() => readLinkAddress(`https://${host}/a.ics`), host).toThrow("isn't reachable");
+  });
+
+  it("keeps nothing from a link that sends it on into a private network", async () => {
+    const t = setup();
+    const world = await seed(t);
+    await t.run((ctx) => ctx.db.patch(world.calendarId, { source: "link", url: "https://calendar.example.org/a.ics" }));
+    const sentOn = new Response("BEGIN:VCALENDAR\nEND:VCALENDAR");
+    Object.defineProperty(sentOn, "url", { value: "https://169.254.169.254/a.ics" });
+    vi.stubGlobal("fetch", async () => sentOn);
+    try {
+      await t.action(internal.calendarLayers.fetchLink, { layerId: world.calendarId });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(await t.run((ctx) => ctx.db.get(world.calendarId))).toMatchObject({ state: "failed", error: expect.stringContaining("CALENDAR_LINK_INVALID") });
   });
 
   it("reads a calendar again when its last read never came back", async () => {

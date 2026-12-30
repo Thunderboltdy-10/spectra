@@ -1,12 +1,16 @@
 "use client";
 
 import { boardPictureSource } from "./figures";
+import dynamic from "next/dynamic";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SpectraStoredText } from "../components/spectra-rich-content";
 import { InkDrawing, paperUnderInk } from "./ink-view";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardNode } from "./model";
 import { BoardArtifactContext, onenoteMediaUrl, onenoteObjectMediaUrl, withOnenotePictures } from "./onenote-media";
 import { shapeKind, shapePath, shapeTextInset } from "./shapes";
+import { PaperEmbedSlot } from "../files/paper-stage";
+
+const EmbedInBox = dynamic(() => import("../components/embed-in-box"), { ssr: false });
 
 const PAD = 48;
 
@@ -90,6 +94,15 @@ function Picture({ node }: { node: WhiteboardNode }) {
   return <img src={src} alt={node.semanticLabel ?? ""} draggable={false} loading="lazy" onError={() => setFailed((current) => [...current, src])} />;
 }
 
+/** The embed itself, usable where the board is read, and drawn whole where it is drawn for paper. */
+function EmbedPlace({ node }: { node: WhiteboardNode }) {
+  const onPaper = useContext(PaperEmbedSlot);
+  const { embedId } = record(node.content);
+  if (onPaper && typeof embedId === "string" && embedId) return onPaper(embedId, node);
+  if (typeof embedId === "string" && embedId) return <EmbedInBox embedId={embedId} width={node.width} height={node.height} life="alive" label={node.semanticLabel} />;
+  return <span className="board-view-placeholder">{node.semanticLabel || "Embedded artifact"}</span>;
+}
+
 function Body({ node, paper }: { node: WhiteboardNode; paper?: string }) {
   const content = record(node.content);
   switch (node.type) {
@@ -116,7 +129,7 @@ function Body({ node, paper }: { node: WhiteboardNode; paper?: string }) {
     case "group":
       return null;
     case "embed":
-      return <span className="board-view-placeholder">{node.semanticLabel || "Embedded artifact"}</span>;
+      return <EmbedPlace node={node} />;
     case "frame":
       return <span className="board-view-frame-title">{typeof content.title === "string" ? content.title : ""}</span>;
     case "shape": {
@@ -179,11 +192,13 @@ function nodeStyle(node: WhiteboardNode): CSSProperties {
  * ink and its pictures, scaled to the width it is given, and nothing that
  * edits. Embeds, public links and other read-only views draw this.
  */
-export function BoardView({ content: raw, pageId: wanted, artifactId }: {
+export function BoardView({ content: raw, pageId: wanted, artifactId, mostHeight }: {
   content: unknown;
   pageId?: string;
   /** The board's own id, for pictures read from its OneNote page. */
   artifactId?: string;
+  /** Drawn whole within this height, in the middle, where there is no room to scroll. */
+  mostHeight?: number;
 }) {
   const content = useMemo(() => normalizeWhiteboardContent(raw), [raw]);
   const pageId = [wanted, content.viewport.pageId].find((id) => content.pages.some((page) => page.id === id)) ?? content.pages[0]?.id;
@@ -215,7 +230,8 @@ export function BoardView({ content: raw, pageId: wanted, artifactId }: {
   const boardWidth = Math.max(...nodes.map((node) => node.x + node.width)) + PAD - left;
   const boardHeight = Math.max(...nodes.map((node) => node.y + node.height)) + PAD - top;
   // Never blow a small board up past its own size; shrink a wide one to fit.
-  const scale = width ? Math.min(1, width / boardWidth) : 0;
+  const scale = width ? Math.min(1, width / boardWidth, (mostHeight ?? Infinity) / boardHeight) : 0;
+  const aside = Math.max(0, (width - boardWidth * scale) / 2);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const canvasColor = content.settings?.canvasColor;
 
@@ -236,7 +252,7 @@ export function BoardView({ content: raw, pageId: wanted, artifactId }: {
           style={{
             width: boardWidth,
             height: boardHeight,
-            transform: `scale(${scale}) translate(${-left}px, ${-top}px)`,
+            transform: `translateX(${mostHeight ? aside : 0}px) scale(${scale}) translate(${-left}px, ${-top}px)`,
           }}
         >
           <svg className="board-view-edges" style={{ left, top, width: boardWidth, height: boardHeight }} viewBox={`${left} ${top} ${boardWidth} ${boardHeight}`} aria-hidden>

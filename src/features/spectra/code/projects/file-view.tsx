@@ -9,7 +9,7 @@ import { OverflowMenu } from "@/components/ui/dropdown-menu";
 import { isKeyFile } from "../model";
 import type { OpenFile, Place } from "./place";
 import { askCode } from "./protocol";
-import { codeStore } from "./store";
+import { projectNow } from "./afar/computers";
 
 const CodeEditor = dynamic(() => import("./code-editor"), { ssr: false });
 
@@ -36,7 +36,7 @@ function Clash({ place, file, comparing, onCompare, told }: { place: Place; file
 /** Which file the Library shows of this project: this one, or by itself its README. */
 function ShownInLibrary({ place, path }: { place: Place; path: string }) {
   const projectId = "project" in place.at ? place.at.project : null;
-  const project = codeStore.now().projects.find((one) => one.id === projectId);
+  const project = projectId ? projectNow(projectId) : undefined;
   if (!project?.library) return null;
   const shown = project.shows === path;
   return (

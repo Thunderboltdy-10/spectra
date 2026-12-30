@@ -680,7 +680,8 @@
   color: var(--text-placeholder);
 }
 .task-notes .spectra-rich-text-editor .spectra-rich-text-format-bar [role="toolbar"] {
-  position: sticky;
+  /* It keeps in sight only while writing: pale and pinned, the words went by behind it. */
+  position: static;
   top: 0;
   bottom: auto;
   left: auto;
@@ -695,6 +696,7 @@
   transition: opacity var(--motion-fast) var(--ease-standard);
 }
 .task-notes .spectra-rich-text-editor:focus-within .spectra-rich-text-format-bar [role="toolbar"] {
+  position: sticky;
   opacity: 1;
 }
 .task-notes .spectra-rich-text-editor[data-disabled] .spectra-rich-text-format-bar {

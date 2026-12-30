@@ -9,7 +9,7 @@ export const blueprintChoices: Array<{ key: ArtifactTypeKey; label: string; icon
   { key: "sheets", label: "Sheets", icon: Table2, description: "A workbook with cells, formulas, and charts." },
   { key: "flashcard_deck", label: "Flashcard deck", icon: BookOpen, description: "A real deck with editable cards." },
   { key: "quiz", label: "Quiz", icon: HelpCircle, description: "Questions, answers, and review notes." },
-  { key: "code", label: "Code", icon: Code2, description: "Source and a preview you can run." },
+  { key: "code", label: "Code project", icon: Code2, description: "A game, a website or a script, made by talking about it." },
   { key: "planner_task", label: "Task", icon: CalendarCheck2, description: "One thing to do, and when." },
 ];
 

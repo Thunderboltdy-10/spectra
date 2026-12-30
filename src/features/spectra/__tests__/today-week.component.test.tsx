@@ -6,12 +6,17 @@ import { TodayWeek } from "../today/today-week";
 import { leadDay, onDay } from "../today/today-model";
 
 const posted = vi.hoisted(() => vi.fn());
+/** What their Google and Outlook calendars hold. */
+const elsewhere = vi.hoisted(() => ({ items: [] as unknown[] }));
 vi.mock("../calendar/data/calendar-post", () => ({ calendarPost: posted }));
 afterEach(() => {
   cleanup();
   posted.mockReset();
+  elsewhere.items = [];
 });
 
+vi.mock("../calendar/data/use-calendar-layers", async (original) => ({ ...(await original<typeof import("../calendar/data/use-calendar-layers")>()), useCalendarLayers: () => ({ state: undefined }), useOutsideItems: () => elsewhere.items }));
+vi.mock("../today/connect-calendar", () => ({ ConnectCalendar: () => null }));
 vi.mock("../data/use-catalog-pages", () => ({ useWorkspaceCatalog: () => ({ items: [{ _id: "physics-workspace", title: "Physics HL" }] }) }));
 vi.mock("../school/school-classes", () => ({ useDueByClass: () => ({ tasks: [] }) }));
 vi.mock("../school/use-deadline-classes", () => ({ useDeadlineClasses: () => () => null }));
@@ -51,6 +56,13 @@ it("keeps today while anything is left in it", () => {
   expect(leadDay([entries({ startAt: 0, endAt: 20, allDay: false }), entries({ startAt: 99, allDay: false })], 10)).toBe(0);
   expect(leadDay([entries({ startAt: 0, endAt: 5, allDay: true }), entries({ startAt: 99, allDay: false })], 10)).toBe(0);
   expect(leadDay([entries({ startAt: 0, endAt: 5, allDay: false }), entries(), entries({ startAt: 99, allDay: false })], 10)).toBe(2);
+});
+
+it("shows their other calendars on the same days, for their own app to move", () => {
+  elsewhere.items = [{ ...item("Dentist", "personal_event", noon + DAY), outside: { ink: "var(--ink-green)" } }];
+  week([item("Reading", "personal_event")], []);
+  expect(document.querySelectorAll(".today-day")[1]!.textContent).toContain("Dentist");
+  expect(screen.getByRole("link", { name: /Dentist/ }).getAttribute("draggable")).toBe("false");
 });
 
 it("moves what they added to the day it is let go on, and back when the Calendar says no", async () => {

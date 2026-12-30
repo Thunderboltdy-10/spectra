@@ -5,7 +5,7 @@ import { MemoryBackend } from "../memory-backend";
 import { DEFAULT_PERMISSION_PREFS } from "../permissions";
 import { SPECTRA_SYSTEM_PROMPT } from "../prompt";
 import { runHarness, type HarnessEvent } from "../run";
-import { citedSources, mergeSources, webSourceId, withoutCitations } from "../sources";
+import { citedSources, mergeSources, picturesNamed, webSourceId, withoutCitations } from "../sources";
 import type { ModelTurn } from "../types";
 
 /*
@@ -36,6 +36,22 @@ const backend = () =>
     ],
     webSearch: async () => [{ title: "Photosynthesis explained", url: URL_A, snippet: "Light reactions happen in the thylakoids." }],
   });
+
+describe("pictures a found page names", () => {
+  const words = "Lava ![aa](https://a.test/aa.jpg) and https://a.test/ropy.png?w=2, not https://a.test/page.";
+  it("are those its words hold, whole", () => {
+    expect(picturesNamed(words)).toEqual(["https://a.test/aa.jpg", "https://a.test/ropy.png?w=2"]);
+  });
+  it("stay with a saved reply only when it shows them, exactly as they were named", () => {
+    const source = { id: "w", title: "Lava", url: "https://a.test", pictures: picturesNamed(words) };
+    expect(citedSources("![x](https://a.test/ropy.png?w=2)", [source])).toEqual([{ ...source, pictures: ["https://a.test/ropy.png?w=2"] }]);
+    expect(citedSources("![x](https://a.test/ropy.png?w=secret)", [source])).toEqual([]);
+    expect(citedSources("Lava [[cite:w|Lava]]", [source])).toEqual([{ id: "w", title: "Lava", url: "https://a.test" }]);
+  });
+  it("aren't lost when the page is found again", () => {
+    expect(mergeSources([{ id: "w", title: "a", url: "u", pictures: ["1"] }], [{ id: "w", title: "b", url: "u", pictures: ["2"] }])).toEqual([{ id: "w", title: "b", url: "u", pictures: ["1", "2"] }]);
+  });
+});
 
 describe("run sources", () => {
   it("gives a web page the same id every time, without characters a citation cannot hold", () => {

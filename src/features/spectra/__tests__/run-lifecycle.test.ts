@@ -64,7 +64,6 @@ describe("Spectra AIRun lifecycle", () => {
 
     expect(completed.status).toBe("completed");
     expect(completed.completedAt).toBe(3);
-    expect(completed.modelUsed).toBe("openai/gpt-5.6");
   });
 
   it("creates failed result cards from failed runs", () => {

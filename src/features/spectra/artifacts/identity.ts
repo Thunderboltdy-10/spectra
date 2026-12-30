@@ -56,7 +56,7 @@ export const ARTIFACT_IDENTITY = {
     "Table2",
   ],
   code: [
-    "Code",
+    "Code project",
     "Source code and approachable interactive visualisations.",
     "technical",
     "Code2",

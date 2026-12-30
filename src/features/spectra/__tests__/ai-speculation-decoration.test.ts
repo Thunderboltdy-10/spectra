@@ -103,6 +103,29 @@ describe("a collaborator's words while they are still writing", () => {
     expect([...block(2).children].map(visible)).toEqual(["One more", "Two"]);
   });
 
+  it("keeps each list item's words in it when the room already has them corrected", () => {
+    const first = [["Old Faithful:", " erupts every 60 to 110 minutes."], ["Strokkur:", " gave its name to the word geyser's cousin, and sits by the first Geysir."], ["Steamboat:", " the tallest active geyser."], ["El Tatio:", " a high field, best at dawn."]];
+    const corrected = first.map(([name, words]) => [name, name === "Strokkur:" ? " means churn in Icelandic, beside Geysir, the one all the others are named after." : words]);
+    const list = (items: string[][]) => `<ul>${items.map(([name, words]) => `<li><p><strong>${name}</strong>${words}</p></li>`).join("")}</ul>`;
+    const run = (items: string[][]) => items.map((item) => item.join("")).join("");
+    editor.commands.setContent(list(corrected));
+    const [to, later] = [run(first), run(corrected)];
+    for (let length = 4; length <= to.length; length += 3) {
+      show([{ index: 0, text: to.slice(0, length), paced: true, over: ["", to, later] }]);
+      const items = [...block(0).querySelectorAll("li")];
+      let left = length;
+      items.forEach((item, index) => {
+        const words = first[index]!.join("");
+        // A line only begun may still be seen at the end of the one before it.
+        const own = words.slice(0, Math.max(0, left));
+        left -= words.length;
+        const said = visible(item);
+        expect(said.startsWith(own) || own.startsWith(said), `${length}: ${said}`).toBe(true);
+        expect(Math.abs(said.length - own.length)).toBeLessThan(3);
+      });
+    }
+  });
+
   it("never covers words someone else is typing in the same block", () => {
     const over = ["First line.", "First line, rewritten."];
     show([{ index: 0, text: "First line, re", over }]);

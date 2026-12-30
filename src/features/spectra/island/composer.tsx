@@ -1,7 +1,6 @@
 "use client";
 
-import { claudeModelAlias } from "../ai/model-config";
-import { RuntimeLogo } from "../ai/runtime-logo";
+import dynamic from "next/dynamic";
 import {
   forwardRef,
   useCallback,
@@ -17,57 +16,39 @@ import {
   type KeyboardEvent,
   type HTMLAttributes,
 } from "react";
-import Link from "next/link";
 import { Icon } from "@/components/icons";
-import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
-import { Tooltip } from "@/components/ui/tooltip";
 import { commandTarget } from "@/components/ui/spectra-targets";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuDisclosure,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
 import { presentArtifact, presentById, type PresentedWorkType } from "../artifacts/presentation";
 import { addAttachments, attachmentsToSend, MAX_ATTACHMENTS, wordsForFiles, type CommandAttachment } from "../components/command-attachments";
-import { getSpectraInstalledAgents, searchSpectra, type SpectraArtifact, type SpectraInstalledAgent } from "../data/api";
+import { getSpectraArtifact, getSpectraInstalledAgents, searchSpectra, type SpectraArtifact, type SpectraInstalledAgent } from "../data/api";
 import { BUILTIN_AGENTS } from "../../../../shared/agents/builtin";
-import { agentFill, agentInk, isSpectra } from "../agents/agent-identity";
+import { agentInk, isSpectra } from "../agents/agent-identity";
 import { useLifeArrival, useLifeDeparture } from "../life/use-life";
 import { useDictation } from "./dictation";
-import { IslandUnread } from "./island-seal";
-import { PROVIDER_LABEL, providerProblem, recheckAgentRuntimeIfStale, useAgentRuntime, warmAgentRuntime } from "../ai/use-agent-runtime";
-import { useSpectraPreferences } from "../settings/preference-store";
-import { applyRuntimeChoice } from "../settings/ui/runtime-settings";
-import { isRuntimeId, useThreadRuntime } from "../ai/thread-runtime";
-import { bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
-import { DEVICES_HREF } from "../bridge/client";
+import { ApiKeyNote } from "../ai/model-panel";
+import { IslandMenu, type AgentChoice, type IslandMenuPlace } from "./island-menu";
+import { recheckAgentRuntimeIfStale, warmAgentRuntime } from "../ai/use-agent-runtime";
+import { useModels } from "../ai/use-models";
 import { pastedFiles } from "../rich-content/clipboard";
-import { installProvider, setupActionFor, startProviderSetup, useSubscriptionUsage } from "../ai/provider-setup";
+import { parseSpectraWorkUrl } from "../references/insertion/insert-reference";
+import { api } from "../../../../convex/_generated/api";
+import { useAuthedArgs } from "../data/use-authed-args";
+import { useSideQuery } from "../data/use-kept-query";
 
 /*
  * The island's composer (ISLAND.md, "The composer"): Spectra's only one.
  * Enter sends, Shift+Enter breaks the line, the field grows upward to eight
  * lines. Files come by the attach button, by dropping or by pasting. @ picks
- * an artifact to point at. The agent switch at the left is the prism (Auto)
+ * an artifact to point at. The menu at the left (island-menu.tsx) is the prism (Auto)
  * until the user picks an agent: one of Spectra's own (Memory, the Marker) or
  * one of theirs. Whoever the next message goes to tints the composer's edge in
  * its colour; Spectra's edge is the ordinary one.
  */
 
-/** An agent the switch offers. */
-type AgentChoice = { agentId: string; title: string; summary?: string; builtin?: boolean };
+const WritingThere = dynamic(() => import("../code/projects/afar/writing-there").then((part) => part.WritingThere), { ssr: false });
 
 /** Spectra's own agents, which everyone has, come first. */
 const OWN_AGENTS: AgentChoice[] = BUILTIN_AGENTS.map((agent) => ({ agentId: agent.id, title: agent.title, summary: agent.description, builtin: true }));
@@ -135,19 +116,21 @@ export const IslandComposer = forwardRef<
     threadAgentId?: string;
     /** The agent a new thread on this page starts with (Memory on the profile), until another is picked. */
     pageAgentId?: string;
+    /** Every thread, and how the island rests: the rest of the menu on its icon. */
+    menu?: IslandMenuPlace;
     /** Resolves false when Spectra refused the message: the field gets it back. */
     onSend: (send: ComposerSend) => void | Promise<boolean>;
     onStop?: () => void;
     onCancel: () => void;
   }
->(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, onStop, onCancel }, forwarded) {
+>(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, menu, onSend, onStop, onCancel }, forwarded) {
   const [fieldFocused, setFieldFocused] = useState(false);
   const placeholder = fieldFocused && focusedPlaceholder ? focusedPlaceholder : restingPlaceholder;
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // Someone on their own Codex or Claude Code gets a fresh answer about it as they start to type.
-  const chosenRuntime = useThreadRuntime(threadId).runtime.provider;
+  const chosenRuntime = useModels(threadId).choice.maker;
   const ownRuntime = chosenRuntime !== "spectra";
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const [attachments, setAttachments] = useState<CommandAttachment[]>([]);
@@ -186,7 +169,7 @@ export const IslandComposer = forwardRef<
       agentsCache = null;
       void loadAgents().then((list) => {
         const found = list.find((item) => item.agentId === agentId);
-        setInstalled((current) => (found && !current.some((item) => item.agentId === agentId) ? [found, ...current].slice(0, 6) : current));
+        setInstalled((current) => (found && !current.some((item) => item.agentId === agentId) ? [found, ...current] : current));
       });
     },
     element: () => rootRef.current,
@@ -215,7 +198,7 @@ export const IslandComposer = forwardRef<
   useEffect(() => {
     if (!visible) return;
     let live = true;
-    void loadAgents().then((list) => live && setInstalled(list.slice(0, 5)));
+    void loadAgents().then((list) => live && setInstalled(list));
     return () => {
       live = false;
     };
@@ -227,10 +210,22 @@ export const IslandComposer = forwardRef<
   const [stacked, setStacked] = useState(false);
   /** The room the words have on the buttons' line, read while they share it. */
   const inlineRoom = useRef(0);
+  /** The island's width: a panel opening beside the page narrows it with the words already in it. */
+  const [width, setWidth] = useState(0);
+  const measuredAt = useRef(0);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => root.offsetWidth && setWidth(root.offsetWidth));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const field = fieldRef.current;
     if (!field) return;
     if (!stacked) inlineRoom.current = field.clientWidth - 12;
+    else if (measuredAt.current) inlineRoom.current += width - measuredAt.current;
+    measuredAt.current = width;
     let longest = 0;
     measurer ??= document.createElement("canvas").getContext("2d");
     if (measurer && text) {
@@ -248,7 +243,7 @@ export const IslandComposer = forwardRef<
     const wanted = Math.max(field.scrollHeight, hint);
     field.style.height = `${Math.min(wanted, max)}px`;
     field.style.overflowY = wanted > max ? "auto" : "hidden";
-  }, [text, visible, placeholder, stacked]);
+  }, [text, visible, placeholder, stacked, width]);
 
   // @ opens the picker of the user's things.
   useEffect(() => {
@@ -295,12 +290,15 @@ export const IslandComposer = forwardRef<
   // Each send turns the prism once: the message has gone to Spectra.
   const [sends, setSends] = useState(0);
   const departs = useCallback(() => !sending.current, []);
+  /** The computer this chat's project is on, and whether this device has to wait to write there. */
+  const there = useSideQuery(api.codeProjects.worksOn, useAuthedArgs(threadId && visible ? { threadId } : "skip"));
+  const [held, setHeld] = useState(false);
   const [heardTrouble, setHeardTrouble] = useState<string | null>(null);
   const dictation = useDictation({ text, onText: setText, onFailure: setHeardTrouble });
 
   const send = () => {
     dictation.stop();
-    if (!canSend) return;
+    if (!canSend || held) return;
     const clean = text.trim() || wordsForFiles(ready);
     const field = fieldRef.current;
     const wordsRect = field?.getBoundingClientRect() ?? null;
@@ -334,10 +332,12 @@ export const IslandComposer = forwardRef<
     setPicker(null);
   };
 
-  const pick = (artifact: SpectraArtifact) => {
+  const refer = (artifact: SpectraArtifact) =>
     setReferences((current) =>
       current.some((item) => item.id === artifact._id) ? current : [...current, { id: artifact._id, type: artifact.blueprintKey, title: artifact.title }],
     );
+  const pick = (artifact: SpectraArtifact) => {
+    refer(artifact);
     setText((current) => current.replace(/@([^\s@]*)$/, ""));
     setPicker(null);
     fieldRef.current?.focus();
@@ -382,7 +382,15 @@ export const IslandComposer = forwardRef<
     if (files.length) {
       event.preventDefault();
       void addFiles(files);
+      return;
     }
+    // A link to one of the person's artifacts is that artifact, as "@" would add it.
+    const link = parseSpectraWorkUrl(event.clipboardData.getData("text/plain"));
+    if (!link) return;
+    event.preventDefault();
+    const pasted = event.clipboardData.getData("text/plain");
+    void getSpectraArtifact(link.workId).then(({ artifact }) => { if (!artifact) throw new Error("unread"); refer(artifact); })
+      .catch(() => setText((current) => `${current}${current && !/\s$/.test(current) ? " " : ""}${pasted}`));
   };
 
   const onDrop = (event: DragEvent) => {
@@ -408,7 +416,7 @@ export const IslandComposer = forwardRef<
       onDrop={onDrop}
       data-agent={edgeAgent ?? undefined}
       style={edgeInk ? ({ "--composer-edge": `color-mix(in oklab, ${edgeInk} 62%, var(--card-border))` } as CSSProperties) : undefined}
-      className="relative box-border flex w-[min(var(--island-width,680px),calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] flex-col rounded-surface border border-[var(--composer-edge,var(--card-border))] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] transition-[border-color,width] duration-300 ease-[var(--ease-standard)] motion-reduce:transition-none"
+      className="relative box-border flex w-[min(var(--island-width,680px),calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-var(--island-margins,32px)))] flex-col rounded-surface border border-[var(--composer-edge,var(--card-border))] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] transition-[border-color,width] duration-300 ease-[var(--ease-standard)] motion-reduce:transition-none"
     >
       {chips.length ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
@@ -454,10 +462,11 @@ export const IslandComposer = forwardRef<
       {/* Spectra's mark stays in the middle of the field as it grows; the actions stay by the last line. */}
       <div
         data-stacked={stacked || undefined}
-        className={cn("flex items-end gap-1.5 p-2", stacked ? "flex-wrap" : "[&>[data-agent-switch]]:self-center")}
+        className={cn("flex items-end gap-1.5 p-2", stacked && !held ? "flex-wrap" : "[&>[data-agent-switch]]:self-center")}
       >
-        <AgentSwitch label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} threadId={threadId} onChoose={setPicked} />
-        <div className={cn("relative grid min-w-0", stacked ? "order-first basis-full" : "flex-1")}>
+        <IslandMenu label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} threadId={threadId} place={menu} onChoose={setPicked} />
+        {there ? <WritingThere there={there} onHeld={setHeld} /> : null}
+        <div hidden={held} className={cn("relative min-w-0", !held && "grid", stacked ? "order-first basis-full" : "flex-1")}>
           {!text ? <PlaceholderLine text={placeholder} oneLine={working} /> : null}
           <textarea
             ref={fieldRef}
@@ -480,15 +489,15 @@ export const IslandComposer = forwardRef<
         </div>
         <input ref={fileRef} type="file" multiple hidden onChange={(event) => void addFiles(event.target.files).then(() => (event.target.value = ""))} />
         {/* On their own row the actions stay at the right end. A button's own margin can't push it: its tooltip wraps it. */}
-        {stacked ? <span aria-hidden className="flex-1" /> : null}
-        <IconButton
+        {stacked && !held ? <span aria-hidden className="flex-1" /> : null}
+        {held ? null : <IconButton
           icon={<Icon name="attach" size={21} />}
           label="Attach files"
           onClick={() => fileRef.current?.click()}
           disabled={ready.length >= MAX_ATTACHMENTS}
           className="size-10 rounded-full"
-        />
-        {dictation.available ? (
+        />}
+        {dictation.available && !held ? (
           <IconButton
             icon={<Icon name="mic" size={21} />}
             label={dictation.listening ? "Stop listening" : "Speak your message"}
@@ -501,9 +510,9 @@ export const IslandComposer = forwardRef<
             className="composer-mic size-10 rounded-full"
           />
         ) : null}
-        {busy && !text.trim() && !attachments.length && onStop ? (
+        {busy && (held || (!text.trim() && !attachments.length)) && onStop ? (
           <IconButton icon={<span className="size-2.5 rounded-sm bg-current" />} label="Stop" onClick={onStop} className="composer-send size-10 rounded-full" />
-        ) : (
+        ) : held ? null : (
           <IconButton
             icon="send"
             label="Send"
@@ -515,6 +524,7 @@ export const IslandComposer = forwardRef<
           />
         )}
       </div>
+      {fresh && visible && text ? <ApiKeyNote /> : null}
       {heardTrouble || dictation.listening ? (
         <p role="status" className="composer-heard">
           {heardTrouble ?? "Listening. Speak, then press the microphone or send."}
@@ -545,258 +555,6 @@ export const IslandComposer = forwardRef<
     </div>
   );
 });
-
-function AgentOption({ item }: { item: AgentChoice }) {
-  return (
-    <DropdownMenuRadioItem value={item.agentId}>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-1.5 font-medium">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: agentFill(item.agentId) ?? "var(--text-tertiary)" }} />
-          <span className="truncate">{item.title}</span>
-        </span>
-        {item.summary ? <span className="line-clamp-1 text-micro text-[var(--text-tertiary)]">{item.summary}</span> : null}
-      </span>
-    </DropdownMenuRadioItem>
-  );
-}
-
-function AgentSwitch({
-  label,
-  agent,
-  chosen,
-  agents,
-  sends,
-  working,
-  unread,
-  threadId,
-  onChoose,
-}: {
-  label: string;
-  threadId?: string;
-  working?: boolean;
-  unread: number;
-  agent: AgentChoice | null;
-  /** The chosen agent's id; null is Auto. */
-  chosen: string | null;
-  agents: AgentChoice[];
-  /** Messages sent so far; each one spins the mark once. */
-  sends: number;
-  onChoose: (agentId: string | null) => void;
-}) {
-  // Auto is Spectra itself: the live prism, which turns toward the pointer and round once for each message sent.
-  const face = agent ? (
-    <span key={sends} className="composer-mark grid place-items-center" data-sent={sends ? "" : undefined}>
-      <span
-        className="grid size-6 place-items-center rounded-full"
-        style={{
-          background: `color-mix(in oklab, ${agentFill(agent.agentId) ?? "var(--text-tertiary)"} 16%, transparent)`,
-          color: agentInk(agent.agentId) ?? "var(--text-secondary)",
-        }}
-      >
-        <Icon name="agent" size={15} />
-      </span>
-    </span>
-  ) : (
-    <PrismLoader size={24} optics={working ? "working" : "dormant"} interactive turns={sends} />
-  );
-  const value = chosen ?? "auto";
-  // The list starts folded: Auto and the chosen agent stay in view, every other agent waits behind one row.
-  const theirs = agents.filter((item) => !item.builtin);
-  const shownAgents = agents.filter((item) => item.agentId === chosen);
-  const foldedAgents = agents.filter((item) => item.agentId !== chosen);
-  // The mark is the switch: pressing it opens the agents to choose from, Auto first.
-  return (
-    <DropdownMenu>
-      <Tooltip label={`${label}. Choose an agent.`}>
-        <DropdownMenuTrigger
-          data-agent-switch
-          data-island-home
-          aria-label={`${label}. Choose an agent`}
-          className="relative grid size-9 shrink-0 place-items-center rounded-control outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-        >
-          {face}
-          <IslandUnread count={unread} />
-        </DropdownMenuTrigger>
-      </Tooltip>
-      <DropdownMenuContent align="start" side="top" layer="toast" className="min-w-[16rem] max-w-[min(22rem,calc(100vw-24px))]">
-        <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChoose(next === "auto" ? null : next)}>
-          <div className="flex items-center justify-between gap-2">
-            <DropdownMenuLabel>Agent</DropdownMenuLabel>
-            <DropdownMenuItem asChild className="w-auto gap-1 px-1.5 py-1 text-micro text-[var(--text-secondary)]">
-              <Link href="/agents">
-                <Icon name="agents" size={12} />
-                {theirs.length ? "More agents" : "Find or make an agent"}
-              </Link>
-            </DropdownMenuItem>
-          </div>
-          <DropdownMenuRadioItem value="auto">
-            <span className="min-w-0 flex-1 font-medium">Auto agent</span>
-            <span className="text-micro text-[var(--text-tertiary)]">Spectra picks</span>
-          </DropdownMenuRadioItem>
-          {shownAgents.map((item) => (
-            <AgentOption key={item.agentId} item={item} />
-          ))}
-        </DropdownMenuRadioGroup>
-        {foldedAgents.length ? (
-          // Every other agent opens to the side, the way Model does, so the menu keeps its height.
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <Icon name="agents" size={14} />
-              <span className="flex-1">{shownAgents.length ? "Other agents" : "Agents"}</span>
-              <span className="text-micro text-[var(--text-tertiary)]">{foldedAgents.length}</span>
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent layer="toast" className="max-h-[min(24rem,calc(100vh-24px))] min-w-[15rem] max-w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
-              <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChoose(next === "auto" ? null : next)}>
-                {foldedAgents.map((item) => (
-                  <AgentOption key={item.agentId} item={item} />
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        ) : null}
-        <DropdownMenuSeparator />
-        <RuntimeControls threadId={threadId} />
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** The model and how hard it thinks. In a thread the model is that thread's; in a new chat it is the default new chats start with. */
-function RuntimeControls({ threadId }: { threadId?: string }) {
-  const { preferences, update } = useSpectraPreferences();
-  const { status, checking, recheck } = useAgentRuntime();
-  // Each subscription's 5-hour / weekly use beside its name, measured as the menu opens.
-  const { shortUsage } = useSubscriptionUsage();
-  // The menu opening is a good moment to look again when nothing was found last time:
-  // someone who just installed Codex or Claude Code sees it here without reloading.
-  const nothingFound = status !== null && status.codex.state !== "ready" && status.claude.state !== "ready";
-  useEffect(() => {
-    if (nothingFound) void recheck();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the menu opens.
-  }, []);
-  const ai = preferences.ai;
-  const patch = (next: Partial<typeof ai>) => update("ai", next);
-  const thread = useThreadRuntime(threadId);
-  const current = thread.runtime;
-  const unavailable = bridgeUnavailableReason(useBridgeAvailability());
-  const models = (provider: "codex" | "claude") => status?.[provider]?.models ?? [];
-  const chosenModel = current.provider === "codex" ? current.model ?? "" : current.provider === "claude" ? claudeModelAlias(current.model ?? "", models("claude")) : "";
-  // With Bridge away a run answers on Spectra's model, so the menu says that. The
-  // choice itself is untouched: it applies again as soon as Bridge is back.
-  const standingIn = current.provider !== "spectra" && Boolean(unavailable);
-  const value = current.provider === "spectra" || standingIn ? "spectra" : `${current.provider}:${chosenModel}`;
-  const modelLabel = current.provider === "spectra"
-    ? "Spectra AI"
-    : standingIn
-      ? "Spectra for now"
-      : models(current.provider).find((item) => item.id === chosenModel)?.label ?? (chosenModel || "Preferred");
-  const choose = (next: string) => {
-    const [provider, ...rest] = next.split(":");
-    const model = rest.join(":");
-    // In a thread the choice is that conversation's, from its next message.
-    if (threadId) return void (isRuntimeId(provider) && thread.choose(provider, model || undefined));
-    if (next === "spectra") return applyRuntimeChoice("spectra", patch);
-    // One write, so the model and the runtime land together.
-    if (provider === "codex") applyRuntimeChoice("codex", (next) => patch({ ...next, codexModel: model }));
-    else if (provider === "claude") applyRuntimeChoice("claude", (next) => patch({ ...next, claudeModel: model }));
-  };
-  return (
-    <>
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger>
-          <span className="flex-1">Model</span>
-          <span className="inline-flex min-w-0 max-w-[10rem] items-center gap-1.5 text-micro text-[var(--text-tertiary)]">
-            <RuntimeLogo provider={standingIn ? "spectra" : current.provider} size={13} className="shrink-0" />
-            <span className="truncate">{modelLabel}</span>
-          </span>
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent layer="toast">
-          <DropdownMenuRadioGroup value={value} onValueChange={choose}>
-            {(["codex", "claude"] as const).map((provider) => {
-              const entry = status?.[provider];
-              const problem = !entry || (checking && entry.state !== "ready") ? "Checking this computer…" : providerProblem(provider, entry.state);
-              const providerChosen = current.provider === provider && !standingIn;
-              return (
-                <div key={provider} className="mb-1.5 border-b border-[var(--border-subtle)] pb-1.5">
-                  {unavailable ? (
-                    <>
-                      <div className="flex items-center gap-1.5 px-2 pb-1 text-micro font-medium text-[var(--text-tertiary)]"><RuntimeLogo provider={provider} size={13} />{PROVIDER_LABEL[provider]}</div>
-                      <Tooltip label={unavailable} className="flex" side="right">
-                        <DropdownMenuItem asChild>
-                          <Link href={DEVICES_HREF} className="text-[var(--text-secondary)]">
-                            Open Spectra for desktop to use it
-                          </Link>
-                        </DropdownMenuItem>
-                      </Tooltip>
-                    </>
-                  ) : problem ? (
-                    <>
-                      <div className="flex items-center gap-1.5 px-2 pb-1 text-micro font-medium text-[var(--text-tertiary)]"><RuntimeLogo provider={provider} size={13} />{PROVIDER_LABEL[provider]}</div>
-                      <p className="px-2 pb-1 text-micro leading-[18px] text-[var(--text-secondary)]">{problem}</p>
-                      {setupActionFor(entry?.state) ? (
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            void (setupActionFor(entry?.state) === "install" ? installProvider(provider) : startProviderSetup(provider, setupActionFor(entry?.state)!))
-                          }
-                        >
-                          <Icon name={setupActionFor(entry?.state) === "install" ? "download" : "signIn"} size={14} />
-                          {setupActionFor(entry?.state) === "install" ? `Install ${PROVIDER_LABEL[provider]}` : "Log in"}
-                        </DropdownMenuItem>
-                      ) : null}
-                    </>
-                  ) : (
-                    <DropdownMenuDisclosure
-                      heading
-                      label={
-                        <span className="inline-flex items-center gap-1.5">
-                          <RuntimeLogo provider={provider} size={13} />
-                          {PROVIDER_LABEL[provider]}
-                          {shortUsage(provider) ? (
-                            <span className="runtime-usage" title="Used: 5-hour limit / weekly limit" aria-label={`5-hour and weekly use: ${shortUsage(provider)}`}>
-                              {shortUsage(provider)}
-                            </span>
-                          ) : null}
-                        </span>
-                      }
-                      hint={providerChosen ? modelLabel : "Ready"}
-                      defaultOpen={providerChosen}
-                    >
-                      <DropdownMenuRadioItem value={`${provider}:`}>Preferred</DropdownMenuRadioItem>
-                      {entry?.models.map((item) => (
-                        <DropdownMenuRadioItem key={item.id} value={`${provider}:${item.id}`}>{item.label}</DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuDisclosure>
-                  )}
-                </div>
-              );
-            })}
-            <DropdownMenuRadioItem value="spectra"><span className="inline-flex items-center gap-2"><RuntimeLogo provider="spectra" size={14} />Spectra AI</span></DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-      <div className="flex items-center justify-between gap-3 px-2 py-1.5 text-caption" onKeyDown={(event) => event.stopPropagation()}>
-        <span className="text-[var(--text-primary)]">Thinking</span>
-        <span role="radiogroup" aria-label="Thinking" className="inline-flex rounded-control bg-[var(--bg-secondary)] p-0.5">
-          {(["low", "medium", "high"] as const).map((level) => (
-            <button
-              key={level}
-              type="button"
-              role="radio"
-              aria-checked={ai.thinking === level}
-              onClick={() => patch({ thinking: level })}
-              className={cn(
-                "rounded-control px-2 py-0.5 text-micro capitalize transition-colors",
-                ai.thinking === level ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
-              )}
-            >
-              {level}
-            </button>
-          ))}
-        </span>
-      </div>
-    </>
-  );
-}
 
 /** A file or a reference in the message: it forms from where it came (the drop, the pick) and parts when removed. */
 function ComposerChip({ id, departs, ...props }: HTMLAttributes<HTMLSpanElement> & { id: string; departs: () => boolean }) {

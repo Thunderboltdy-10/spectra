@@ -53,11 +53,14 @@ export function usePresses(ref: RefObject<HTMLElement | null>, { onOpen, onAsk }
       if (here()) latest.current.onOpen?.(workId);
       return { status: "completed", message: "Opened." };
     });
+    // What is asked of a work's chat is answered by the scene, so there is no chat to go to.
+    const chats = spectraBus.handle("run.openConversation", () => ({ status: "completed", message: "Opened." }));
     const asks = spectraBus.on("island.compose", (given: Asked) => {
       if (here() && given.text) latest.current.onAsk?.(given.text);
     });
     return () => {
       opens();
+      chats();
       asks();
     };
   }, [ref]);

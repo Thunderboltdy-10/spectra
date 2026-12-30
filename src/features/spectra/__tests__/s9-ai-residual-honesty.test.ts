@@ -6,9 +6,8 @@ import {
   isCalendarMutationCommand,
   normalizeCalendarCommand,
 } from "../calendar/domain/command";
-import { evaluateApplicationAuthority } from "../ai/authority-execution";
 
-describe("S9-AI residual honesty (Calendar / authority / approval)", () => {
+describe("S9-AI residual honesty (Calendar)", () => {
   it("normalizes legacy Calendar aliases onto one operation identity", () => {
     expect(normalizeCalendarCommand("calendar.scheduleTask")).toBe(
       "schedule_calendar_task",
@@ -50,17 +49,4 @@ describe("S9-AI residual honesty (Calendar / authority / approval)", () => {
       convexMutation: "calendar:removePersonalItem",
     });
   });
-
-  it("does not claim zero local files when the local-effect count is unknown", () => {
-    const result = evaluateApplicationAuthority({
-      command: "change_sync_policy",
-      args: { targetIds: ["work-1"], patch: {} },
-      localFileCount: 0,
-      localFileCountUnknown: true,
-    });
-    expect(result.decision).toBe("confirm");
-    expect(result.consequence).toMatch(/unknown/i);
-    expect(result.consequence).not.toMatch(/No files on this PC would change/i);
-  });
-
 });

@@ -57,5 +57,7 @@ describe("finding what to press", () => {
     expect(linkTo("/calendar/tasks?x=1")?.id).toBe("tasks");
     document.getElementById("tasks")!.remove();
     expect(linkTo("/calendar/tasks")?.id).toBe("calendar");
+    document.body.insertAdjacentHTML("beforeend", `<button role="tab" id="panel-tab-calendar.tasks">Tasks</button>`);
+    expect(linkTo("/calendar/tasks")?.id).toBe("panel-tab-calendar.tasks");
   });
 });

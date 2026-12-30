@@ -2,10 +2,10 @@
 
 ## What the person sees
 
-Spectra says hello over the whole window, on its own moving background, with its prism to turn. The prism goes to the foot of
-the screen and draws the island there. They choose how it waits, watch it used, and try it. Then Setup goes to the pages it talks
-about, beside them, lights what it means and asks one thing at a time, and each answer changes something real. Meanwhile what they
-bring in is read, so the end is **Home** with their first works on it, not a chat.
+Spectra says hello over the whole window, on its own moving background, with its prism to turn. Then Setup goes to the pages it
+talks about, beside them, lights what it means and asks one thing at a time, and each answer changes something real: the morning
+brief, spaces, works. Once a work means something, the prism lands on the stage and opens into the island, which is shown around
+works and tried. Meanwhile what they bring in is read, so the end is **Home** with their first works on it, not a chat.
 
 After that, a **New for you** card shows what each new ability unlocked, once, and the **?** beside every page title
 explains the page, does its common actions and shows them around it.
@@ -15,31 +15,38 @@ explains the page, does its common actions and shows them around it.
 What it says and asks is plain data in `onboarding/setup-script.ts`; `setup.tsx` runs it. It alternates between two looks:
 
 - **The stage** (`setup-stage.tsx`, `setup-finish.tsx`): the whole window. The words stand on Spectra's own background and nothing is laid
-  over it, not even for the first instant.
+  over it, not even for the first instant. There is one prism: the island is out of sight there, except while it is being shown.
 - **Beside the app**: the real page with the thread next to it (`setup-thread.tsx`, said by the same renderer as any reply). The page is never greyed out, and what is on it can be used. What
   they had open beside pages is put away until the end.
 
 | Step | Where | Asked | What it changes |
 | --- | --- | --- | --- |
 | Hello | The stage | Let's go | |
-| The island | The stage | Waits as the icon (to begin with), always open, or out of sight. After sending: stay, or open the thread beside | The island's own settings, seen on it as they are chosen |
 | Brief | Home, showing what a morning looks like | 7, 8, 9, another time, or none | The brief and its time |
 | Spaces | Library | Which classes are theirs; without a school, which spaces to make | The classes chosen, each a space |
 | Works | Library, Works | Makes sense | |
-| Another AI | Library, Works | ChatGPT, Claude, Gemini, another, or none | Brings over what it knows, then offers to open Spectra there |
+| The island | The stage | Waits as the icon (to begin with), always open, or out of sight. After sending: stay, or open the thread beside | The island's own settings, seen on it as they are chosen |
+| Another AI | Passport | ChatGPT, Claude, Gemini, another, or none | Brings over what it knows and offers to open Spectra there, both with the Passport's own guide |
+| Permissions | Settings, Permissions | Careful, Balanced (chosen already) or Full access, which asks once more. What is held on every choice is said with it | How freely every AI works ([07](07-ai.md#permissions)) |
 | Desktop | Connections, Computers | Put Spectra for desktop on (Windows and Mac) | Joins the computer |
 | Accounts | Connections | Google, Microsoft, Notion | Connects them, with the Connect sheet (03) |
 | Add | Library, with the Add sheet open | Got it | Nothing: it is shown, not used |
 | Where work is kept | Connections, Settings | On this computer with a daily backup (recommended), online, or only here | Where artifacts are kept |
+| Their AI plan | Connections, Computers | Sign in to ChatGPT or Claude on this computer. Only with the desktop app there and one of the two used | Joins the plan |
+| Who answers and who helps | Connections, Computers | The four rows of [Settings, Models](07-ai.md#choosing-who-answers), filled in: one press goes on. Only with a plan connected, so only in the desktop app, or in the browser while the app is on this computer and its Setup isn't finished | Main model, helpers, simple helpers, and who goes on at a limit |
 | The end | The stage, then Home | | Waits for the classes, the memory, the first works and the first brief, and opens Home with them |
 
 Rules:
 
 - **No way out, and never stuck.** While it runs the app goes only where Setup goes: the rail, search and typed addresses wait
-  (`hooks/navigation-hold.ts`, `setup-guard.tsx`), and pressing one says why. A step that fails says so, with Try again and Carry on.
+  (`hooks/navigation-hold.ts`, `setup-guard.tsx`), and pressing one says why. A step that fails says so, with Try again and Continue.
   Offline, the storage answer is kept and sent once there is a connection (`setup-unsent.ts`). A page that won't open doesn't
   hold it up.
-- **No real thread starts.** From the island's step on, what they send is answered by a made-up world on the real island
+- **It gets where it is going.** A step asks for its page again, after longer and longer waits, until it is there.
+- **The Library is shown by itself.** Its side is closed while Setup talks about it, and is afterwards as it was before.
+- **Spaces and works are said one way**: `WHAT_A_SPACE_IS` and `WHAT_A_WORK_IS` in the script, which the help panel's pictures use too. A
+  space keeps something long-term together; a work is one thing to finish.
+- **No real thread starts.** From the first moment to the last, what they send is answered by a made-up world on the real island
   (`practice-world.ts`, `practice-replies.ts`), in its card only, never as a page. Its threads count as read once the island has been shown, and nothing of it is kept.
 - **Asked only what matters.** Theme, clock, calendar, mail and agents are not asked. They never type out their subjects or what they are
   in the middle of: classes, another AI's memory and their accounts say it.
@@ -49,36 +56,47 @@ Rules:
 - **Yes, get it starts the download by itself.** The steps are on the page beside; the thread says only where it is.
 - **Where work is kept is asked only once the desktop app is there.** Downloaded and not started yet, Setup waits for it at the end, with Ask
   me later; then it is asked the first time Spectra sees the app.
-- **It carries on.** The step is saved with the account and the answers in this browser, so a reload or another device
-  goes on at the same question. Back returns to the question before.
+- **It goes on where it was.** The step is saved with the account and the answers in this browser, so a reload or another device
+  goes on at the same question. A step saved under an earlier order finds its place in this one (`OLDER`). Back returns to the question before.
 - **On a phone** the page keeps the upper part and the thread the lower. The island's choices and demonstration, the desktop app and Add are left out.
 
 ### The island, shown by using it
 
-- Its entrance is once: the prism falls to its place and draws the island's edge round itself (`island-entrance.ts`), and it folds to its icon.
-- Spectra's own cursor then uses it (`island-tour.ts`): asks something, shows its tab, starts a second without waiting for the first, looks into
-  one by pointing, carries it on by pressing, and starts a new one that already knows. The reason is said: in other AIs one chat is
-  the only one that knows you; here every conversation has all of it.
-- While it is shown the island listens to the demonstration alone. **Skip the tour** leaves it, and then it is their turn.
+- It comes after works, since work is what it is for. Its entrance is once: the prism lands in the middle and the island opens out of it the way it does when it
+  is pointed at (`island-entrance.ts`), then it folds to its icon.
+- Spectra's own cursor then does one small thing in the chat of a practice work (`island-tour.ts`): what was said before is there, it asks for
+  the next thing, a helper takes the bigger part beside it, and what the helper found lands in the same chat. So one work, one chat, is seen and not only said.
+- While it is shown the island listens to the demonstration alone. **Skip this** leaves it, and then comes what happens after sending.
+- How the island waits is found later in the menu on its icon, and Setup says so.
 - What a cursor can show is shared (`demo-hand.ts`): the Add sheet is shown the same way (`add-tour.ts`), with their own things when something of theirs can be ticked
   there and an example otherwise. It says what would happen, and adds nothing. As soon as they use the sheet it is theirs.
+
+### Another AI, on the Passport
+
+The thread only asks which one they use; everything else is done on the page. The Passport shows one step at a time (`profile/guide-steps.tsx`):
+copy this, paste it there, paste the answer here, see what was learned (`passport-import.tsx`), then the steps on ChatGPT's or
+Claude's own page to open Spectra there (`assistant-guide.tsx`). When something is brought in or connected, Setup goes on by itself. What was
+brought is kept once Memory has read all of it. The same guides are on the Passport afterwards, under **Your other AIs**. On a phone they are in the thread.
 
 ### What comes in while it goes on
 
 - The classes start to sync when they are chosen. A pasted memory starts to be read when it is pasted.
 - Once the tasks are in, Spectra looks through all of it once ([PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in)) and makes, or suggests, the first works.
 - The first brief is written at the end, from all of it.
-- The end waits for these and says which it is waiting for, under the prism the first screen has. ManageBac gets 20 seconds there, then the rest goes on without it. A kind of data the school's key doesn't allow holds nothing up. After 45 seconds it offers to open Home while the rest comes in.
+- The end waits for these. Under the still prism it says one true line after another, only about things it is really doing (`setup-lines.ts`), and a Home that is ready is never held up for them. The rest of the app comes out only once Home is there. ManageBac gets 20 seconds there, then the rest goes on without it. A kind of data the school's key doesn't allow holds nothing up. After 45 seconds it offers to open Home while the rest comes in.
 - Folders and accounts can take longer. Nothing waits for them: they are looked through when they are in.
 
 ### Spectra for desktop's own part
 
-Someone set up already who puts Spectra for desktop on has three questions left (`desktop-setup.tsx`): a folder to begin with, their
-ChatGPT or Claude plan, and where their work is kept.
+Someone set up already who puts Spectra for desktop on has a few questions left (`desktop-setup.tsx`): a folder to begin with, their
+ChatGPT or Claude plan, where their work is kept, and who answers and who helps.
 
 - It begins after signing in, once the computer has joined, in the app's window or in the browser, whichever sees it first. The app asks nothing
   when it is opened, before anyone has signed in.
 - Only once per account, and never when Setup asked these already, when where work is kept was chosen before, or when folders of this computer sync already.
+- Left halfway, it goes on at the same question, also after a folder was picked or a place to keep work was chosen.
+- Who answers begins with the model the maker itself recommends, helpers the same, simple helpers the cheapest. While the plan is still being looked at it waits, at most 12 seconds.
+- The last line says only what they did: without a folder it says one can be added any time.
 - It waits while they are in the middle of an artifact, a chat or code, and comes on the next page.
 - New to Spectra and first opened in the app: the whole of Setup, there.
 
@@ -93,7 +111,8 @@ section in turn, a setting opened by name for its row, and Spectra AI anywhere (
 Something new that appears only once it is opened or picked has a tip (`TIPS` in `app-map/guide.ts`): a tab beside the page,
 the tray, the row at the top of a work, Continue. One short sentence, an arrow at the thing itself, Got it. One at a time, once
 the page is still and nothing else is open. It shows once each time Spectra is opened, and comes back until it is closed or the
-thing is used. Escape closes it like Got it.
+thing is used. Escape closes it like Got it. The island's icon has one ("Press the icon to change the agent or model."), after the
+third message sent from the island (`island/sends.ts`) and never during Setup.
 
 ## Set up from ChatGPT or Claude
 
@@ -185,7 +204,7 @@ third-party analytics. Shown in Superadmin, and per school in School admin, as n
 
 - **No school**: the Library step offers spaces to make instead of classes, and can be passed by.
 - **Setup left halfway**: it goes on at the same question the next time Spectra is opened, on any device.
-- **A connection that fails during setup**: it says why in plain words (03), with Try again; setup carries on.
+- **A connection that fails during setup**: it says why in plain words (03), with Try again, and Setup can go on without it.
 - **Spectra for desktop is there already**: the desktop step shows this computer and goes on.
 - **Reloaded near the end**: what was looked through already isn't looked through again.
 - **An older Spectra for desktop** still asks about an AI plan when it is first opened. It does no harm.
@@ -197,7 +216,8 @@ third-party analytics. Shown in Superadmin, and per school in School admin, as n
 | --- | --- | --- |
 | Setup alternates between its own stage and the pages it is about | It shows people round while it configures, and it is how Spectra is used from then on | People not finishing it |
 | It can't be left; what brings things in can be skipped | People who leave halfway never see what Spectra is (Pablo) | People getting stuck in it |
-| The island first, and longer than the rest | It is how Spectra is used from then on (Pablo) | People skipping the tour |
+| The island after works, around them | Work matters most now, and the island is how it is done (Pablo) | People skipping the tour |
+| Memory and connecting an assistant are done on the Passport | They are found there afterwards, in the same words and steps (Pablo) | People getting lost between the two |
 | A daily backup is recommended | Fast and safe (Pablo) | None expected |
 | It ends on Home, with works made from what came in | Nobody starts by reading a chat, or by typing what Spectra can find out (Pablo) | The first works being thrown away often |
 | No page intros, open button hints or Finish setup card | They were second and third systems for what the thread and the help panel do | None expected |

@@ -2,13 +2,20 @@ import type { ProposalRead } from "../../../../../../convex/proposals";
 import type { MemoryHead } from "../../../../../../shared/memory-files";
 import { proposedRef } from "../../../../../../shared/proposals";
 import type { RunSource } from "@/features/spectra/ai/harness/sources";
-import { DEFAULT_PERMISSION_PREFS, readPermissionPrefs, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
+import { readPermissionPrefs, UNREAD_PERMISSION_PREFS, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 import type { EnvironmentInput, EnvironmentPlace, EnvironmentPointer, EnvironmentRecentWork } from "@/features/spectra/ai/harness/prompt";
 import { attachedFileNote, notesMessage } from "@/features/spectra/ai/harness/compaction";
 import type { CarriedRead, HarnessContentPart, HarnessMessage } from "@/features/spectra/ai/harness/types";
+import { newerFamilies, SHIPPED_FAMILIES } from "../../../../../../shared/model-families";
+import { answerOrder, cheapest, MAKER_NAME, modelFor, offersOf, onPlan, PLAN_MAKERS, readModelSettings, writeChoice, type Choice, type FamilyList, type KnownModel, type Maker, type ModelSettings, type Standings } from "../../../../../../shared/models";
+import type { Missed } from "@/features/spectra/ai/harness/session-runtime";
+import { handoverTokens, runsByOthers, withinHandover, withThoughts } from "@/features/spectra/ai/harness/handover";
+import { readAnswerer, readInsteadOf, type Answerer, type InsteadOf } from "../../../../../../shared/model-switch";
+import type { Answerable, ChosenRuntime } from "@/features/spectra/ai/harness/who-answers";
+import { thinkingLevel, type ThinkingChoices } from "@/features/spectra/ai/thinking-levels";
 import type { PreparedAttachment, RunPointers } from "./contract";
 import { rows } from "./effects";
-import { query } from "./io";
+import { askedAgain, query } from "./io";
 
 /*
  * What Spectra knows at the start of a run: who the user is, where they are,
@@ -20,8 +27,8 @@ import { query } from "./io";
  * in parallel: missing context never fails a run.
  */
 
-const HISTORY_MESSAGES = 80;
-const HISTORY_MESSAGE_CHARS = 8_000;
+/** One message, so that a single pasted book doesn't fill the thread; the whole is still looked up in it. */
+const HISTORY_MESSAGE_CHARS = 40_000;
 const ATTACHMENT_TEXT_CHARS = 60_000;
 const POINTERS = 12;
 const SELECTION_CHARS = 1_000;
@@ -98,20 +105,16 @@ export function normalizePointers(value: unknown): RunPointers {
 
 export type RunPreferences = {
   permissions: PermissionPrefs;
+  /** Settings, Models. */
+  models: ModelSettings;
+  /** What their plans offer and have left, and the families there are. */
+  known: Known;
+  thinking: ThinkingChoices;
   /** Whether Spectra may work ahead on a work by itself. */
   prepareWork: boolean;
-  runtime: {
-    provider: unknown;
-    model?: string;
-    reasoning?: "low" | "medium" | "high";
-    /** What to try, in order, when the chosen runtime can't answer. */
-    then: Array<"codex" | "claude" | "spectra">;
-    /** Each subscription's chosen model, for when the run moves to it. */
-    models: { codex?: string; claude?: string };
-  };
+  /** Who answers, worked out from them. */
+  runtime: ChosenRuntime;
 };
-
-const RUNTIMES = new Set(["codex", "claude", "spectra"]);
 
 const UNREACHABLE_STATES = new Set(["signed-out", "not-installed", "no-bridge", "error"]);
 
@@ -126,38 +129,67 @@ export function normalizeUnreachable(value: unknown): Array<{ runtime: "codex" |
   });
 }
 
-/** The stored order, or Spectra's model when there is none. */
-export function runtimeOrder(value: unknown): RunPreferences["runtime"]["then"] {
-  if (!Array.isArray(value)) return ["spectra"];
-  return [...new Set(value.filter((item): item is "codex" | "claude" | "spectra" => typeof item === "string" && RUNTIMES.has(item)))];
+/** The stored thinking levels, with anything that isn't one left out. */
+export function thinkingChoices(ai: Record<string, unknown>): ThinkingChoices {
+  const level = (value: unknown): value is string => typeof value === "string" && /^[a-z]{1,16}$/.test(value);
+  const each = ai.thinkingFor && typeof ai.thinkingFor === "object" ? Object.entries(ai.thinkingFor).filter((entry): entry is [string, string] => level(entry[1])) : [];
+  return { ...(level(ai.thinking) ? { thinking: ai.thinking } : {}), ...(each.length ? { thinkingFor: Object.fromEntries(each) } : {}) };
+}
+
+type Known = { standings: Standings; families: FamilyList };
+
+/** Who answers, from a choice: the model it means now, who follows it, and who is used up. */
+export function runtimeOf(choice: Choice, preferences: Pick<RunPreferences, "models" | "known" | "thinking">, { simple, now = Date.now() }: { simple?: boolean; now?: number } = {}): ChosenRuntime {
+  const { models: settings, known, thinking } = preferences;
+  const { standings, families: list } = known;
+  const offers = offersOf(standings);
+  const answerable = (model: KnownModel, { level }: Choice): Answerable => ({
+    maker: model.maker,
+    name: model.name,
+    ...(model.id ? { model: model.id } : {}),
+    ...(model.family ? { family: model.family } : {}),
+    level: level ?? thinkingLevel(thinking, model.maker, model.id, model.levels),
+    ...(simple && !onPlan(model.maker) ? { simple: true as const } : {}),
+  });
+  const { order, skipped, missing } = answerOrder({ choice, settings, standings, now, list });
+  const wanted = modelFor(choice, offers, list);
+  const family = choice.family && onPlan(choice.maker) ? list.makers[choice.maker].families.find((each) => each.id === choice.family) : undefined;
+  return {
+    provider: choice.maker,
+    ...(wanted?.id ? { model: wanted.id } : {}),
+    // D7: Medium unless the person chose otherwise.
+    reasoning: (!onPlan(choice.maker) && choice.level ? choice.level : thinkingLevel(thinking, "spectra")) as "low" | "medium" | "high",
+    order: order.map((each) => answerable(each.model, each.choice)),
+    chosen: answerable(wanted ?? { maker: choice.maker, name: family?.name ?? MAKER_NAME[choice.maker] }, choice),
+    choice: writeChoice(choice),
+    ...(missing ? { missing } : {}),
+    ...(skipped.length ? { skipped: skipped.map((each) => ({ who: answerable(each.model, each.choice), until: each.until })) } : {}),
+    small: Object.fromEntries(
+      PLAN_MAKERS.flatMap((maker) => {
+        const id = modelFor(cheapest(maker, offers, list), offers, list)?.id;
+        return id ? [[maker, id]] : [];
+      }),
+    ),
+  };
 }
 
 /** The account's settings a run obeys: one read for all of them. */
 export async function readRunPreferences(actorClerkId: string): Promise<RunPreferences> {
-  const layers = await query<unknown & object, Array<{ scope: string; values: unknown }> | null>("accountPreferences:layers", {
-    actorClerkId,
-    deviceId: "spectra-ai-harness",
-  }).catch(() => null);
+  const [layers, plans] = await Promise.all([
+    askedAgain(() => query<unknown & object, Array<{ scope: string; values: unknown }> | null>("accountPreferences:layers", { actorClerkId, deviceId: "spectra-ai-harness" })).catch(() => null),
+    query<unknown & object, { standings?: Standings; families?: string | null } | null>("aiModels:mine", { actorClerkId }).catch(() => null),
+  ]);
   const account = (layers ?? []).find((layer) => layer.scope === "account");
   const values = account?.values && typeof account.values === "object" ? (account.values as Record<string, unknown>) : {};
   const ai = values.ai && typeof values.ai === "object" ? (values.ai as Record<string, unknown>) : {};
-  const provider = ai.runtime === "codex" || ai.runtime === "claude" ? ai.runtime : "spectra";
-  const models = {
-    ...(typeof ai.codexModel === "string" && ai.codexModel ? { codex: ai.codexModel } : {}),
-    ...(typeof ai.claudeModel === "string" && ai.claudeModel ? { claude: ai.claudeModel } : {}),
-  };
-  const model = provider === "spectra" ? undefined : models[provider];
+  const models = readModelSettings(ai);
+  const known: Known = { standings: plans?.standings ?? {}, families: newerFamilies(SHIPPED_FAMILIES, plans?.families) };
+  const read = { models, known, thinking: thinkingChoices(ai) };
   return {
-    permissions: layers ? readPermissionPrefs(values.ai) : DEFAULT_PERMISSION_PREFS,
+    permissions: layers ? readPermissionPrefs(values.ai) : UNREAD_PERMISSION_PREFS,
     prepareWork: ai.prepareWork !== false,
-    runtime: {
-      provider,
-      ...(model ? { model } : {}),
-      // D7: Medium unless the person chose otherwise.
-      reasoning: ai.thinking === "low" || ai.thinking === "high" ? ai.thinking : "medium",
-      then: runtimeOrder(ai.runtimeThen),
-      models,
-    },
+    ...read,
+    runtime: runtimeOf(models.main, read),
   };
 }
 
@@ -171,22 +203,16 @@ export type RunOrigin = "person" | "schedule";
  */
 export function preferencesForOrigin(preferences: RunPreferences, origin: RunOrigin | undefined): RunPreferences {
   if (origin !== "schedule") return preferences;
-  const { model: _model, ...runtime } = preferences.runtime;
-  return { ...preferences, runtime: { ...runtime, provider: "spectra", then: ["spectra"] } };
+  return { ...preferences, runtime: runtimeOf({ maker: "spectra" }, { ...preferences, models: { ...preferences.models, atLimit: [] } }) };
 }
 
-/** The runtime a conversation keeps (07, "Switching runtime"). */
-export type ThreadRuntime = { provider: "spectra" | "codex" | "claude"; model?: string };
-
 /**
- * The conversation's own runtime over the account default. A schedule still
- * starts on Spectra's model, and the account's fallback order stays.
+ * The conversation's own choice over the account default. A schedule still
+ * starts on Spectra's model, and the account's order at a limit stays.
  */
-export function preferencesForThread(preferences: RunPreferences, runtime: ThreadRuntime | undefined, origin: RunOrigin | undefined): RunPreferences {
-  if (!runtime || origin === "schedule") return preferences;
-  const { model: _model, ...rest } = preferences.runtime;
-  const model = runtime.provider === "spectra" ? undefined : runtime.model || preferences.runtime.models[runtime.provider];
-  return { ...preferences, runtime: { ...rest, provider: runtime.provider, ...(model ? { model } : {}) } };
+export function preferencesForThread(preferences: RunPreferences, choice: Choice | undefined, origin: RunOrigin | undefined, simple?: boolean): RunPreferences {
+  if (!choice || origin === "schedule") return preferences;
+  return { ...preferences, runtime: runtimeOf(choice, preferences, { simple }) };
 }
 
 /** This thread's earlier turns, oldest first. Never another thread's. */
@@ -195,15 +221,21 @@ export type ThreadHistory = {
   messages: HarnessMessage[];
   notes?: string;
   /** The messages after the notes, oldest first, for folding once the run is done. */
-  unfolded: Array<HarnessMessage & { createdAt: number }>;
+  unfolded: Array<HarnessMessage & { createdAt: number; /** The saved message it comes from. */ id?: string; /** The run it belongs to, and for a reply which runtime wrote it. */ runId?: string; by?: string }>;
+  /** The same as the AI that answers now is told it: with what another one thought on the way to its newest replies. */
+  told?: ThreadHistory["unfolded"];
   /** What the thread's last reply had read and carries forward (course guides). */
   carriedReads?: CarriedRead[];
-  /** The runtime that wrote the thread's last reply, when it was recorded. */
+  /** The maker of the AI that wrote the thread's last reply, when it was recorded. */
   lastRuntime?: string;
+  /** Who that was, and whose place it took. A reply from before that was kept has only its maker. */
+  lastAnswered?: { who: Answerer; instead?: InsteadOf };
   /** Pictures sent earlier in the thread, newest first, for a runtime taking it over. */
-  images?: Array<{ id: string; name: string; size: number }>;
+  images?: Array<{ id: string; name: string; size: number; at?: number }>;
   /** Sources earlier replies cited: a follow-up citing them again links them without a new search. */
   earlierSources?: RunSource[];
+  /** Many of its messages were read one by one: they are written down together after the run (convex/threadHistory.ts). */
+  long?: boolean;
 };
 
 /** A saved source, as the reply's metadata holds it. */
@@ -213,7 +245,7 @@ function sourceFrom(value: unknown): RunSource | null {
   const id = text(row.id);
   const title = text(row.title).slice(0, 200) || "Source";
   if (!id) return null;
-  if (text(row.url).startsWith("http")) return { id, title, url: text(row.url) };
+  if (text(row.url).startsWith("http")) return { id, title, url: text(row.url), ...(text(row.picture) ? { picture: text(row.picture) } : {}) };
   if (text(row.workId)) return { id, title, workId: text(row.workId) };
   if (text(row.threadId)) return { id, title, threadId: text(row.threadId) };
   return null;
@@ -251,14 +283,11 @@ export function brokeOffNote(left: Record<string, unknown>) {
 
 export async function readThreadHistory(actorClerkId: string, threadId: string | undefined, runId: string): Promise<ThreadHistory> {
   if (!threadId) return EMPTY_HISTORY;
-  const page = await query<unknown & object, { notes?: unknown; messages?: unknown } | null>("spectraThreads:agentHistory", {
-    actorClerkId,
-    threadId,
-    limit: HISTORY_MESSAGES,
-  }).catch(() => null);
+  const page = await query<unknown & object, { notes?: unknown; messages?: unknown; long?: unknown } | null>("threadHistory:read", { actorClerkId, threadId }).catch(() => null);
   const unfolded: ThreadHistory["unfolded"] = [];
   let carriedReads: CarriedRead[] = [];
   let lastRuntime: string | undefined;
+  let lastAnswered: ThreadHistory["lastAnswered"];
   const earlierSources: RunSource[] = [];
   const images: NonNullable<ThreadHistory["images"]> = [];
   const answersTold = new Set(rows(page?.messages).flatMap((message) => rows(message.answers).flatMap((answer) => (answer.kind === "approval" ? [] : [text(answer.toolCallId)]))));
@@ -266,6 +295,11 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
     if (String(message.runId ?? "") === runId) continue;
     if (message.role === "assistant") carriedReads = carriedReadsFrom(message.carriedReads);
     if (message.role === "assistant" && text(message.answeredWith)) lastRuntime = text(message.answeredWith);
+    if (message.role === "assistant") {
+      const who = readAnswerer(message.answeredBy);
+      const instead = readInsteadOf(message.insteadOf);
+      lastAnswered = who ? { who, ...(instead ? { instead } : {}) } : undefined;
+    }
     if (message.role === "assistant" && Array.isArray(message.sources))
       for (const source of message.sources.map(sourceFrom)) if (source && !earlierSources.some((known) => known.id === source.id)) earlierSources.push(source);
     // Web pages the reply found but did not cite are in its note of what it read: citable too.
@@ -273,14 +307,15 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
       for (const match of message.readDigest.matchAll(/\[source ([^\]]+)\] (.+?) — (https?:\/\/[^\s;]+)/g))
         if (!earlierSources.some((known) => known.id === match[1])) earlierSources.push({ id: match[1]!, title: match[2]!.slice(0, 200), url: match[3]! });
     for (const file of rows(message.files))
-      if (file.image === true && text(file.id)) images.unshift({ id: text(file.id), name: text(file.name) || "picture", size: Number(file.size) || 0 });
+      if (file.image === true && text(file.id)) images.unshift({ id: text(file.id), name: text(file.name) || "picture", size: Number(file.size) || 0, ...(typeof message.createdAt === "number" ? { at: message.createdAt } : {}) });
     const role = message.role === "assistant" ? "assistant" : message.role === "user" ? "user" : null;
     const content = text(message.content).trim();
     if (!role || !content) continue;
     const createdAt = typeof message.createdAt === "number" ? message.createdAt : 0;
+    const from = { createdAt, ...(text(message.id) ? { id: text(message.id) } : {}), ...(message.runId ? { runId: String(message.runId) } : {}), ...(role === "assistant" && text(message.answeredWith) ? { by: text(message.answeredWith) } : {}) };
     const add = (who: "user" | "assistant", words: string) => {
       const clean = words.trim();
-      if (clean) unfolded.push({ role: who, content: clean.length > HISTORY_MESSAGE_CHARS ? `${clean.slice(0, HISTORY_MESSAGE_CHARS)}…` : clean, createdAt });
+      if (clean) unfolded.push({ role: who, content: clean.length > HISTORY_MESSAGE_CHARS ? `${clean.slice(0, HISTORY_MESSAGE_CHARS)}…` : clean, ...from });
     };
     const files = rows(message.files).map((file) => attachedFileNote({ name: text(file.name) || "file", id: text(file.id) || undefined }));
     // A typed answer is told with its question, where the reply asked it.
@@ -304,7 +339,7 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
     const digest = role === "assistant" && typeof message.readDigest === "string" ? message.readDigest.trim() : "";
     if (digest) {
       const words = content.length > HISTORY_MESSAGE_CHARS ? `${content.slice(0, HISTORY_MESSAGE_CHARS)}…` : content;
-      unfolded.push({ role, content: `${words}\n\n${readDigestNote(digest)}`, createdAt });
+      unfolded.push({ role, content: `${words}\n\n${readDigestNote(digest)}`, ...from });
       continue;
     }
     add(role, [content, ...files].join("\n"));
@@ -318,15 +353,52 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
   return {
     messages: notes ? [notesMessage(notes), ...replay] : replay,
     unfolded,
+    ...(page?.long === true ? { long: true } : {}),
     ...(notes ? { notes } : {}),
     ...(carriedReads.length ? { carriedReads } : {}),
     ...(lastRuntime ? { lastRuntime } : {}),
+    ...(lastAnswered ? { lastAnswered } : {}),
     ...(images.length ? { images } : {}),
     ...(earlierSources.length ? { earlierSources: earlierSources.slice(-40) } : {}),
   };
 }
 
-/** What a runtime taking a conversation over gets again of its pictures (07, "The handoff packet"). */
+/**
+ * What was said in the thread after a message a kept conversation has heard,
+ * for it to catch up on: also what another AI answered meanwhile, by its name.
+ * Null when that message isn't here any more.
+ */
+export function saidSince(history: ThreadHistory, heard: { throughMessageId: string; provider: string }): Missed[] | null {
+  const said = history.told ?? history.unfolded;
+  const last = said.findLastIndex((message) => message.runId === heard.throughMessageId);
+  if (last < 0) return null;
+  const others = (message: ThreadHistory["unfolded"][number]) => message.role === "assistant" && message.by !== undefined && message.by !== heard.provider;
+  // It heard the question, and another one finished the answer.
+  const missed = said.filter((message, index) => index > last || (message.runId === heard.throughMessageId && others(message)));
+  return withinHandover(missed, handoverTokens(ROOM_THERE)).map((message) => ({ role: message.role, content: message.content, ...("by" in message && others(message as (typeof said)[number]) ? { by: message.by } : {}) }) as Missed);
+}
+
+/** The least any model of a program can take in at once. */
+const ROOM_THERE = 200_000;
+
+/**
+ * The thread's past for the AI that answers now. One that wasn't here before,
+ * or whose own conversation is gone, gets it within the handover's budget
+ * (handover.ts), and what another one thought on the way to its newest replies.
+ */
+export async function forAnswerer(history: ThreadHistory, now: { actorClerkId: string; threadId?: string; maker: Maker; room: number }): Promise<ThreadHistory> {
+  const { actorClerkId, threadId, maker, room } = now;
+  const others = runsByOthers(history.unfolded, maker);
+  const thoughts = others.length && threadId ? await query<unknown & object, Array<{ runId: string; thought: string }>>("threadSteps:thoughts", { actorClerkId, threadId, runIds: others }).catch(() => []) : [];
+  const told = thoughts.length ? withThoughts(history.unfolded, new Map(thoughts.map(({ runId, thought }) => [runId, thought]))) : history.unfolded;
+  // Spectra AI going on with its own chat reads all of it, always the same way: what it read before costs next to nothing again.
+  const takesOver = onPlan(maker) || (history.lastRuntime !== undefined && history.lastRuntime !== maker);
+  if (!takesOver) return history;
+  const replay = withinHandover(told, handoverTokens(room)).map(({ role, content }) => ({ role, content }) as HarnessMessage);
+  return { ...history, told, messages: history.notes ? [notesMessage(history.notes), ...replay] : replay };
+}
+
+/** What a runtime taking a conversation over gets again of its pictures (07, "Switching runtime"). */
 export const HANDOFF_IMAGES = { count: 8, bytes: 20 * 1024 * 1024 };
 
 /** The newest earlier pictures that fit the handoff's limits; the rest stay named in the history, for read_attachment. */
@@ -377,7 +449,7 @@ export function attachmentParts(attachments: PreparedAttachment[] | undefined, o
       continue;
     }
     const extracted = attachment.extractedText?.trim();
-    const pages = attachment.handling === "pdf" ? pagesOf(attachment) : [];
+    const pages = pagesOf(attachment);
     if (extracted)
       parts.push({
         type: "text",
@@ -393,7 +465,8 @@ export function attachmentParts(attachments: PreparedAttachment[] | undefined, o
       (only || ((attachment.pageCount ?? 0) <= WHOLE_PDF_PAGES && attachment.size <= WHOLE_PDF_BYTES));
     if (whole) parts.push({ type: "file", file: { filename: attachment.name, file_data: dataUrl }, ...(only ? {} : { also: true as const }) });
     if (pages.length) {
-      parts.push({ type: "text", text: `The pages of "${attachment.name}"${(attachment.pageCount ?? 0) > pages.length ? ` (the first ${pages.length} of ${attachment.pageCount})` : ""}, to see what its words leave out:` });
+      if (attachment.handling === "text") parts.push({ type: "text", text: `"${attachment.name}" as it looks:` });
+      else parts.push({ type: "text", text: `The pages of "${attachment.name}"${(attachment.pageCount ?? 0) > pages.length ? ` (the first ${pages.length} of ${attachment.pageCount})` : ""}, to see what its words leave out:` });
       for (const page of pages) parts.push({ type: "image_url", image_url: { url: url(page) }, ...(whole ? { page: true as const } : {}) });
     }
     if (extracted || pages.length || whole) continue;

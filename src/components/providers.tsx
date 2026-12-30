@@ -22,13 +22,15 @@ import { PageTimings } from "@/features/spectra/telemetry/page-timings";
 import { AccountStorageBoundary } from "./account-storage-boundary";
 import { setKeptQueryClient } from "@/features/spectra/data/use-kept-query";
 import { LibraryIndexOpener } from "@/features/spectra/library-index/library-index-opener";
+import { guardLeaving } from "@/features/spectra/data/leave-guard";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { HOME_PATH } from "@/app/landing/home/messages";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
-const convexClient = convexUrl ? new ConvexReactClient(convexUrl) : null;
+const convexClient = convexUrl ? new ConvexReactClient(convexUrl, { unsavedChangesWarning: false }) : null;
+if (convexClient) guardLeaving(convexClient);
 setKeptQueryClient(convexClient);
 
 function LiveDataProvider({ children }: { children: React.ReactNode }) {
@@ -75,6 +77,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           theme="system"
           position="bottom-right"
           offset={{ bottom: 104, right: 20 }}
+          mobileOffset={{ bottom: "calc(88px + env(safe-area-inset-bottom, 0px))" }}
           closeButton
           richColors
           visibleToasts={3}

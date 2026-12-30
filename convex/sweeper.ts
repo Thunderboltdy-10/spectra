@@ -1,3 +1,4 @@
+import { USAGE_DAYS_KEPT } from "./aiUsage";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -17,6 +18,8 @@ import { sweepCalendar } from "./calendarLayers";
 import { sweepLimitOverrides } from "./limitsShared";
 import { sweepSchoolSyncRuns } from "./schoolSyncRuns";
 import { sweepEndedWorks } from "./workChats";
+import { sweepRan } from "./ran";
+import { sweepTalks } from "./spectraTalks";
 
 /*
  * One nightly sweeper (docs/workspace/06-data.md, "How long things stay").
@@ -282,7 +285,7 @@ export function monthsBefore(now: number, months: number) {
   return date.toISOString().slice(0, 7);
 }
 
-/** Model prices past their 400 days, AI usage months and legacy meter rows past 13 months, the sweeper's own old records, Library removal markers past 30 days. */
+/** Model prices past their 400 days, AI usage months and legacy meter rows past 13 months, the sweeper's own old records, Library removal markers and what Spectra ran by itself past 30 days. */
 async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult> {
   const removed: Counts = {};
   const prices = await ctx.db
@@ -297,6 +300,12 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
     .take(SMALL_BATCH);
   for (const row of months) await ctx.db.delete(row._id);
   add(removed, "aiUsageMonth", months.length);
+  const days = await ctx.db
+    .query("aiUsageDays")
+    .withIndex("by_day", (q) => q.lt("day", new Date(now - USAGE_DAYS_KEPT * 24 * 60 * 60_000).toISOString().slice(0, 10)))
+    .take(SMALL_BATCH);
+  for (const row of days) await ctx.db.delete(row._id);
+  add(removed, "aiUsageDays", days.length);
   // Meters are log lines now (06); the old rows age out like the months.
   const meters = await ctx.db
     .query("usageMeters")
@@ -340,10 +349,14 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
       .take(SMALL_BATCH)));
   for (const row of folderOps) await ctx.db.delete(row._id);
   add(removed, "bridgeFolderOps", folderOps.length);
+  const ran = await sweepRan(ctx, now);
+  add(removed, "ran", ran.removed);
+  const talks = await sweepTalks(ctx, now);
+  add(removed, "spectraTalks", talks.removed);
   return {
     removed,
     compacted: {},
-    more: [prices, months, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH) || notices.length >= SMALL_BATCH || folderOps.length >= SMALL_BATCH,
+    more: [prices, months, days, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH) || ran.more || talks.more || notices.length >= SMALL_BATCH || folderOps.length >= SMALL_BATCH,
   };
 }
 

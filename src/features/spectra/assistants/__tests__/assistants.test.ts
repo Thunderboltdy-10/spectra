@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { originFor, routeFor } from "../../../../../workers/assistants/src/routes.mjs";
 import { documentFromMarkdown } from "../../ai/harness/authoring/document";
-import { clearlyNamed, matchWork, type Candidate } from "../match";
+import { clearlyNamed, holdsAll, matchWork, type Candidate } from "../match";
 import { assistantFor, authorizeRequest, declineAddress, exchangeToken, readConnectRequest, registerClient } from "../oauth";
 import { documentRegions, drawingSources, editRegion, writtenRegions } from "../regions";
 import { openToken, sealToken } from "../tokens";
@@ -27,7 +27,9 @@ describe("the public address", () => {
     expect(routeFor("POST", "/view/room?x=1")).toEqual({ path: "/api/assistants/view/room" });
     expect(routeFor("GET", "/view/assets/view-A1.js")).toEqual({ asset: "view-A1.js" });
     expect(routeFor("UPGRADE", "/_spectra/realtime")).toEqual({ realtime: true });
+    expect(routeFor("POST", "/_spectra/convex/api/query")).toMatchObject({ liveData: "/api/query" });
     for (const [method, address] of [
+      ["POST", "/_spectra/convex/api/mutation"],
       ["GET", "/"],
       ["GET", "/library"],
       ["POST", "/api/assistants/mcp"],
@@ -173,6 +175,12 @@ describe("finding work from a few words", () => {
     expect(clearlyNamed("chemistry", items)).toBeUndefined();
     expect(clearlyNamed("lab report", items)).toBeUndefined();
     expect(clearlyNamed("physics lab report", items)).toBeUndefined();
+  });
+
+  it("knows a title that has every word from one that shares a few", () => {
+    expect(holdsAll("coral reef essay", "Essay on coral reefs")).toBe(true);
+    expect(holdsAll("coral reef essay", "English Hamlet essay")).toBe(false);
+    expect(holdsAll("", "English Hamlet essay")).toBe(false);
   });
 });
 

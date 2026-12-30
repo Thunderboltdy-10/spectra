@@ -35,8 +35,8 @@ const HOLDS = { document: 14, slides: 6, spreadsheet: 4 };
 function WorkspacePicture() {
   return (
     <span className="workspace-cover" style={{ "--class-ink": "var(--hue-green)" } as CSSProperties}>
-      <WorkspaceMotif id="economics" name="Economics" />
-      <span className="workspace-cover-name">Economics</span>
+      <WorkspaceMotif id="debate-club" name="Debate club" />
+      <span className="workspace-cover-name">Debate club</span>
       <span className="workspace-cover-foot">
         <CoverCounts kinds={HOLDS} />
       </span>
@@ -70,8 +70,8 @@ function WorkPicture() {
 
 const KINDS = [
   { id: "folder", name: "Folder", line: "Keeps things tidy. Put anything in it, even other folders.", Picture: FolderPicture },
-  { id: "workspace", name: "Space", line: "A whole subject, class or group, with its own page. You can share it.", Picture: WorkspacePicture },
-  { id: "work", name: "Work", line: "Something you're trying to finish. It brings together what you need, and nothing moves from where it is.", Picture: WorkPicture },
+  { id: "workspace", name: "Space", line: "Keeps something long-term together: a subject, a club, your university applications.", Picture: WorkspacePicture },
+  { id: "work", name: "Work", line: "One thing you finish: an essay, a test, a trip. What you need for it comes together, and nothing moves from where it is.", Picture: WorkPicture },
 ] as const;
 
 export function Kinds({ className }: { className?: string }) {

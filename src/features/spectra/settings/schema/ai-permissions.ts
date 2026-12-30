@@ -1,44 +1,20 @@
 /*
- * Spectra AI permissions (docs/workspace/07-ai.md, "Permissions"). Every
- * command has one class:
+ * What the parts of Spectra call the actions of the one engine
+ * (shared/permissions.ts; docs/workspace/07-ai.md, "Permissions").
  *
- * - Read: allowed; the person can turn reading off per area.
- * - Change: allowed, because every change has Undo; the person can set an
- *   area to "Ask first".
- * - Outward (send, invite, share, publish) and Remove (delete, stop syncing):
- *   always an approval card. Nothing in Settings turns that off.
- *
- * A step that asks names a category, so the approval, the worker and Convex
- * agree on what the person's answer covers. Only the person changes these,
- * in Settings or with "Always allow" on a Change approval; the AI's settings
- * command rejects any patch that touches them.
+ * An area is where an ordinary change falls. A category names a step that may
+ * ask, so the approval, the worker and Convex agree on what the person's answer
+ * covers. Each has its row in the engine's table, and only the engine decides.
+ * Only the person changes the choice, in Settings, Setup or the command menu;
+ * the AI's settings command rejects any patch that touches it.
  */
+import { decide, isHeld, isRow, readPermissions, type Decision, type PermissionAction, type Permissions, type RowAnswer } from "../../../../../shared/permissions";
 
 export const PERMISSION_CLASSES = ["read", "change", "outward", "remove"] as const;
 export type PermissionClass = (typeof PERMISSION_CLASSES)[number];
 
-/** The areas a person can set to Ask first (Change) or turn off (Read). */
 export const PERMISSION_AREAS = ["library", "calendar", "mail", "connections", "desktop"] as const;
 export type PermissionArea = (typeof PERMISSION_AREAS)[number];
-
-export const PERMISSION_AREA_LABELS: Record<PermissionArea, string> = {
-  library: "Library",
-  calendar: "Calendar",
-  mail: "Mail",
-  connections: "Connections",
-  desktop: "Files on your computers",
-};
-
-export const PERMISSION_AREA_DESCRIPTIONS: Record<PermissionArea, string> = {
-  library: "Artifacts, folders and spaces: making, editing, moving and organising them.",
-  calendar: "Events and tasks without guests.",
-  mail: "Writing drafts and sending email.",
-  connections: "Connecting accounts and computers, and what syncs from ManageBac.",
-  desktop: "Saving Spectra's changes to files in your synced folders.",
-};
-
-/** Areas Spectra has today. */
-export const PERMISSION_AREAS_SHOWN: readonly PermissionArea[] = ["library", "calendar", "mail", "connections", "desktop"];
 
 export const PERMISSION_CATEGORIES = [
   "settings",
@@ -49,28 +25,32 @@ export const PERMISSION_CATEGORIES = [
   "bridge_files",
   "managebac",
   "external_send",
+  "publishing",
   "sharing",
   "permanent_delete",
   "remove_pages",
   "stop_syncing",
+  "code_project",
 ] as const;
 
 export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number];
 
-/** Each category's class, and the area that decides a Change. */
-export const CATEGORY_PERMISSION: Record<PermissionCategory, { class: PermissionClass; area?: PermissionArea }> = {
-  settings: { class: "change" },
-  library_changes: { class: "change", area: "library" },
-  calendar_changes: { class: "change", area: "calendar" },
-  mail_changes: { class: "change", area: "mail" },
-  connections: { class: "change", area: "connections" },
-  managebac: { class: "change", area: "connections" },
-  bridge_files: { class: "change", area: "desktop" },
-  external_send: { class: "outward" },
-  sharing: { class: "outward" },
-  permanent_delete: { class: "remove" },
-  remove_pages: { class: "remove" },
-  stop_syncing: { class: "remove" },
+/** Each category's class, and its row in the engine's table. */
+export const CATEGORY_PERMISSION: Record<PermissionCategory, { class: PermissionClass; action: PermissionAction }> = {
+  settings: { class: "change", action: "settings" },
+  library_changes: { class: "change", action: "library" },
+  calendar_changes: { class: "change", action: "calendar" },
+  mail_changes: { class: "change", action: "mail" },
+  connections: { class: "change", action: "connections" },
+  managebac: { class: "change", action: "connections" },
+  bridge_files: { class: "change", action: "desktop" },
+  code_project: { class: "change", action: "project" },
+  external_send: { class: "outward", action: "send" },
+  publishing: { class: "outward", action: "publish" },
+  sharing: { class: "outward", action: "publish" },
+  permanent_delete: { class: "remove", action: "delete" },
+  remove_pages: { class: "remove", action: "delete" },
+  stop_syncing: { class: "remove", action: "delete" },
 };
 
 /** The category a Change in an area asks under. */
@@ -91,15 +71,19 @@ export const PERMISSION_CATEGORY_LABELS: Record<PermissionCategory, string> = {
   connections: "connection changes",
   managebac: "ManageBac changes",
   bridge_files: "changes to files on your computers",
-  external_send: "sending outside Spectra",
+  code_project: "changes to your code projects",
+  external_send: "sending to people",
+  publishing: "publishing",
   sharing: "sharing",
-  permanent_delete: "permanent deletion",
+  permanent_delete: "deleting for good",
   remove_pages: "removing pages",
   stop_syncing: "stopping sync",
 };
 
 /** Keys inside the `ai` preference section that hold permission choices. */
 export const AI_PERMISSION_PREFERENCE_KEYS = [
+  "permissionProfile",
+  "permissionRows",
   "permissionAskFirst",
   "permissionReadOff",
   "suggestEdits",
@@ -109,21 +93,6 @@ export const AI_PERMISSION_PREFERENCE_KEYS = [
   "permissionDeny",
 ] as const;
 
-/** One area's row in Settings. */
-export type AreaChoice = "allow" | "ask" | "off";
-
-export const AREA_CHOICE_OPTIONS: ReadonlyArray<{ value: AreaChoice; label: string }> = [
-  { value: "allow", label: "Read and change" },
-  { value: "ask", label: "Ask before changes" },
-  { value: "off", label: "Don't read" },
-];
-
-/** The stored shape, as the `ai` preference section holds it. */
-export type StoredPermissionPreferences = {
-  permissionAskFirst: PermissionArea[];
-  permissionReadOff: PermissionArea[];
-};
-
 export function isPermissionCategory(value: unknown): value is PermissionCategory {
   return typeof value === "string" && (PERMISSION_CATEGORIES as readonly string[]).includes(value);
 }
@@ -132,54 +101,28 @@ export function isPermissionArea(value: unknown): value is PermissionArea {
   return typeof value === "string" && (PERMISSION_AREAS as readonly string[]).includes(value);
 }
 
-export function areaChoice(prefs: StoredPermissionPreferences, area: PermissionArea): AreaChoice {
-  if (prefs.permissionReadOff.includes(area)) return "off";
-  if (prefs.permissionAskFirst.includes(area)) return "ask";
-  return "allow";
-}
+/** The engine's answer for a category. What Convex, the worker and the run loop all ask. */
+export const categoryDecision = (category: PermissionCategory, permissions: Permissions): Decision => decide(CATEGORY_PERMISSION[category].action, permissions);
 
-/** The patch for one area's row. Not reading an area also asks before changing it. */
-export function areaChoicePatch(prefs: StoredPermissionPreferences, area: PermissionArea, choice: AreaChoice): StoredPermissionPreferences {
-  const without = (list: PermissionArea[]) => list.filter((entry) => entry !== area);
-  return {
-    permissionAskFirst: choice === "allow" ? without(prefs.permissionAskFirst) : [...without(prefs.permissionAskFirst), area],
-    permissionReadOff: choice === "off" ? [...without(prefs.permissionReadOff), area] : without(prefs.permissionReadOff),
-  };
-}
+/** It waits for the person's own press, on every profile. */
+export const categoryHeld = (category: PermissionCategory | undefined) => Boolean(category && isHeld(CATEGORY_PERMISSION[category].action));
 
-/**
- * The one decision every enforcement point shares: the harness loop, the
- * worker and Convex. Outward and Remove always ask; a Change asks only in an
- * area set to Ask first; a Read is refused only in an area turned off.
- */
-export function classDecision(
-  permission: PermissionClass,
-  area: PermissionArea | undefined,
-  prefs: StoredPermissionPreferences,
-): "allow" | "ask" | "deny" {
-  if (permission === "outward" || permission === "remove") return "ask";
-  if (!area) return "allow";
-  if (permission === "read") return prefs.permissionReadOff.includes(area) ? "deny" : "allow";
-  return prefs.permissionAskFirst.includes(area) ? "ask" : "allow";
-}
+/** One row's answer, for a part of the app that shows only its own. */
+export const areaChoice = (permissions: Permissions, area: PermissionArea): RowAnswer => permissions.rows[area];
 
-/** Reads the `ai` preference section (any shape) into the stored choices. */
-export function storedPermissions(ai: unknown): StoredPermissionPreferences {
-  const record = ai && typeof ai === "object" && !Array.isArray(ai) ? (ai as Record<string, unknown>) : {};
-  const areas = (value: unknown) => (Array.isArray(value) ? [...new Set(value.filter(isPermissionArea))] : []);
-  return { permissionAskFirst: areas(record.permissionAskFirst), permissionReadOff: areas(record.permissionReadOff) };
-}
+export { isRow, readPermissions };
 
-/** True when a settings patch would change the AI's own permissions. */
+/** True when a settings patch would change the AI's own permissions, at any depth and however it is nested. */
 export function patchTouchesAiPermissions(patch: unknown): boolean {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
-  const record = patch as Record<string, unknown>;
-  const ai = record.ai;
-  const inAi =
-    Boolean(ai) &&
-    typeof ai === "object" &&
-    !Array.isArray(ai) &&
-    AI_PERMISSION_PREFERENCE_KEYS.some((key) => key in (ai as Record<string, unknown>));
-  const topLevel = AI_PERMISSION_PREFERENCE_KEYS.some((key) => key in record);
-  return inAi || topLevel;
+  if (typeof patch === "string") {
+    // Sent as text: read it the way the schema would.
+    try {
+      return patchTouchesAiPermissions(JSON.parse(patch));
+    } catch {
+      return false;
+    }
+  }
+  if (!patch || typeof patch !== "object") return false;
+  if (Array.isArray(patch)) return patch.some(patchTouchesAiPermissions);
+  return Object.entries(patch).some(([key, value]) => /^permission(Profile|Rows|AskFirst|ReadOff|FullControl|Allow|Deny)$/i.test(key) || key === "suggestEdits" || patchTouchesAiPermissions(value));
 }

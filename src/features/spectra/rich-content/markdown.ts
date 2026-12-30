@@ -1,3 +1,4 @@
+import { findSparingly, sparingly, spent, tooDeep } from "../../../../shared/search-allowance";
 import {
   identifyBlocks,
   richBlockSemanticKey,
@@ -30,6 +31,8 @@ import { drawableWhileStreaming, settledLength } from "./streaming";
 const PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const WORD = /[\p{L}\p{N}]/u;
 const CITATION = /^\[\[cite:([^:\]|]+)(?::([^\]|]+))?(?:\|([^\]]+))?\]\]/;
+/** An embedded artifact on a line of its own, as a text field stores it (shared/text-embeds.ts). */
+const EMBED = /^\s*\[\[embed:([^\]|]+)(?:\|([^\]]+))?\]\]\s*$/;
 const REFERENCE = /^\[\[ref:([^\]|]+)(?:\|([^\]]+))?\]\]/;
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
 const AUTOLINK = /^<(https?:\/\/[^\s>]+)>/;
@@ -72,7 +75,7 @@ function withMark(marks: readonly RichMark[], mark: RichMark) {
 /** The end of a `[label](…)` label, honouring nested brackets and escapes. */
 function closingBracket(text: string, open: number) {
   let depth = 0;
-  for (let index = open; index < text.length; index += 1) {
+  for (let index = open; index < text.length && !spent(); index += 1) {
     const char = text[index];
     if (char === "\\") { index += 1; continue; }
     if (char === "`") { const end = codeSpanEnd(text, index); if (end > 0) { index = end - 1; continue; } }
@@ -89,14 +92,14 @@ function linkDestination(text: string, open: number) {
   while (text[index] === " ") index += 1;
   let url = "";
   if (text[index] === "<") {
-    const end = text.indexOf(">", index);
+    const end = findSparingly(text, ">", index);
     if (end < 0) return null;
     url = text.slice(index + 1, end);
     index = end + 1;
   } else {
     let depth = 0;
     const start = index;
-    while (index < text.length) {
+    while (index < text.length && !spent()) {
       const char = text[index]!;
       if (char === "\\") { index += 2; continue; }
       if (char === "(") depth += 1;
@@ -106,16 +109,32 @@ function linkDestination(text: string, open: number) {
     }
     url = text.slice(start, index);
   }
+  let title = "";
   while (text[index] === " ") index += 1;
   if (text[index] === '"' || text[index] === "'") {
     const quote = text[index]!;
-    const end = text.indexOf(quote, index + 1);
+    const end = findSparingly(text, quote, index + 1);
     if (end < 0) return null;
+    title = text.slice(index + 1, end);
     index = end + 1;
     while (text[index] === " ") index += 1;
   }
   if (text[index] !== ")") return null;
-  return { url, end: index + 1 };
+  return { url, end: index + 1, ...(title ? { title } : {}) };
+}
+
+/** The address of every picture written as `![what it shows](address)`, as the parser below reads it. */
+export function markdownPictures(text: string): string[] {
+  return sparingly(text, () => {
+    const addresses: string[] = [];
+    for (let index = text.indexOf("!["); index >= 0; index = text.indexOf("![", index + 2)) {
+      const close = closingBracket(text, index + 1);
+      const destination = close > 0 ? linkDestination(text, close + 1) : null;
+      if (destination) addresses.push(destination.url);
+    }
+    // Words made to use the allowance up can't hide a picture behind it: every address in brackets counts then.
+    return spent() ? Array.from(text.matchAll(/\]\(\s*<?([^\s)>]+)/g), (match) => match[1]!) : addresses;
+  });
 }
 
 /** Where a code span opened at `start` ends (exclusive), or -1. */
@@ -125,7 +144,7 @@ function codeSpanEnd(text: string, start: number) {
   const fence = "`".repeat(ticks);
   let search = start + ticks;
   while (search < text.length) {
-    const found = text.indexOf(fence, search);
+    const found = findSparingly(text, fence, search);
     if (found < 0) return -1;
     let run = 0;
     while (text[found + run] === "`") run += 1;
@@ -138,7 +157,7 @@ function codeSpanEnd(text: string, start: number) {
 /** `$…$`: the opener has text right after it, the closer text right before it and no digit after. */
 function inlineMathEnd(text: string, start: number) {
   if (text[start + 1] === "$" || !text[start + 1] || /\s/.test(text[start + 1]!)) return -1;
-  for (let index = start + 1; index < text.length; index += 1) {
+  for (let index = start + 1; index < text.length && !spent(); index += 1) {
     const char = text[index];
     if (char === "\\") { index += 1; continue; }
     if (char === "\n") return -1;
@@ -156,11 +175,11 @@ function inlineMathEnd(text: string, start: number) {
  */
 function emphasisEnd(text: string, start: number, delimiter: string) {
   const char = delimiter[0]!;
-  for (let index = start + delimiter.length; index < text.length; index += 1) {
+  for (let index = start + delimiter.length; index < text.length && !spent(); index += 1) {
     const current = text[index];
     if (current === "\\") { index += 1; continue; }
     if (current === "`") { const end = codeSpanEnd(text, index); if (end > 0) { index = end - 1; continue; } }
-    if (current === "[" && text[index + 1] === "[") { const end = text.indexOf("]]", index); if (end > 0) { index = end + 1; continue; } }
+    if (current === "[" && text[index + 1] === "[") { const end = findSparingly(text, "]]", index); if (end > 0) { index = end + 1; continue; } }
     if (current === "$") { const end = inlineMathEnd(text, index); if (end > 0) { index = end - 1; continue; } }
     if (!text.startsWith(delimiter, index)) continue;
     // A longer run is a different delimiter (`**` never closes `*`), unless it closes both.
@@ -194,20 +213,31 @@ function unlinked(inlines: RichInline[]): RichInline[] {
 }
 
 export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = []): RichInline[] {
+  return sparingly(text, () => readInlines(text, marks));
+}
+
+/** No link, citation or tag is longer than this; what follows an opening mark is read this far. */
+const LONGEST_MARK = 4_000;
+
+function readInlines(text: string, marks: readonly RichMark[]): RichInline[] {
   const output: RichInline[] = [];
+  if (tooDeep()) {
+    pushText(output, text, marks);
+    return output;
+  }
   let plain = "";
   const flush = () => { pushText(output, plain, marks); plain = ""; };
   let index = 0;
   while (index < text.length) {
     const char = text[index]!;
-    const rest = text.slice(index);
+    const rest = text.slice(index, index + LONGEST_MARK);
     if (char === "\\") {
       const next = text[index + 1];
       if (next === "\n") { flush(); output.push({ type: "break" }); index += 2; continue; }
       if (next && PUNCTUATION.test(next)) { plain += next; index += 2; continue; }
     }
     if (char === "\n") {
-      plain = plain.replace(/ +$/, "");
+      plain = plain.replace(/(?<! ) +$/, "");
       flush();
       output.push({ type: "break" });
       index += 1;
@@ -268,7 +298,7 @@ export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = 
       const destination = close > 0 ? linkDestination(text, close + 1) : null;
       if (destination) {
         flush();
-        output.push({ type: "image", url: destination.url, alt: text.slice(index + 2, close) });
+        output.push({ type: "image", url: destination.url, alt: text.slice(index + 2, close), ...(destination.title ? { title: destination.title } : {}) });
         index = destination.end;
         continue;
       }
@@ -284,7 +314,7 @@ export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = 
       // Colour and highlight have no Markdown either: <span style="color:…">.
       const span = rest.match(/^<span\s+style\s*=\s*"([^"]*)"\s*>/i);
       if (span) {
-        const end = text.indexOf("</span>", index + span[0].length);
+        const end = findSparingly(text, "</span>", index + span[0].length);
         const style = runStyleFromCss(span[1]!);
         if (end > 0 && style) {
           flush();
@@ -296,7 +326,7 @@ export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = 
       }
       // Markdown has no underline; editors write it as <u>…</u>.
       if (rest.startsWith("<u>")) {
-        const end = text.indexOf("</u>", index + 3);
+        const end = findSparingly(text, "</u>", index + 3);
         if (end > 0) {
           flush();
           output.push(...parseMarkdownInlines(text.slice(index + 3, end), withMark(marks, "underline")));
@@ -377,8 +407,8 @@ const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^ {0,3}>/;
 const LIST_ITEM = /^( *)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
-const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
-const MEDIA = /^!\[([^\]]*)\]\((\S+?)(?:\s+"[^"]*")?\)\s*$/;
+const TABLE_DELIMITER = /^(?:\s*\|)?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const MEDIA = /^!\[([^\]]*)\]\((\S+?)(?:\s+"([^"]*)")?\)\s*$/;
 const FOOTNOTE = /^\[\^([^\]]+)\]:\s*(.*)$/;
 const SOURCE_NOTE = /^Source:\s*(.+)$/i;
 const ALERT = /^\[!(\w+)\][+-]?\s*(.*)$/;
@@ -390,9 +420,15 @@ const ALERT_TONES: Record<string, RichCalloutTone> = {
   answer: "answer",
 };
 
-function startsBlock(line: string) {
-  return FENCE.test(line) || /^ {0,3}\$\$/.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line)
-    || FOOTNOTE.test(line) || MEDIA.test(line) || /^\s*([-*+]|1[.)])\s+\S/.test(line);
+/** A heading or a fence is a short line; these two patterns are slow on a very long one. */
+const headingIn = (line: string) => (line.length > 4_000 ? null : line.match(HEADING));
+const fenceIn = (line: string) => (line.length > 4_000 ? null : line.match(FENCE));
+/** Quotes and lists inside each other, past anything a person writes. */
+const DEEPEST_BLOCK = 40;
+
+function startsBlock(line: string): boolean {
+  return Boolean(fenceIn(line)) || /^ {0,3}\$\$/.test(line) || Boolean(headingIn(line)) || RULE.test(line) || QUOTE.test(line)
+    || FOOTNOTE.test(line) || MEDIA.test(line) || EMBED.test(line) || /^\s*([-*+]|1[.)])\s+\S/.test(line);
 }
 
 function unindent(line: string, columns: number) {
@@ -478,15 +514,15 @@ function parseListItems(lines: string[], start: number) {
   return { ordered, start: ordered ? Number.parseInt(first[2]!, 10) : undefined, items, end: line };
 }
 
-function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
+function parseBlockDrafts(lines: string[], depth = 0): RichBlockDraft[] {
   const blocks: RichBlockDraft[] = [];
   let line = 0;
-  const nested = (source: string[]) => parseBlockDrafts(source);
+  const nested = (source: string[]) => parseBlockDrafts(source, depth + 1);
   while (line < lines.length) {
     const current = lines[line]!;
     if (!current.trim()) { line += 1; continue; }
 
-    const fence = current.match(FENCE);
+    const fence = fenceIn(current);
     if (fence) {
       const start = line++;
       const marker = fence[1]!;
@@ -494,6 +530,13 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
       const complete = line < lines.length;
       if (complete) line += 1;
       blocks.push({ type: "code_block", raw: lines.slice(start, line).join("\n"), complete, ...(fence[2] ? { language: fence[2] } : {}), ...(fence[3]?.trim() ? { info: fence[3].trim().slice(0, 300) } : {}), code: lines.slice(start + 1, complete ? line - 1 : line).join("\n") });
+      continue;
+    }
+
+    const embedded = current.match(EMBED);
+    if (embedded) {
+      line += 1;
+      blocks.push({ type: "embed", raw: current, embedId: embedded[1]!, ...(embedded[2] ? { workId: embedded[2] } : {}) });
       continue;
     }
 
@@ -510,11 +553,11 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
       const complete = line < lines.length;
       if (complete) line += 1;
       const raw = lines.slice(start, line).join("\n");
-      blocks.push({ type: "math_block", raw, complete, math: raw.trim().replace(/^\$\$\s*/, "").replace(/\s*\$\$$/, "").trim() });
+      blocks.push({ type: "math_block", raw, complete, math: raw.trim().replace(/^\$\$\s*/, "").replace(/\$\$$/, "").trim() });
       continue;
     }
 
-    const heading = current.match(HEADING);
+    const heading = headingIn(current);
     if (heading) {
       blocks.push({ type: "heading", raw: current, level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, content: parseMarkdownInlines(heading[2] ?? "") });
       line += 1;
@@ -527,7 +570,7 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
       continue;
     }
 
-    if (QUOTE.test(current)) {
+    if (depth < DEEPEST_BLOCK && QUOTE.test(current)) {
       const start = line;
       const inner: string[] = [];
       while (line < lines.length && QUOTE.test(lines[line]!)) {
@@ -548,7 +591,7 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
 
     const media = current.match(MEDIA);
     if (media) {
-      blocks.push({ type: "media", raw: current, alt: media[1]!, url: media[2]! });
+      blocks.push({ type: "media", raw: current, alt: media[1]!, url: media[2]!, ...(media[3] ? { title: media[3] } : {}) });
       line += 1;
       continue;
     }
@@ -567,7 +610,7 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
       continue;
     }
 
-    if (LIST_ITEM.test(current) && (current.match(LIST_ITEM)![3] !== undefined || line + 1 >= lines.length || !lines[line + 1]!.trim())) {
+    if (depth < DEEPEST_BLOCK && LIST_ITEM.test(current) && (current.match(LIST_ITEM)![3] !== undefined || line + 1 >= lines.length || !lines[line + 1]!.trim())) {
       const start = line;
       const parsed = parseListItems(lines, line);
       line = parsed.end;
@@ -634,7 +677,7 @@ function parsePart(source: string, index = 0): RichBlock[] {
 }
 
 export function parseSpectraRichContent(source: string): SpectraRichContentAst {
-  const blocks = parsePart(source);
+  const blocks = sparingly(source, () => parsePart(source));
   return { version: SPECTRA_RICH_CONTENT_VERSION, source, blocks, complete: blocks.every((block) => block.complete) };
 }
 

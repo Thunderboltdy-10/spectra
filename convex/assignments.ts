@@ -372,7 +372,7 @@ export const open = mutation({
       ...(frozen.nativeFormat ? { nativeFormat: frozen.nativeFormat } : {}),
       ...(frozen.contextSummary ? { contextSummary: frozen.contextSummary } : {}),
       source: "artifact",
-    });
+    }, template._id);
     if (existing) await ctx.db.patch(existing._id, { copyArtifactId: created.artifactId, updatedAt: now });
     else
       await ctx.db.insert("handIns", {

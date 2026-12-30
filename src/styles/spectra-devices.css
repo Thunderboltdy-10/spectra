@@ -185,6 +185,34 @@
 }
 
 @media (max-width: 640px) {
+  /* Its name keeps its line; which one it is and how it goes stand under it. */
+  .device-card-head {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    row-gap: 6px;
+  }
+
+  .device-card-name {
+    grid-column: 2 / 4;
+  }
+
+  .device-card-head > button {
+    grid-area: 1 / 4;
+  }
+
+  .device-card-here {
+    grid-area: 2 / 2;
+  }
+
+  .device-card-state {
+    grid-area: 2 / 3;
+    margin-left: 0;
+  }
+
+  .device-card-state:nth-child(3) {
+    grid-column: 2 / 4;
+  }
+
   .device-card-foot {
     flex-wrap: wrap;
   }

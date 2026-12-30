@@ -115,7 +115,29 @@ function upsertOpenObject(objects: SpectraOpenObject[], object: SpectraOpenObjec
   ];
 }
 
-export const useSpectraContextStore = create<SpectraContextState>()(persist((set, get) => ({
+/** The same words again: rows and maps here are flat, so one look inside each is enough. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false;
+  const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => key in right && sameValue(left[key], right[key]));
+}
+
+/**
+ * What a write really changes. Lists are checked against the store each time
+ * they load, and mostly say what is here already: those keep their identity, so
+ * nothing on screen draws again and nothing is saved again.
+ */
+function changed(state: SpectraContextState, next: Partial<SpectraContextState>): Partial<SpectraContextState> | SpectraContextState {
+  if (next === state) return state;
+  const kept = Object.entries(next).filter(([key, value]) => key !== "revision" && !sameValue(state[key as keyof SpectraContextState], value));
+  return kept.length ? { ...Object.fromEntries(kept), revision: state.revision + 1 } : state;
+}
+
+export const useSpectraContextStore = create<SpectraContextState>()(persist((write, get) => {
+  const set = (next: (state: SpectraContextState) => Partial<SpectraContextState>) => write((state) => changed(state, next(state)));
+  return {
   continuation: null,
   visible: [],
   activeWorkspace: null,
@@ -127,12 +149,11 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
   tileSizes: {},
   tilesIsolated: false,
   revision: 1,
-  setContinuation: (continuation) => set((state) => ({ continuation, revision: state.revision + 1 })),
-  setActiveWorkspace: (activeWorkspace) => set((state) => ({ activeWorkspace, globalScope: !activeWorkspace, revision: state.revision + 1 })),
-  setGlobalScope: (globalScope) => set((state) => ({ globalScope, activeWorkspace: globalScope ? null : state.activeWorkspace, revision: state.revision + 1 })),
-  setVisible: (visible) => set((state) => ({
+  setContinuation: (continuation) => set(() => ({ continuation })),
+  setActiveWorkspace: (activeWorkspace) => set(() => ({ activeWorkspace, globalScope: !activeWorkspace })),
+  setGlobalScope: (globalScope) => set((state) => ({ globalScope, activeWorkspace: globalScope ? null : state.activeWorkspace })),
+  setVisible: (visible) => set(() => ({
     visible: dedupe(visible.map((row) => ({ ...row, source: "visible" as const }))),
-    revision: state.revision + 1,
   })),
   reconcile: (available, options) => set((state) => {
     const byKey = new Map(available.map((row) => [`${row.type}:${row.id}`, row]));
@@ -172,7 +193,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       tileArtifactIds,
       tileSizes: Object.fromEntries(Object.entries(state.tileSizes).filter(([id]) => openTileIds.has(id))),
       tilesIsolated: tileArtifactIds.length ? state.tilesIsolated : false,
-      revision: state.revision + 1,
     };
   }),
   setObjectAvailability: (type, id, available) => set((state) => {
@@ -184,7 +204,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       return {
         visible: update(state.visible),
         openObjects: state.openObjects.map((row) => row.type === type && row.id === id ? { ...row, label: available.label ?? row.label, workspaceId: available.workspaceId ?? row.workspaceId } : row),
-        revision: state.revision + 1,
       };
     }
     const key = `${type}:${id}`;
@@ -198,7 +217,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       tileArtifactIds: nextTiles,
       tileSizes: type === "artifact" ? Object.fromEntries(Object.entries(state.tileSizes).filter(([artifactId]) => artifactId !== id)) : state.tileSizes,
       tilesIsolated: nextTiles.length ? state.tilesIsolated : false,
-      revision: state.revision + 1,
     };
   }),
   openObject: (object) => set((state) => {
@@ -213,16 +231,15 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       tileArtifactIds: movesOutOfTiles ? state.tileArtifactIds.filter((id) => id !== object.id) : state.tileArtifactIds,
       tileSizes: movesOutOfTiles ? Object.fromEntries(Object.entries(state.tileSizes).filter(([id]) => id !== object.id)) : state.tileSizes,
       tilesIsolated: movesOutOfTiles && state.tileArtifactIds.length === 1 ? false : state.tilesIsolated,
-      revision: state.revision + 1,
     };
   }),
   focusObject: (type, id) => {
     const key = `${type}:${id}`;
     if (!get().openObjects.some((row) => spectraObjectKey(row) === key)) return false;
-    set((state) => ({ activeOpenObjectKey: key, revision: state.revision + 1 }));
+    set(() => ({ activeOpenObjectKey: key }));
     return true;
   },
-  deactivateObject: () => set((state) => ({ activeOpenObjectKey: null, revision: state.revision + 1 })),
+  deactivateObject: () => set(() => ({ activeOpenObjectKey: null })),
   closeObject: (type, id) => set((state) => {
     const key = `${type}:${id}`;
     const nextOpen = state.openObjects.filter((row) => spectraObjectKey(row) !== key);
@@ -234,7 +251,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       tileArtifactIds: nextTiles,
       tileSizes: type === "artifact" ? Object.fromEntries(Object.entries(state.tileSizes).filter(([artifactId]) => artifactId !== id)) : state.tileSizes,
       tilesIsolated: nextTiles.length ? state.tilesIsolated : false,
-      revision: state.revision + 1,
     };
   }),
   closePresentation: (presentation) => set((state) => {
@@ -244,7 +260,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       openObjects: nextOpen,
       activeOpenObjectKey: state.activeOpenObjectKey && closing.has(state.activeOpenObjectKey) ? (nextOpen.at(-1) ? spectraObjectKey(nextOpen.at(-1)!) : null) : state.activeOpenObjectKey,
       ...(presentation === "tile" ? { tileArtifactIds: [], tileSizes: {}, tilesIsolated: false } : {}),
-      revision: state.revision + 1,
     };
   }),
   setTileObjects: (objects) => set((state) => {
@@ -259,7 +274,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       tileArtifactIds: ids,
       tileSizes: Object.fromEntries(Object.entries(state.tileSizes).filter(([id]) => idSet.has(id))),
       tilesIsolated: ids.length > 0,
-      revision: state.revision + 1,
     };
   }),
   addTileObject: (object) => set((state) => {
@@ -269,7 +283,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       openObjects: upsertOpenObject(state.openObjects, tile),
       activeOpenObjectKey: spectraObjectKey(tile),
       tileArtifactIds: [...state.tileArtifactIds, object.id],
-      revision: state.revision + 1,
     };
   }),
   removeTileObject: (artifactId) => set((state) => {
@@ -282,7 +295,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
       tileArtifactIds: nextTiles,
       tileSizes: Object.fromEntries(Object.entries(state.tileSizes).filter(([id]) => id !== artifactId)),
       tilesIsolated: nextTiles.length ? state.tilesIsolated : false,
-      revision: state.revision + 1,
     };
   }),
   clearTiles: () => set((state) => ({
@@ -291,30 +303,29 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
     tileArtifactIds: [],
     tileSizes: {},
     tilesIsolated: false,
-    revision: state.revision + 1,
   })),
-  setTilesIsolated: (tilesIsolated) => set((state) => ({ tilesIsolated: state.tileArtifactIds.length ? tilesIsolated : false, revision: state.revision + 1 })),
+  setTilesIsolated: (tilesIsolated) => set((state) => ({ tilesIsolated: state.tileArtifactIds.length ? tilesIsolated : false })),
   moveTileBefore: (artifactId, targetArtifactId) => set((state) => {
     if (artifactId === targetArtifactId || !state.tileArtifactIds.includes(artifactId) || !state.tileArtifactIds.includes(targetArtifactId)) return state;
     const next = state.tileArtifactIds.filter((id) => id !== artifactId);
     next.splice(next.indexOf(targetArtifactId), 0, artifactId);
-    return { tileArtifactIds: next, revision: state.revision + 1 };
+    return { tileArtifactIds: next };
   }),
   cycleTileSize: (artifactId) => set((state) => {
     if (!state.tileArtifactIds.includes(artifactId)) return state;
     const current = state.tileSizes[artifactId] ?? "normal";
     const next = current === "normal" ? "wide" : current === "wide" ? "tall" : "normal";
-    return { tileSizes: { ...state.tileSizes, [artifactId]: next }, revision: state.revision + 1 };
+    return { tileSizes: { ...state.tileSizes, [artifactId]: next } };
   }),
   setArtifactDirty: (artifactId, dirty) => set((state) => {
     const present = state.dirtyArtifactIds.includes(artifactId);
     if (present === dirty) return state;
     return {
       dirtyArtifactIds: dirty ? [...state.dirtyArtifactIds, artifactId] : state.dirtyArtifactIds.filter((id) => id !== artifactId),
-      revision: state.revision + 1,
     };
   }),
-}), {
+};
+}, {
   name: "spectra.context.v2",
   storage: createJSONStorage(() => localStorage),
   partialize: (state) => ({ continuation: state.continuation, activeWorkspace: state.activeWorkspace, globalScope: state.globalScope, openObjects: state.openObjects, activeOpenObjectKey: state.activeOpenObjectKey, tileArtifactIds: state.tileArtifactIds, tileSizes: state.tileSizes, tilesIsolated: state.tilesIsolated, revision: state.revision }),

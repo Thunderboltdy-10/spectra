@@ -1,7 +1,7 @@
 import { plainFigure } from "./figure";
 
 /** A figure as a picture, with the size it has on the page. */
-export type FigurePicture = { bytes: Uint8Array; shownWidth: number; shownHeight: number };
+export type FigurePicture = { bytes: Uint8Array; shownWidth: number; shownHeight: number; /** The drawing itself, where the program it goes to can show it. */ svg?: string };
 
 /** Pixels for each unit of the drawing: sharp in print at the width of a page. */
 export const FIGURE_SHARPNESS = 3;

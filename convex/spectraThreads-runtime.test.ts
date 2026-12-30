@@ -43,30 +43,46 @@ describe("a conversation's runtime", () => {
     const t = setupTest();
     const { threadId } = await seedThread(t);
     const owner = t.withIdentity(identity);
-    expect((await owner.query(api.spectraThreads.liveName, { threadId }))?.runtime).toBeUndefined();
+    const models = async () => (await owner.query(api.spectraThreads.liveName, { threadId }))?.models;
+    const set = (patch: Record<string, string | null | boolean>) => owner.mutation(api.spectraThreads.setModels, { threadId, ...patch });
+    expect(await models()).toEqual({});
 
-    await owner.mutation(api.spectraThreads.setRuntime, { threadId, provider: "spectra", onlyIfUnset: true });
+    await set({ main: "spectra", onlyIfUnset: true });
     // A later default never moves it.
-    await owner.mutation(api.spectraThreads.setRuntime, { threadId, provider: "codex", onlyIfUnset: true });
-    expect((await owner.query(api.spectraThreads.getSummary, { threadId })).runtime).toEqual({ provider: "spectra" });
+    await set({ main: "codex", onlyIfUnset: true });
+    expect((await owner.query(api.spectraThreads.getSummary, { threadId })).models).toEqual({ main: "spectra" });
 
-    await owner.mutation(api.spectraThreads.setRuntime, { threadId, provider: "claude", model: "opus" });
-    expect((await owner.query(api.spectraThreads.liveName, { threadId }))?.runtime).toEqual({ provider: "claude", model: "opus" });
-    await owner.mutation(api.spectraThreads.setRuntime, { threadId, provider: "spectra", model: "ignored" });
-    expect((await owner.query(api.spectraThreads.liveName, { threadId }))?.runtime).toEqual({ provider: "spectra" });
+    await set({ main: "claude:opus@high", helpers: "same", simple: "codex:luna" });
+    expect(await models()).toEqual({ main: "claude:opus@high", helpers: "same", simple: "codex:luna" });
+    // Null goes back to what Settings says; what isn't named stays.
+    await set({ helpers: null });
+    expect(await models()).toEqual({ main: "claude:opus@high", simple: "codex:luna" });
+    await expect(set({ main: "llama" })).rejects.toThrow(/MODEL_UNKNOWN/);
+    await expect(set({ main: "same" })).rejects.toThrow(/MODEL_UNKNOWN/);
+  });
+
+  it("is read from a row of the time before models, and written anew over it", async () => {
+    const t = setupTest();
+    const { threadId } = await seedThread(t);
+    const owner = t.withIdentity(identity);
+    await t.run((ctx) => ctx.db.patch(threadId, { runtime: { provider: "claude", model: "opus" } }));
+    expect((await owner.query(api.spectraThreads.liveName, { threadId }))?.models).toEqual({ main: "claude:opus" });
+    await owner.mutation(api.spectraThreads.setModels, { threadId, simple: "spectra" });
+    expect(await t.run((ctx) => ctx.db.get(threadId))).toMatchObject({ models: { main: "claude:opus", simple: "spectra" } });
+    expect((await t.run((ctx) => ctx.db.get(threadId)))?.runtime).toBeUndefined();
   });
 
   it("is not anyone else's to change", async () => {
     const t = setupTest();
     const { threadId } = await seedThread(t);
     const stranger = t.withIdentity({ subject: "someone-else", email: "else@example.test", emailVerified: true });
-    await expect(stranger.mutation(api.spectraThreads.setRuntime, { threadId, provider: "claude" })).rejects.toThrow();
+    await expect(stranger.mutation(api.spectraThreads.setModels, { threadId, main: "claude" })).rejects.toThrow();
   });
 
   it("tells a run which runtime wrote the last reply", async () => {
     const t = setupTest();
     const { threadId } = await seedThread(t);
-    const history = await t.withIdentity(identity).query(api.spectraThreads.agentHistory, { threadId, limit: 80 });
+    const history = await t.withIdentity(identity).query(api.threadHistory.read, { threadId });
     expect(history.messages.at(-1)).toMatchObject({ role: "assistant", answeredWith: "spectra" });
   });
 });

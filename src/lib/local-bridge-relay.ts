@@ -41,7 +41,7 @@ export async function localBridgeRelay(accountId?: string, timeoutMs = 2_500) {
         const owner = await convexQuery<{ deviceId: string }, string | null>("bridge:localRelayAccount", { deviceId: identity.deviceId });
         if (!owner || owner !== identity.accountId) throw unavailable();
         if (accountId !== undefined && accountId !== owner) throw otherAccount();
-        return { token, accountId: owner, query: `deviceId=${encodeURIComponent(identity.deviceId)}&generation=${encodeURIComponent(identity.generation)}` };
+        return { token, accountId: owner, deviceId: identity.deviceId, query: `deviceId=${encodeURIComponent(identity.deviceId)}&generation=${encodeURIComponent(identity.generation)}` };
       })(),
       new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(notRunning()); }, timeoutMs); }),
     ]);

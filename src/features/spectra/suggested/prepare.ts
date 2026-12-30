@@ -7,8 +7,8 @@ import type { HarnessMessage } from "../ai/harness/types";
 
 /*
  * Working ahead on a work (docs/product/WORK.md, "What Spectra prepares"):
- * once a day, in one call at low effort, Spectra reads the artifact a work
- * goes on in and suggests a few changes. They wait in it, and nothing is
+ * once something in it changed, in one call at low effort, Spectra reads the
+ * artifact a work goes on in and suggests a few changes. They wait in it, and nothing is
  * changed. This module is what is asked and how the answer is read; the
  * server part is prepare-server.ts.
  */

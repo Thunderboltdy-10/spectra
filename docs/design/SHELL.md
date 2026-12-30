@@ -193,13 +193,14 @@ page's title opens its help panel. Nothing dims the screen: what matters is lit 
   - Library;
   - Calendar (Calendar, Tasks);
   - Mail;
+  - School;
+  - Code, under School, while it is only for development (`CODE_AVAILABLE`);
   - Agents;
   - Connections (replaces Devices);
   - Profile (Passport, Your activity, Account);
   - School admin and Superadmin, for the people who have those roles.
 
-  The School page is removed: classes are Library spaces, tasks are in Calendar › Tasks, and ManageBac choices are
-  in Connections › School.
+  The person drags them into their own order. A page added later stands after the neighbour it has for everyone.
 - **Work and threads** (`components/layout/rail-work.tsx`), under the destinations:
   - **Work:** every work in progress once, last worked on first. An edit in it or a message about it moves it up;
     opening it doesn't. Pressing it opens the work with its chat beside it.
@@ -211,8 +212,11 @@ page's title opens its help panel. Nothing dims the screen: what matters is lit 
   - **Threads:** the latest that belong to no work.
   - A menu sorts by work (the default) or by date, which runs both together.
   - Pinned artifacts are in the Library's Favorites and are not repeated here.
+- **Schedules** (`schedules/schedules-rail.tsx`), at the foot over the account row: one line each, with a dot when there is
+  something new. A press opens the result over the page. Nothing is there without a schedule, or when collapsed
+  ([SCHEDULES.md](../product/SCHEDULES.md)).
 - **Bottom: one 40 px account row**, a notifications bell, Settings and feedback.
-  - The account row shows the avatar and name and opens a menu with Profile, Settings, Theme (a quick switch), Help
+  - The account row shows the avatar and name and opens a menu with Profile (also in the rail), Settings, Theme (a quick switch), Help
     and Sign out. Nothing else.
   - Notifications reach the person through the island; their history opens from the bell with an unread count.
 - **Collapsed:** at 56 px, only the icons remain. Hovering shows the label as a tooltip. The prism stays at the top
@@ -257,6 +261,7 @@ A component asks the profile what there is room for, never which assistant it is
 | Page | Stage | Side by default | Notes |
 | --- | --- | --- | --- |
 | Home | Hub | Nothing | |
+| Code | A project's chat, or its home | Its own sidebar of projects on the left, collapsible; one panel at the right for the app, files, changes and terminal | See [12-code.md](../workspace/12-code.md). |
 | Library | Cards or list | Its own sidebar on the left, collapsible | See [LIBRARY.md](LIBRARY.md). Spaces open inside it. The artifact can go fullscreen. |
 | Space | A place in the Library | As the Library | `/workspace/<id>` redirects to `/library?workspaceId=<id>` |
 | Calendar | Week or month; a day on a phone | **Plans**, collapsible | The grid opens on working hours (about 07:00), with a now line, quiet axes and type-coloured event markers |

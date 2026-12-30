@@ -3,32 +3,29 @@ import { CODE_AVAILABLE } from "../../code/projects/available";
 import type { CodeContent, CodeFile } from "../../code/model";
 
 /*
- * A code project has two homes. The Library shows what it is: what it makes,
- * its README, or the file someone chose. The Code page shows what it is made
- * of. Until this Spectra has a Code page, the code stays where it was.
+ * Where a code project is shown. The Library shows what it is: its app and its
+ * README. The Code page has them in the panel beside its chat: "app" is the
+ * app alone, "files" what it is made of. "code" is both in one editor, as it
+ * was before this Spectra had a Code page.
  */
-export type CodeHome = "library" | "code";
+export type CodeHome = "library" | "app" | "files" | "code";
 
 export const CodeHomeContext = createContext<CodeHome>(CODE_AVAILABLE ? "library" : "code");
 export const useCodeHome = () => useContext(CodeHomeContext);
 
-export type Face = { is: "made" } | { is: "file"; file: CodeFile } | { is: "folder" } | { is: "nothing" };
-
 const README = /^readme(\.(md|markdown|txt))?$/i;
 
-/** What the Library shows of a project. */
-export function faceOf(content: CodeContent): Face {
-  if (content.project) return { is: "folder" };
+const makesPage = (content: CodeContent) => (content.runtime === "browser" || content.runtime === "react") && content.visualisation.enabled !== false;
+
+/** What there is to read about a project: the file someone chose to show, or its README. */
+export function wordsOf(content: CodeContent): CodeFile | null {
   const chosen = content.shows ? content.files.find((file) => file.path === content.shows) : undefined;
-  const makes = (content.runtime === "browser" || content.runtime === "react") && content.visualisation.enabled !== false;
-  // The page it makes is shown running, also when it was chosen by name.
-  if (chosen && !(makes && chosen.id === content.entryFileId)) return { is: "file", file: chosen };
-  if (makes) return { is: "made" };
-  const readme = content.files.find((file) => README.test(file.path) && file.source.trim());
-  if (readme) return { is: "file", file: readme };
-  // Python draws its charts and prints its answers when it runs.
-  if (content.runtime === "python") return { is: "made" };
-  return { is: "nothing" };
+  // The page it makes is its app, also when it was chosen by name.
+  if (chosen && !(makesPage(content) && chosen.id === content.entryFileId)) return chosen;
+  return content.files.find((file) => README.test(file.path) && file.source.trim()) ?? null;
 }
+
+/** Whether there is something of it to start here. Python draws its charts and prints its answers when it runs. */
+export const runsHere = (content: CodeContent) => !content.project && (makesPage(content) || content.runtime === "python");
 
 export const readmeIn = (names: readonly string[]) => names.find((name) => README.test(name));

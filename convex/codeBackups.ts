@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { blobReceiptUnder, bytesReadUrl } from "./blobStore";
+import { requireFreshUpload } from "./durableStorageBindings";
 import { backupUploadAddress, forgetBackup } from "./deviceWorks";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
@@ -45,6 +46,7 @@ export const record = mutation({
     if (receipt && (await ctx.db.query("codeBackups").withIndex("by_blob_key", (q) => q.eq("blobKey", receipt.key)).first()))
       throw new Error("BACKUP_RECEIPT_USED");
     if (!receipt && !args.storageId) throw new Error("BACKUP_BYTES_MISSING");
+    if (!receipt && args.storageId) await requireFreshUpload(ctx, args.storageId);
     await ctx.db.insert("codeBackups", {
       accountId,
       artifactId: args.artifactId,
@@ -94,7 +96,7 @@ export const prune = internalMutation({
     const first = newest(rows)[0];
     if (!first) return;
     for (const row of rows.slice(0, rows.indexOf(first))) {
-      await forgetBackup(ctx, row);
+      await forgetBackup(ctx, "codeBackups", row);
       await ctx.db.delete(row._id);
     }
   },
@@ -106,7 +108,7 @@ export const drop = internalMutation({
   handler: async (ctx, args) => {
     const rows = await packsOf(ctx, args.artifactId).take(PAGE);
     for (const row of rows) {
-      await forgetBackup(ctx, row);
+      await forgetBackup(ctx, "codeBackups", row);
       await ctx.db.delete(row._id);
     }
     if (rows.length === PAGE) await ctx.scheduler.runAfter(0, internal.codeBackups.drop, args);

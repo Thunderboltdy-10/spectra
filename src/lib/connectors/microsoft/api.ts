@@ -312,6 +312,8 @@ export function graphClient(connection: MicrosoftConnection) {
 
   async function request<T>(method: Method, path: string, json?: unknown, options: RequestOptions = {}): Promise<T> {
     const url = path.startsWith("https://") ? path : `${GRAPH}${path}`;
+    // The person's token goes along, so a kept "next page" address is only followed to Microsoft.
+    if (new URL(url).origin !== new URL(GRAPH).origin) throw new Error("MICROSOFT_ADDRESS_REFUSED");
     for (let attempt = 0; ; attempt += 1) {
       await pace.turn(connection._id);
       const token = await accessToken();

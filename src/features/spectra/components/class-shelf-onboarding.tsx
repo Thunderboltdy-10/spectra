@@ -18,6 +18,7 @@ import {
   type ClassShelfCandidate,
   type ClassShelfLoadState,
 } from "./class-shelf-picker";
+import { classIdentity } from "../../../../shared/class-identity";
 import { requestSpectra } from "../data/request";
 import { toast } from "@/components/ui/toast";
 
@@ -88,7 +89,8 @@ export function ClassShelfChoice({
   selectionConfirmed = false,
 }: {
   active: boolean;
-  onCompleted: (choice: ClassShelfAnswer) => void | Promise<void>;
+  /** `names`: the chosen classes, as their spaces are called. */
+  onCompleted: (choice: ClassShelfAnswer, names: string[]) => void | Promise<void>;
   onSubmitting?: (submitting: boolean) => void;
   /** Setup saves the answer and its next step together. */
   saveChoice?: boolean;
@@ -207,7 +209,7 @@ export function ClassShelfChoice({
       if (saveChoice) update("integrations", choice);
       // The first choice starts the account's first sync by itself (school-login-sync.tsx): asked for here too, everything was read twice.
       if (selectionConfirmed && !unchanged && status === "chosen" && recordIds.length > 0) syncInBackground();
-      await onCompleted(choice);
+      await onCompleted(choice, classes.filter((entry) => recordIds.includes(entry.recordId)).map((entry) => classIdentity({ providerClassId: entry.recordId, title: entry.title }).name));
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       setSubmitError(

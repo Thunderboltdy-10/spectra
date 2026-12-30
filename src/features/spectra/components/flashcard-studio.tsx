@@ -2,6 +2,7 @@
 
 import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
+import { exportNow } from "../files/export-now";
 import { useMissingAssets } from "./use-missing-assets";
 import { currentTimeMs, shuffleInPlace, uniqueToken } from "@/lib/unique-token";
 import {
@@ -44,6 +45,7 @@ import {
 } from "react";
 import { LifeForm, LifeVerdict } from "@/components/ui/life-moments";
 import { recentCause, verdictAt } from "../life/use-life";
+import { useLocalOnlyCollaboration } from "../collaboration/local-only";
 import {
   abortArtifactImportUpload,
   beginArtifactImportOriginal,
@@ -67,7 +69,9 @@ import { spectraBus } from "../events";
 import { CARD_NOUNS, itemForRegion, itemInPassage, plainOfMarkup, type WorkRegion } from "../anchors/locate";
 import { regionElement, useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
 import { deckCards } from "./artifact-studio";
-import { plainTextFromStored } from "../rich-content";
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
+import { isStoredHtml, nameFromStored, plainTextFromStored } from "../rich-content";
+import { useTextWithOwnEmbeds } from "./use-copied-embeds";
 import { SpectraStoredText } from "./spectra-rich-content";
 import {
   arrayOfRecords,
@@ -385,7 +389,7 @@ export function FlashcardStudio({
     const query = deckSearch.trim().toLocaleLowerCase();
     if (
       query &&
-      !`${card.front} ${card.back} ${card.hint ?? ""} ${card.explanation ?? ""} ${card.section ?? ""} ${(card.tags ?? []).join(" ")}`
+      !`${[card.front, card.back, card.hint, card.explanation].map(plainOfMarkup).join(" ")} ${card.section ?? ""} ${(card.tags ?? []).join(" ")}`
         .toLocaleLowerCase()
         .includes(query)
     )
@@ -472,8 +476,7 @@ export function FlashcardStudio({
         direction: item.direction,
         band,
         prompt:
-          (item.direction === "reverse" ? card?.back : card?.front)?.trim() ||
-          "Untitled card",
+          nameFromStored((item.direction === "reverse" ? card?.back : card?.front) ?? "", "Untitled card"),
         dueLabel:
           band === "changed"
             ? "Answer changed"
@@ -629,6 +632,8 @@ export function FlashcardStudio({
     return spectraBus.handle("deck.study", beginFromInspector);
   }, [artifactId]);
 
+  // While it is being written the server has nothing of it yet: that is no error.
+  const localOnly = useLocalOnlyCollaboration();
   useEffect(() => {
     let active = true;
     void getArtifactAssets(artifactId)
@@ -636,7 +641,7 @@ export function FlashcardStudio({
         if (active) setDeckAssets(result.assets);
       })
       .catch((error) => {
-        if (!active) return;
+        if (!active || localOnly) return;
         setDeckMediaError(
           error instanceof Error
             ? error.message
@@ -646,7 +651,7 @@ export function FlashcardStudio({
     return () => {
       active = false;
     };
-  }, [artifactId]);
+  }, [artifactId, localOnly]);
 
   // The deck as it is now. An upload or import finishes after an await, when
   // the render that started it holds stale cards; building on those would
@@ -659,6 +664,11 @@ export function FlashcardStudio({
     () => getArtifactAssets(artifactId).then((result) => setDeckAssets(result.assets)),
   );
 
+  const withOwnEmbeds = useTextWithOwnEmbeds(artifactId);
+  const latestCardsRef = useRef(cards);
+  latestCardsRef.current = cards;
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
   function commit(nextCards: DeckCard[]) {
     const latestContent = latestDeckRef.current.content;
     latestDeckRef.current = { content: latestContent, cards: nextCards };
@@ -1571,7 +1581,8 @@ export function FlashcardStudio({
   }
 
   function exportDeck(format: "csv" | "tsv") {
-    const delimiter = format === "csv" ? "," : "\t";
+    if (format === "csv") return void exportNow({ artifactId, title: "", kind: "flashcard_deck" }, "csv");
+    const delimiter = "\t";
     const escape = (value: string) => {
       const normalized = value.replaceAll("\0", "");
       return normalized.includes(delimiter) || /["\r\n]/.test(normalized)
@@ -1598,10 +1609,10 @@ export function FlashcardStudio({
       ],
       ...cards.map((card) => [
         card.variant ?? "basic",
-        card.front,
-        card.back,
+        wordsWithoutEmbeds(card.front),
+        wordsWithoutEmbeds(card.back),
         card.hint ?? "",
-        card.explanation ?? "",
+        wordsWithoutEmbeds(card.explanation ?? ""),
         (card.acceptedAlternatives ?? []).join(";"),
         card.section ?? "",
         (card.tags ?? []).join(";"),
@@ -1615,10 +1626,8 @@ export function FlashcardStudio({
       ]),
     ];
     downloadDocumentText(
-      `spectra-flashcards.${format}`,
-      format === "csv"
-        ? "text/csv;charset=utf-8"
-        : "text/tab-separated-values;charset=utf-8",
+      "spectra-flashcards.tsv",
+      "text/tab-separated-values;charset=utf-8",
       `\uFEFF${rows.map((row) => row.map(escape).join(delimiter)).join("\r\n")}`,
     );
   }
@@ -2027,7 +2036,7 @@ export function FlashcardStudio({
       tab: "Export",
       priority: "secondary",
       keepLabel: true,
-      onSelect: () => window.print(),
+      onSelect: () => void exportNow({ artifactId, title: "", kind: "flashcard_deck" }, "print"),
     },
   ]);
 
@@ -2101,7 +2110,7 @@ export function FlashcardStudio({
               onChange={setActiveCardId}
               items={cards.map((card) => ({
                 value: card.id,
-                label: plainTextFromStored(card.front) || "Untitled card",
+                label: nameFromStored(card.front, "Untitled card"),
               }))}
             />
           )
@@ -2153,8 +2162,10 @@ export function FlashcardStudio({
               {cardConfidence[activeCard.confidence ?? "unknown"].label}
             </strong>
           </div>
-          <button
-            type="button"
+          {/* Not a button itself: an artifact embedded on the card has its own. */}
+          <div
+            role="button"
+            tabIndex={0}
             className="spectra-deck-viewer-card"
             data-revealed={previewRevealed || undefined}
             data-density={
@@ -2164,7 +2175,14 @@ export function FlashcardStudio({
                   ? "compact"
                   : undefined
             }
-            onClick={() => setPreviewRevealed((revealed) => !revealed)}
+            onClick={(event) => {
+              if (!(event.target as Element).closest("[data-spectra-reference]")) setPreviewRevealed((revealed) => !revealed);
+            }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+              event.preventDefault();
+              setPreviewRevealed((revealed) => !revealed);
+            }}
           >
             <span>{previewRevealed ? "Answer" : "Prompt"}</span>
             <SpectraStoredText
@@ -2172,12 +2190,12 @@ export function FlashcardStudio({
               className="spectra-deck-viewer-copy"
             />
             {previewRevealed && activeCard.explanation ? (
-              <small>{activeCard.explanation}</small>
+              <SpectraStoredText className="spectra-deck-viewer-note" value={activeCard.explanation} />
             ) : !previewRevealed && activeCard.hint ? (
               <small>{activeCard.hint}</small>
             ) : null}
             <em>{previewRevealed ? "Show prompt" : "Reveal answer"}</em>
-          </button>
+          </div>
         </section>
       ) : null}
       {activeView === "progress" ? (
@@ -2335,9 +2353,9 @@ export function FlashcardStudio({
           onToggleCollapsed={() => setRailCollapsed((open) => !open)}
           items={filteredCards.map((card) => ({
             id: card.id,
-            title: plainTextFromStored(card.front) || "Untitled card",
+            title: nameFromStored(card.front, "Untitled card"),
             // The answer under the prompt: a rail of cards reads as the deck.
-            subtitle: plainTextFromStored(card.back).slice(0, 120) || undefined,
+            subtitle: nameFromStored(card.back, "").slice(0, 120) || undefined,
             active: card.id === activeCard?.id,
             preview: <CardThumbnail card={card} />,
           }))}
@@ -2406,18 +2424,18 @@ export function FlashcardStudio({
             onDetailsOpenChange={setAdvancedOpen}
             detailsAiPath={advancedAiPath}
             onChange={(patch) => updateCard(activeCard.id, patch)}
-            onDuplicate={() => {
+            onDuplicate={() => void withOwnEmbeds(activeCard).then((own) => {
               const copy: DeckCard = {
-                ...activeCard,
+                ...own,
                 id: id("card"),
-                front: `${activeCard.front}${activeCard.front ? " (copy)" : ""}`,
+                front: isStoredHtml(own.front) ? own.front.replace(/<\/p>/i, " (copy)</p>") : `${own.front}${own.front ? " (copy)" : ""}`,
                 review: undefined,
               };
-              const next = [...cards];
-              next.splice(activeCardIndex + 1, 0, copy);
-              commit(next);
+              const next = [...latestCardsRef.current];
+              next.splice(next.findIndex((card) => card.id === activeCard.id) + 1, 0, copy);
+              commitRef.current(next);
               setActiveCardId(copy.id);
-            }}
+            })}
             onRemove={() => {
               const next = cards.filter((card) => card.id !== activeCard.id);
               const replacement = next.length
@@ -2735,10 +2753,10 @@ export function FlashcardStudio({
                       ) : null}
                       {activeStudyCard.variant === "cloze" &&
                       activeStudyCard.back.trim() ? (
-                        <small>{activeStudyCard.back}</small>
+                        <SpectraStoredText className="spectra-deck-study-why" value={activeStudyCard.back} />
                       ) : null}
                       {activeStudyCard.explanation ? (
-                        <small>{activeStudyCard.explanation}</small>
+                        <SpectraStoredText className="spectra-deck-study-why" value={activeStudyCard.explanation} />
                       ) : null}
                       <div className="spectra-deck-study-note">
                         <label htmlFor="spectra-study-note">

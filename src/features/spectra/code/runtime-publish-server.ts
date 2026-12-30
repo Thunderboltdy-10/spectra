@@ -15,14 +15,7 @@ import {
   type PublishedCodeAsset,
   type PublishedCodeBuildProjection,
 } from "@/features/spectra/code/published-build";
-import {
-  compileReactArtifact,
-  ReactArtifactBuildError,
-} from "@/features/spectra/code/react-build-server";
-import {
-  BrowserArtifactBuildError,
-  compileBrowserArtifact,
-} from "@/features/spectra/code/browser-build-server";
+import { versionsOf, type ProgramBuild, type ProgramResult } from "@/features/spectra/code/program-build";
 import { SPECTRA_EMBED_SDK_VERSION } from "@/features/spectra/embed/sandbox-protocol";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 
@@ -31,7 +24,8 @@ import { convexMutation, convexQuery } from "@/lib/convex-server";
  * Publish button) and Spectra AI's publish_code command. Both run as the
  * signed-in user, so the same capability checks apply: modify access to an
  * active Code work. A publish of unchanged source reuses the current build,
- * which makes a retried publish safe.
+ * which makes a retried publish safe. The program itself is built on the
+ * person's device (build-on-device.ts); `build` brings it here.
  */
 
 type ArtifactProjection = {
@@ -69,36 +63,6 @@ function sourceBytes(files: readonly CodeFile[]) {
     (total, file) => total + Buffer.byteLength(file.source, "utf8"),
     0,
   );
-}
-
-function compiledFiles(js: string, css: string): CodeFile[] {
-  return [
-    {
-      id: "spectra-build-document",
-      path: "index.html",
-      language: "html",
-      source: '<main id="root"></main>',
-      generated: true,
-    },
-    ...(css
-      ? [
-          {
-            id: "spectra-build-styles",
-            path: "styles.css",
-            language: "css",
-            source: css,
-            generated: true,
-          },
-        ]
-      : []),
-    {
-      id: "spectra-build-script",
-      path: "bundle.js",
-      language: "javascript",
-      source: js,
-      generated: true,
-    },
-  ];
 }
 
 async function preparePublishedAssets(
@@ -159,6 +123,11 @@ async function preparePublishedAssets(
   return assets;
 }
 
+async function saveLive(artifactId: string) {
+  const { readLiveArtifactValue } = await import("../ai/yjs-artifact-operation");
+  await readLiveArtifactValue({ artifactId, save: true, timeoutMs: 5_000 }).catch(() => null);
+}
+
 async function getArtifact(artifactId: string) {
   const artifact = await convexQuery<
     { artifactId: string },
@@ -213,14 +182,15 @@ export async function unpublishRuntime(artifactId: string) {
   );
 }
 
-/** Build and publish the work's current source. `expectedSourceHash` is the
- * source the caller saw; a publish never ships source the caller did not. */
+/** Publish the work's current source. `expectedSourceHash` is the source the
+ * caller saw, and `build` gives the program made from it; a publish never
+ * ships source the caller did not see. */
 export async function publishRuntime(
   artifactId: string,
   expectedSourceHash: string,
+  build: (content: CodeContent) => Promise<ProgramResult>,
 ): Promise<RuntimePublishResult> {
-    const initialArtifact = await getArtifact(artifactId);
-    if ((initialArtifact as { storageHome?: string }).storageHome === "device") {
+    if (((await getArtifact(artifactId)) as { storageHome?: string }).storageHome === "device") {
       return {
         ok: false,
         error: {
@@ -229,6 +199,9 @@ export async function publishRuntime(
         },
       };
     }
+    // What was just typed is in the open room first; the copy read here follows it only after a while.
+    await saveLive(artifactId);
+    const initialArtifact = await getArtifact(artifactId);
     const initialContent = normalizeCodeContent(initialArtifact.content);
     if (initialContent.runtime === "none") {
       throw new Error(
@@ -259,60 +232,19 @@ export async function publishRuntime(
       return { ok: true, build: existing, reused: true };
     }
 
-    let publishedFiles: CodeFile[] = initialContent.files;
-    let buildSourceBytes = sourceBytes(initialContent.files);
-    let outputBytes = buildSourceBytes;
-    let buildDurationMs = 0;
+    const buildSourceBytes = sourceBytes(initialContent.files);
+    let program: ProgramBuild = { files: initialContent.files, libraries: [], ms: 0 };
     let lockedDependencies = initialContent.dependencies ?? {};
-    if (initialContent.runtime === "browser") {
-      try {
-        const buildStartedAt = performance.now();
-        const compiled = await compileBrowserArtifact(
-          initialContent.files,
-          initialContent.entryFileId,
-        );
-        publishedFiles = compiled.files;
-        buildSourceBytes = compiled.sourceBytes;
-        outputBytes = compiled.outputBytes;
-        buildDurationMs = Math.max(
-          1,
-          Math.round(performance.now() - buildStartedAt),
-        );
-      } catch (error) {
-        if (error instanceof BrowserArtifactBuildError) {
-          return {
-            ok: false,
-            error: { code: "RUNTIME_BUILD_FAILED", message: error.message, issues: error.issues },
-          };
-        }
-        throw error;
+    if (initialContent.runtime !== "python") {
+      const made = await build(initialContent);
+      if (!made.ok) {
+        const { message, issues, warnings } = made;
+        return { ok: false, error: { code: "RUNTIME_BUILD_FAILED", message, issues, ...(warnings.length ? { warnings } : {}) } };
       }
+      program = made.build;
+      if (initialContent.runtime === "react") lockedDependencies = versionsOf(program.libraries);
     }
-    if (initialContent.runtime === "react") {
-      try {
-        const buildStartedAt = performance.now();
-        const compiled = await compileReactArtifact({
-          files: initialContent.files,
-          entryFileId: initialContent.entryFileId,
-        });
-        publishedFiles = compiledFiles(compiled.js, compiled.css);
-        buildSourceBytes = compiled.sourceBytes;
-        outputBytes = compiled.outputBytes;
-        lockedDependencies = compiled.lockedDependencies;
-        buildDurationMs = Math.max(
-          1,
-          Math.round(performance.now() - buildStartedAt),
-        );
-      } catch (error) {
-        if (error instanceof ReactArtifactBuildError) {
-          return {
-            ok: false,
-            error: { code: "RUNTIME_BUILD_FAILED", message: error.message, issues: error.issues, warnings: error.warnings },
-          };
-        }
-        throw error;
-      }
-    }
+    const outputBytes = sourceBytes(program.files);
 
     const checkpoint = await convexMutation<
       { artifactId: string; name: string },
@@ -368,7 +300,7 @@ export async function publishRuntime(
       assetIds: (content.assets ?? []).map((asset) => asset.assetId),
       sourceBytes: buildSourceBytes,
       outputBytes,
-      ...(buildDurationMs ? { buildDurationMs } : {}),
+      ...(program.ms ? { buildDurationMs: program.ms } : {}),
     });
     if (beginning.reused) {
       return { ok: true, build: await currentBuild(artifactId), reused: true };
@@ -394,7 +326,7 @@ export async function publishRuntime(
         networkPolicy: content.networkPolicy ?? { mode: "none" },
         parameters: content.parameters ?? [],
         assets: publishedAssets,
-        files: publishedFiles,
+        files: program.files,
         visualisation: content.visualisation,
         accessibility: content.accessibility,
         createdAt: Date.now(),

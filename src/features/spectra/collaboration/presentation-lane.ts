@@ -1,31 +1,11 @@
 /**
- * The per-actor presentation lane.
- *
- * Execution truth and presentation time are different clocks. The server
- * commits operations as fast as the model validates them; this lane is where
- * those facts become a *performance* with one visible body: frames arrive,
- * the lane decides how the body gets to each next control (a hop, a sweep, or
- * a calm fade across a scope boundary), and nothing ever renders the same
- * actor in two places at once.
- *
- * The lane is deliberately thin in the live path — awareness frames already
- * arrive serialized, and re-buffering them would detach the cursor from the
- * speculative values travelling in the same frame. Its real work is
- * *continuity*: comparing consecutive frames to classify the journey,
- * remembering the last scope, and compressing a joined-late stream into an
- * accelerated but coherent arrival.
+ * What a person sees when they open an artifact while a run is still changing
+ * it: the controls it changed before they arrived are walked once, in a
+ * sensible order, and then the live hand takes over.
  */
 
 import { useEffect, useMemo, useState } from "react";
-import {
-  canonicalPath,
-  pathSegments,
-  sameTarget,
-  type InteractionState,
-  type SemanticTarget,
-  type TargetScope,
-} from "./interaction-model";
-import type { TravelKind } from "./cursor-motion";
+import { canonicalPath, pathSegments } from "./interaction-model";
 import {
   getRunLedger,
   hasSeenOperation,
@@ -34,41 +14,7 @@ import {
   runIsLiveFor,
 } from "./run-ledger";
 
-export type FrameTravel = {
-  kind: TravelKind;
-  /** True when the target moved to another slide/sheet/file/page/tab. */
-  crossesScope: boolean;
-  /**
-   * Abstract distance between the two targets, in "semantic units" — index
-   * steps for ordered collections, A1 distance for sheets, segment hops
-   * otherwise. The renderer refines this with real pixels.
-   */
-  semanticDistance: number;
-};
-
-export type LaneFrame = {
-  state: InteractionState;
-  travel: FrameTravel;
-  /** Sequence number within this lane, monotonic per actor. */
-  sequence: number;
-};
-
-const STAY: FrameTravel = {
-  kind: "stay",
-  crossesScope: false,
-  semanticDistance: 0,
-};
-
-function sameScope(
-  left: TargetScope | undefined,
-  right: TargetScope | undefined,
-): boolean {
-  if (!left && !right) return true;
-  if (!left || !right) return false;
-  return left.kind === right.kind && left.id === right.id;
-}
-
-/** A1-style cell reference → column/row numbers, for sheet route distances. */
+/** A1-style cell reference → column/row numbers, for the order of a sheet's cells. */
 export function cellCoordinates(
   reference: string,
 ): { column: number; row: number } | null {
@@ -85,121 +31,6 @@ function numericSegment(segment: string | undefined): number | null {
   if (segment === undefined) return null;
   if (!/^\d+$/.test(segment)) return null;
   return Number(segment);
-}
-
-/**
- * Distance between two content paths, in route units. Ordered collections
- * measure in index steps (so "question 2 → question 5" reads as three steps of
- * travel); sheet cells measure in grid steps; anything else measures in
- * differing path segments. This is what lets the renderer scale travel time
- * before any pixels are known.
- */
-export function semanticPathDistance(from: string, to: string): number {
-  const a = pathSegments(from);
-  const b = pathSegments(to);
-  // Sheet cells: real grid distance.
-  const aCell =
-    a[0] === "sheets" && a[2] === "cells" ? cellCoordinates(a[3] ?? "") : null;
-  const bCell =
-    b[0] === "sheets" && b[2] === "cells" ? cellCoordinates(b[3] ?? "") : null;
-  if (aCell && bCell && a[1] === b[1]) {
-    return (
-      Math.abs(aCell.column - bCell.column) + Math.abs(aCell.row - bCell.row)
-    );
-  }
-  let shared = 0;
-  while (shared < a.length && shared < b.length && a[shared] === b[shared]) {
-    shared += 1;
-  }
-  let distance = 0;
-  for (let index = shared; index < Math.max(a.length, b.length); index += 1) {
-    const left = a[index];
-    const right = b[index];
-    const leftNumber = numericSegment(left);
-    const rightNumber = numericSegment(right);
-    if (leftNumber !== null && rightNumber !== null) {
-      distance += Math.min(12, Math.abs(leftNumber - rightNumber));
-      continue;
-    }
-    if (left === right) continue;
-    distance += left === undefined || right === undefined ? 1 : 2;
-  }
-  return distance;
-}
-
-/**
- * Classify the journey between two frames. Cross-scope moves always fade: a
- * line drawn from slide 2 to slide 5 would pretend the body passed through
- * slides it never touched.
- */
-export function classifyTravel(
-  from: SemanticTarget | null,
-  to: SemanticTarget | null,
-): FrameTravel {
-  if (!to) return STAY;
-  if (!from) {
-    // Arrival: appear at the control rather than flying in from the edge.
-    return { kind: "stay", crossesScope: false, semanticDistance: 0 };
-  }
-  if (!sameScope(from.scope, to.scope)) {
-    return {
-      kind: "fade",
-      crossesScope: true,
-      semanticDistance: semanticPathDistance(from.path, to.path),
-    };
-  }
-  if (sameTarget(from, to)) return STAY;
-  const distance = semanticPathDistance(from.path, to.path);
-  if (distance === 0) return STAY;
-  return {
-    kind: distance <= 1 ? "hop" : "journey",
-    crossesScope: false,
-    semanticDistance: distance,
-  };
-}
-
-/**
- * One visible body per actor. Consumes the actor's semantic frames and yields
- * exactly one renderable frame at a time, annotated with the journey that
- * brought it there.
- */
-export class PresentationLane {
-  private latest: LaneFrame | null = null;
-  private previousTarget: SemanticTarget | null = null;
-  private sequence = 0;
-  private listeners = new Set<() => void>();
-
-  constructor(readonly actorKey: string) {}
-
-  /** Ingest a live frame. Out-of-order arrivals are dropped. */
-  push(state: InteractionState): LaneFrame {
-    const travel = classifyTravel(this.previousTarget, state.target);
-    this.previousTarget = state.target ?? this.previousTarget;
-    this.sequence += 1;
-    this.latest = { state, travel, sequence: this.sequence };
-    this.emit();
-    return this.latest;
-  }
-
-  /** The frame the renderer should currently paint, if any. */
-  current(): LaneFrame | null {
-    return this.latest;
-  }
-
-  clear(): void {
-    this.latest = null;
-    this.previousTarget = null;
-    this.emit();
-  }
-
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  private emit(): void {
-    for (const listener of this.listeners) listener();
-  }
 }
 
 /* ------------------------------------------------------------------ *

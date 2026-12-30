@@ -22,9 +22,12 @@ import type {
 import { readInteractionState } from "./interaction-model";
 import { readPerformances } from "./performance";
 import { readyForIncoming } from "./before-incoming";
+import { isWriting, subscribeWorkDrafts } from "../hand/drafts";
+import { handOut } from "../hand/hand";
 import { committedPerformancesFor, forgetCommittedPerformance, subscribeCommittedPerformances } from "./committed-performances";
 import { currentWorkSpeed } from "./work-speed";
 import { PerformanceStage } from "./performance-stage";
+import { isSignature, ownChoice, roomHolds } from "./signature";
 import { readArtifactYjsDocument } from "./artifact-yjs-model";
 import { readNativeArtifactYjsDocument } from "../work/models/yjs/native-artifact-model";
 import { resolveDocumentRelativeSelection } from "../work/models/yjs/relative-position";
@@ -390,16 +393,24 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     () => this.publishPresence(),
     undefined,
     currentWorkSpeed,
+    (runId) => handOut(runId)?.arriving ?? false,
   );
   private readonly stopCommittedPerformances = subscribeCommittedPerformances(() => this.playCommittedPerformances());
+  private readonly stopWorkDrafts = subscribeWorkDrafts(() => this.playPerformances());
+  private playPerformances() {
+    // Under a page still being written nobody would see them.
+    if (this.destroyed || isWriting(this.artifactId)) return;
+    this.playCommittedPerformances();
+    this.performanceStage.ingest(this.awarenessEntries.flatMap((entry) => readPerformances(entry.user)));
+  }
   private playCommittedPerformances() {
-    if (this.destroyed || !this.level) return;
-    for (const performance of committedPerformancesFor(this.artifactId)) {
-      const live = readNativeArtifactYjsDocument(this.document, performance.typeKey) ?? readArtifactYjsDocument(this.document, performance.typeKey);
-      if (!live) continue;
-      this.performanceStage.ingest([performance]);
-      forgetCommittedPerformance(performance.id);
-    }
+    // What was changed after it was made waits until all of its first words are on the page.
+    if (this.destroyed || !this.level || isWriting(this.artifactId)) return;
+    const ready = committedPerformancesFor(this.artifactId).filter(
+      ({ typeKey }) => readNativeArtifactYjsDocument(this.document, typeKey) ?? readArtifactYjsDocument(this.document, typeKey),
+    );
+    this.performanceStage.ingest(ready);
+    for (const { id } of ready) forgetCommittedPerformance(id);
   }
   private presenceSignature = "[]";
   private localPresence: CollaborationPresence | null = null;
@@ -937,6 +948,11 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     for (const [clientId, record] of this.performanceStage.presence())
       if (!listed.has(clientId)) entries.push({ clientId, user: record });
     const resolvedPresence = entries.map((entry) => this.resolveRelativePresence(this.presenceFromEntry(entry)));
+    // Who is here settles who wears which colour, before anyone is drawn in it.
+    roomHolds(
+      this.clientId,
+      resolvedPresence.flatMap(({ accountId, color }) => (accountId ? [{ accountId, ...(isSignature(color) ? { chosen: color } : {}) }] : [])),
+    );
     // Awareness callbacks rebuild wrapper objects. Compare one compact
     // array signature instead of stringifying both sides for every peer.
     const signature = JSON.stringify(resolvedPresence);
@@ -1346,7 +1362,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
         },
         onAwarenessChange: ({ states }) => {
           this.awarenessEntries = states.map((entry) => ({ clientId: entry.clientId, user: entry.user }));
-          for (const entry of states) this.performanceStage.ingest(readPerformances(entry.user));
+          this.playPerformances();
           this.publishPresence();
         },
         onAuthenticationFailed: ({ reason }) => {
@@ -1566,6 +1582,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
         accountId: initial.accountId,
         name: initial.displayName,
         actorKind: "human",
+        ...(ownChoice() ? { color: ownChoice() } : {}),
       };
       this.localPresenceSignature = JSON.stringify(this.localPresence);
       provider.setAwarenessField("user", this.localPresence);
@@ -1663,9 +1680,11 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     this.recoveryCurrentRequests.clear();
     this.releaseSocket();
     this.stopCommittedPerformances();
+    this.stopWorkDrafts();
     this.performanceStage.destroy();
     this.document.off("update", this.onLocalDocumentUpdate);
     this.document.destroy();
+    roomHolds(this.clientId, []);
     this.update({ state: "closed", presence: [] });
     this.snapshots.clear();
   }
@@ -1718,6 +1737,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     const nextPresence = {
       ...(this.localPresence ?? {}),
       ...fields,
+      color: ownChoice(),
       clientId: this.clientId,
     };
     const signature = JSON.stringify(nextPresence);

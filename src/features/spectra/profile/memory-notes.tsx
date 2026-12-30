@@ -12,7 +12,7 @@ import { getSpectraMemoryTopic, type SpectraProfile } from "../data/api";
 /*
  * One of Spectra's notes, opened from the passport: when Spectra reads it,
  * the note itself to change, and Forget. Who the person is and how they like
- * to work stay with Spectra; only the notes are open here.
+ * help open the same way: the page says all of it is in view.
  */
 
 const LOADS: ReadonlyArray<{ value: MemoryLoad; label: string }> = [
@@ -48,6 +48,34 @@ function PlacePicker({ places, value, onChange }: { places: SpectraProfile["plac
       onChange={(id) => onChange(id ? [id] : [])}
       options={places.map((place) => ({ value: place.id, label: place.title }))}
     />
+  );
+}
+
+/** What is always read: who they are, or how they like help, to change as they like. */
+export function OwnFileBody({ file, label, value, change }: { file: "about" | "preferences"; label: string; value: string; change: MemoryChangeSaver }) {
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+  return (
+    <div className="passport-note-body">
+      <Textarea className="min-h-[120px] resize-y text-ui leading-6" value={draft} aria-label={label} onChange={(event) => setDraft(event.target.value)} />
+      <div className="flex min-h-9 items-center justify-between gap-3">
+        <Counter length={draft.length} cap={MEMORY_CAPS[file]} />
+        {draft.trim() !== value.trim() ? (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={saving || draft.length > MEMORY_CAPS[file]}
+            onClick={async () => {
+              setSaving(true);
+              await change({ file, rewrite: draft });
+              setSaving(false);
+            }}
+          >
+            {saving ? "Saving" : "Save"}
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

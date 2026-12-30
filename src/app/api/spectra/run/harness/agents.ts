@@ -1,8 +1,10 @@
 import { act, mutate, query } from "./io";
 import type { PassportKind } from "../../../../../../shared/passport/prompts";
-import type { ThreadRuntime } from "./environment";
+import { readChatModels } from "../../../../../../shared/models";
+import type { AgentMode } from "../../../../../../shared/agent-session";
+import type { KeptRecord } from "@/features/spectra/ai/harness/session-runtime";
 import { isPermissionCategory, type PermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
-import { SPECTRA_AGENT_ID, builtinAgent, builtinAgentsFor, classMarkerWorkspace, isBuiltinAgentId, isMarkerId, type MarkerClass } from "../../../../../../shared/agents/builtin";
+import { MARKER_AGENT_ID, SPECTRA_AGENT_ID, builtinAgent, builtinAgentsFor, classMarkerWorkspace, isBuiltinAgentId, isMarkerId, type MarkerClass } from "../../../../../../shared/agents/builtin";
 
 /*
  * The agents a conversation can be with: Spectra's own (Memory, and a Marker
@@ -129,6 +131,15 @@ function scoreOf(positive: number, negative: number) {
   return negative >= positive ? positive - 0.1 : positive;
 }
 
+/** A class's Marker is only meant when it is that much nearer than the Marker for anything, or its class is named. */
+export const CLASS_LEAD = 0.05;
+
+const namesClass = (prompt: string, candidate: AgentCandidate) => {
+  const said = new Set(prompt.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u));
+  const words = candidate.title.replace(/ marker$/, "").toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3);
+  return words.length > 0 && words.every((word) => said.has(word));
+};
+
 const isMarker = (candidate: AgentCandidate) => candidate.builtin && isMarkerId(candidate.id);
 
 export async function routeRequest(
@@ -154,8 +165,16 @@ export async function routeRequest(
     at += candidate.negatives.length;
     // The Marker for the class the conversation is in is the one meant when it is a close call.
     const here = candidate.place && candidate.place === options.workspaceId ? 0.04 : 0;
-    return { candidate, score: scoreOf(positive, negative) + here };
-  }).sort((left, right) => right.score - left.score);
+    return { candidate, score: scoreOf(positive, negative) + here, meant: positive > negative };
+  });
+  const general = scored.find((entry) => entry.candidate.id === MARKER_AGENT_ID);
+  const anything = general?.score;
+  // "Mark my answer" is near to every class alike: a hair's breadth between them says nothing about the class.
+  // And where nothing asks for marking ("quiz me on driving theory"), a class that only sounds alike isn't meant.
+  for (const entry of scored)
+    if (anything !== undefined && entry.candidate.place && entry.candidate.place !== options.workspaceId && (entry.score < anything + CLASS_LEAD || !general!.meant) && !namesClass(prompt, entry.candidate))
+      entry.score = Math.min(entry.score, anything - 0.001);
+  scored.sort((left, right) => right.score - left.score);
   const byId = Object.fromEntries(scored.map((entry) => [entry.candidate.id, Math.round(entry.score * 1000) / 1000]));
   const top = scored[0];
   // Markers are one agent for many classes: the margin is against the best agent that is not a Marker.
@@ -182,10 +201,20 @@ export type ThreadSummary = {
   passport?: { kind: PassportKind; app: string };
   /** What the conversation is in the work it belongs to. */
   workRole?: "main" | "earlier" | "helper";
+  /** Helpers work for it, or have. */
+  hasHelpers?: boolean;
   needsTitle: boolean;
   allowedPermissionCategories: PermissionCategory[];
-  /** The runtime the conversation keeps, once it has one. */
-  runtime?: ThreadRuntime;
+  /** The models the conversation keeps for itself and its helpers. */
+  models: ReturnType<typeof readChatModels>;
+  /** A helper whose job is plain gathering or sorting. */
+  simple?: boolean;
+  /** Its conversations with Codex and Claude, the last used first, and the project it works in (convex/agentSessions.ts). */
+  agentSessions: KeptRecord[];
+  agentProject?: { projectId: string; computerId?: string; name: string; copyId?: string };
+  agentMode?: AgentMode;
+  /** It keeps to Careful, whatever the person chose in general (convex/threadPermissions.ts). */
+  asksFirst?: boolean;
 };
 
 /**
@@ -194,7 +223,7 @@ export type ThreadSummary = {
  */
 export async function readThreadSummary(actorClerkId: string, threadId: string | undefined): Promise<ThreadSummary | null> {
   if (!threadId) return null;
-  const summary = await query<unknown & object, { retainedAgentId?: unknown; retainedBuiltinAgent?: unknown; passport?: { kind?: unknown; app?: unknown }; needsTitle?: unknown; workRole?: unknown; allowedPermissionCategories?: unknown; runtime?: { provider?: unknown; model?: unknown } } | null>(
+  const summary = await query<unknown & object, { retainedAgentId?: unknown; retainedBuiltinAgent?: unknown; passport?: { kind?: unknown; app?: unknown }; needsTitle?: unknown; workRole?: unknown; hasHelpers?: unknown; allowedPermissionCategories?: unknown; models?: unknown; simple?: boolean; agentSessions?: KeptRecord[]; agentProject?: ThreadSummary["agentProject"]; agentMode?: AgentMode; asksFirst?: boolean } | null>(
     "spectraThreads:getSummary",
     { actorClerkId, threadId },
   ).catch(() => null);
@@ -206,13 +235,18 @@ export async function readThreadSummary(actorClerkId: string, threadId: string |
       ? { passport: { kind: summary.passport.kind as PassportKind, app: summary.passport.app } }
       : {}),
     ...(summary.workRole === "main" || summary.workRole === "earlier" || summary.workRole === "helper" ? { workRole: summary.workRole } : {}),
+    ...(summary.hasHelpers === true ? { hasHelpers: true } : {}),
     needsTitle: summary.needsTitle === true,
     allowedPermissionCategories: Array.isArray(summary.allowedPermissionCategories)
       ? summary.allowedPermissionCategories.filter(isPermissionCategory)
       : [],
-    ...(summary.runtime && (summary.runtime.provider === "spectra" || summary.runtime.provider === "codex" || summary.runtime.provider === "claude")
-      ? { runtime: { provider: summary.runtime.provider, ...(typeof summary.runtime.model === "string" && summary.runtime.model ? { model: summary.runtime.model } : {}) } }
-      : {}),
+    models: readChatModels(summary),
+    ...(summary.simple ? { simple: true } : {}),
+    // Written only through agentSessions.ts, which checks their shape.
+    agentSessions: summary.agentSessions ?? [],
+    ...(summary.agentProject ? { agentProject: summary.agentProject } : {}),
+    ...(summary.agentMode ? { agentMode: summary.agentMode } : {}),
+    ...(summary.asksFirst === true ? { asksFirst: true } : {}),
   };
 }
 

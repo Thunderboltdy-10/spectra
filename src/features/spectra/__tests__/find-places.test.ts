@@ -36,7 +36,8 @@ describe("Ctrl+K places", () => {
   it("names only settings the Settings page shows", () => {
     const root = "src/features/spectra/settings";
     const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".tsx"));
-    const pages = files.map((file) => readFileSync(join(root, file), "utf8")).join(" ");
+    // The permission rows have their words where the AI reads them too.
+    const pages = [...files.map((file) => join(root, file)), "shared/permissions.ts"].map((file) => readFileSync(file, "utf8")).join(" ");
     for (const row of SETTING_ROWS) expect(pages.includes(row.label) || pages.includes(row.label.replace("'", "’")), row.label).toBe(true);
   });
 

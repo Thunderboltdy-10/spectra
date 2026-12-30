@@ -82,6 +82,13 @@ crons.interval(
   internal.stagedUploads.sweep,
   {},
 );
+// Jobs a run asked the person's device to do (deviceJobs.ts), an hour after.
+crons.interval(
+  "sweep-device-jobs",
+  { hours: 1 },
+  internal.deviceJobs.sweep,
+  {},
+);
 // Model prices for AI cost (06, "AI"): Artificial Analysis, then OpenRouter.
 crons.daily(
   "refresh-model-prices",

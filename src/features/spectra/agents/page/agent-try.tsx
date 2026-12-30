@@ -109,7 +109,7 @@ export function AgentTry({
         prompt,
         target: "draft",
         history,
-        attachments: sending.map((file) => ({ name: file.name, mimeType: file.mimeType, size: file.size, handling: file.handling, data: file.data })),
+        attachments: sending.map((file) => ({ name: file.name, mimeType: file.mimeType, size: file.size, handling: file.handling, data: file.data, ...(file.words ? { words: file.words } : {}) })),
         signal: controller.signal,
         onText: (written) => update({ content: written }),
       });

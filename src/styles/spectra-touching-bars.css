@@ -1,0 +1,167 @@
+/*
+ * Low bars that touch and run into each other (components/charts/touching-bars.tsx),
+ * and the eight colours projects are told apart by, in their cards too. The order
+ * keeps neighbours apart for people who see colours differently.
+ */
+
+:root {
+  --project-1: #6a4de8;
+  --project-2: #e8963a;
+  --project-3: #12957f;
+  --project-4: #e0503c;
+  --project-5: #2f7fd6;
+  --project-6: #d9a514;
+  --project-7: #b8479f;
+  --project-8: #4c8f2f;
+  --project-rest: #c9c3b7;
+}
+.dark {
+  --project-1: #8b74f0;
+  --project-2: #d98630;
+  --project-3: #1fa38c;
+  --project-4: #e0604c;
+  --project-5: #3d8fe0;
+  --project-6: #bf9718;
+  --project-7: #cb63b0;
+  --project-8: #5fa33f;
+  --project-rest: #4a4843;
+}
+
+.touching-bars {
+  min-width: 0;
+}
+.touching-bars-frame {
+  position: relative;
+  border-radius: var(--radius-control);
+  outline: none;
+  touch-action: pan-y;
+}
+.touching-bars-frame:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.touching-bars-frame > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  border-bottom: 1px solid var(--border-default);
+}
+/* The drawing as a whole moves: anything inside it that a browser moves by itself is drawn small and stretched, so it blurs. */
+.touching-bars-frame > svg {
+  animation: touching-bars-rise 560ms var(--ease-standard) both;
+  transform-origin: 0 100%;
+}
+@keyframes touching-bars-rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+.touching-bars-all rect {
+  transition: fill-opacity var(--motion-fast) var(--ease-standard);
+}
+.touching-bars svg[data-pointed] rect:not([data-at]) {
+  fill-opacity: 0.5;
+}
+.touching-bars-most {
+  position: absolute;
+  top: -20px;
+  right: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.touching-bars-marks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.touching-bars-note {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  display: grid;
+  min-width: 190px;
+  max-width: 320px;
+  white-space: nowrap;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-caption);
+  pointer-events: none;
+  transform: translateX(14px);
+}
+.touching-bars-note[data-side="left"] {
+  transform: translateX(calc(-100% - 14px));
+}
+.touching-bars-note > * {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+.touching-bars-note strong {
+  justify-content: space-between;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.touching-bars-note em {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.touching-bars-note b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.touching-bars-note .touching-bars-further {
+  color: var(--text-tertiary);
+}
+.touching-bars-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 12px;
+}
+.touching-bars-keys li {
+  display: flex;
+  min-width: 0;
+  max-width: 260px;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.touching-bars-keys span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.touching-bars-keys b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.touching-bars :is(.touching-bars-keys, .touching-bars-note) i {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 3px;
+  background: var(--series);
+}
+@media (prefers-reduced-motion: reduce) {
+  .touching-bars-frame > svg {
+    animation: none;
+  }
+}

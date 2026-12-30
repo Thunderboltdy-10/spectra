@@ -765,6 +765,7 @@ impl Rooms {
                 json!({ "restored": ids.len(), "artifactIds": ids })
             }
             "changed" => json!({ "artifactIds": self.store.changed_ids()? }),
+            "atWork" => json!({ "coming": crate::at_work::ask() }),
             "handOversMerged" => json!({ "backupIds": self.store.hand_overs_merged()? }),
             _ => anyhow::bail!("Unknown request"),
         })
@@ -1093,10 +1094,12 @@ pub async fn serve_browser(socket: WebSocket, rooms: Arc<Rooms>, authorize: Auth
 }
 
 /// The server's socket for one request after another about stored work.
-pub async fn serve_store_requests<S, R, E>(mut sink: S, mut stream: R, rooms: Arc<Rooms>, mut changes: tokio::sync::watch::Receiver<u64>)
+pub async fn serve_store_requests<S, R, E, A, F>(mut sink: S, mut stream: R, mut changes: tokio::sync::watch::Receiver<u64>, answer: A)
 where
     S: futures_util::Sink<String> + Unpin,
     R: futures_util::Stream<Item = Result<String, E>> + Unpin,
+    A: Fn(String) -> F,
+    F: Future<Output = String>,
 {
     loop {
         tokio::select! {
@@ -1104,7 +1107,7 @@ where
             _ = changes.changed() => return,
             request = async {
                 let Some(Ok(text)) = stream.next().await else { return false; };
-                let reply = answer_store_request(rooms.clone(), text).await;
+                let reply = answer(text).await;
                 sink.send(reply).await.is_ok()
             } => if !request { return; },
         }

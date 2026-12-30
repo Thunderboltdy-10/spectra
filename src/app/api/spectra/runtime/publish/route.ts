@@ -5,6 +5,7 @@ import {
   readPublishedRuntime,
   unpublishRuntime,
 } from "@/features/spectra/code/runtime-publish-server";
+import { readProgramBuild } from "@/features/spectra/code/program-build";
 import { requireActor } from "@/lib/auth-server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 
@@ -42,6 +43,11 @@ async function handlePost(request: NextRequest) {
     const result = await publishRuntime(
       artifactId,
       typeof body.expectedSourceHash === "string" ? body.expectedSourceHash : "",
+      async () => {
+        const build = readProgramBuild(body.program);
+        if (!build) throw new Error("RUNTIME_BUILD_MISSING: Reload the page, then publish again.");
+        return { ok: true, build };
+      },
     );
     return NextResponse.json(result, {
       status: result.ok ? 200 : 422,

@@ -10,5 +10,5 @@ export const StudioExitContext = createContext<(() => void) | null>(null);
 export function StudioExit() {
   const close = useContext(StudioExitContext);
   if (!close) return null;
-  return <IconButton icon="close" label="Close" className="absolute right-3 top-2 z-chrome" onClick={close} />;
+  return <IconButton icon="close" label="Close" className="absolute right-3 top-2 z-chrome" data-studio-exit="" onClick={close} />;
 }

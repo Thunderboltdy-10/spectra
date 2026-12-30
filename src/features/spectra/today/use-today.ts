@@ -16,6 +16,7 @@ import { AGENDA_DAYS, splitAgenda, type TodayAgenda } from "./today-model";
  * page. `null` means still loading.
  */
 
+const AGENDA_AGAIN_MS = 3_000;
 /** Enough to show more without asking again. */
 const RECENT_WORKS = 24;
 const RECENT_THREADS = 12;
@@ -98,7 +99,9 @@ export function useToday(): TodayData {
       .catch(() => live() && setWorks([]));
 
     const from = startOfLocalDay(at);
-    const loadAgenda = () =>
+    let again: number | undefined;
+    // One that failed in passing is asked once more before the week says so.
+    const loadAgenda = (tries = 2) =>
       void fetchCalendarOverview(from, addLocalDays(from, AGENDA_DAYS), { signal: controller.signal, maxPages: 2 })
         .then(({ overview }) => {
           if (!live()) return;
@@ -107,15 +110,18 @@ export function useToday(): TodayData {
         })
         .catch((error) => {
           if (!live()) return;
-          if (readConvexError(error).code === "AUTH_NO_SCHOOL") setNeedsSchool(true);
+          const noSchool = readConvexError(error).code === "AUTH_NO_SCHOOL";
+          if (noSchool) setNeedsSchool(true);
+          else if (tries > 1) return void (again = window.setTimeout(() => loadAgenda(tries - 1), AGENDA_AGAIN_MS));
           setAgendaFailed(true);
         });
     loadAgenda();
     // Added or moved here, by Spectra, or on another page: the week follows.
-    const offCalendar = spectraBus.on("calendar.changed", loadAgenda);
+    const offCalendar = spectraBus.on("calendar.changed", () => loadAgenda());
 
     return () => {
       controller.abort();
+      window.clearTimeout(again);
       offThreads();
       offCalendar();
     };

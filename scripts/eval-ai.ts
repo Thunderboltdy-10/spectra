@@ -31,13 +31,13 @@ async function main() {
   const { openRouterModelCaller } = await import("../src/features/spectra/ai/harness/model");
   const { modelSummariser } = await import("../src/features/spectra/ai/harness/run");
   const { subscriptionModelCaller, runtimeStatus } = await import("../src/features/spectra/ai/harness/subscription-runtime");
-  const { withRuntimeChain } = await import("../src/features/spectra/ai/harness/subscription-runtime");
+  const { answerChain, SPECTRA } = await import("../src/features/spectra/ai/harness/who-answers");
   const { ProviderUnavailableError } = await import("../src/features/spectra/ai/harness/types");
   const mode = option("runtime")?.[0];
   const model = option("model")?.[0];
   const runtime = mode === "codex" || mode === "claude" ? mode : undefined;
   const statuses = mode ? await runtimeStatus(undefined) : null;
-  if (statuses) console.log(`[eval:ai] codex ${statuses.codex.state} [${statuses.codex.models.map((row: { id: string }) => row.id).join(", ")}], claude ${statuses.claude.state}`);
+  if (statuses) console.log(`[eval:ai] codex ${statuses.codex?.state} [${statuses.codex?.models.map((row: { id: string }) => row.id).join(", ")}], claude ${statuses.claude?.state}`);
   type Caller = typeof openRouterModelCaller;
   // Each new message in a thread goes to the next runtime, on the plain transcript.
   const switching = (): Caller => {
@@ -53,10 +53,10 @@ async function main() {
       if (calls >= 2) throw new ProviderUnavailableError("simulated: Codex went away");
       return codex(input);
     };
-    return withRuntimeChain(
-      [{ runtime: "codex", make: () => flaky }, { runtime: "spectra", make: () => openRouterModelCaller }],
-      { onMove: (from: string, to: string, reason: string) => console.log(`[eval:ai] moved from ${from} to ${to}: ${reason}`) },
-    );
+    return answerChain([{ maker: "codex", name: "ChatGPT" }, SPECTRA], {
+      make: (who) => (who.maker === "codex" ? flaky : openRouterModelCaller),
+      onMove: (from, to, why) => console.log(`[eval:ai] moved from ${from.name} to ${to.name}: ${why.reason ?? why.is}`),
+    });
   };
   const callModel: Caller =
     mode === "switch" ? switching() : mode === "fallback" ? failingOver() : runtime ? subscriptionModelCaller(runtime, model ? { model } : {}) : openRouterModelCaller;

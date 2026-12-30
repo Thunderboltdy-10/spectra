@@ -22,28 +22,24 @@ const work = (title: string, from: "school" | "memory" | "library" = "school") =
 beforeEach(() => void vi.useFakeTimers({ now: Date.parse("2026-12-28T10:00:00Z"), toFake: ["Date"] }));
 afterEach(() => void vi.useRealTimers());
 
-describe("when it is time for a look", () => {
-  it("looks once for a burst of news, three times a day, and never twice at the same", async () => {
+describe("whether there is anything to look at", () => {
+  it("counts what was read only once a look came to its end", async () => {
     const ana = await setup();
-    const look = (mark: string) => ana.mutation(api.contextLooks.begin, { reason: "import", day, mark });
-    const claim = () => ana.mutation(api.contextLooks.claim, { reason: "import", day });
-    expect(await claim()).toEqual({ go: true });
-    expect(await look("a")).toEqual({ fresh: true });
-    expect(await claim()).toMatchObject({ go: false, waitMs: 45 * 60_000 });
-    for (const [mark, fresh] of [["a", false], ["b", true], ["c", true]] as const) {
-      vi.setSystemTime(Date.now() + 46 * 60_000);
-      expect(await claim()).toEqual({ go: true });
-      expect(await look(mark)).toEqual({ fresh });
-    }
-    vi.setSystemTime(Date.now() + 46 * 60_000);
-    expect(await claim()).toEqual({ go: false });
-    expect(await ana.mutation(api.contextLooks.claim, { reason: "import", day: "2026-12-29" })).toEqual({ go: true });
+    const fresh = (mark: string) => ana.query(api.contextLooks.fresh, { mark });
+    expect(await fresh("a")).toBe(true);
+    // A look that failed left nothing behind, so the same is looked at again.
+    expect(await fresh("a")).toBe(true);
+    await ana.mutation(api.contextLooks.looked, { mark: "a", day });
+    expect(await fresh("a")).toBe(false);
+    expect(await fresh("b")).toBe(true);
   });
-  it("doesn't make Setup wait for one that ran before it", async () => {
+  it("lets two tabs at the end of Setup look once", async () => {
     const ana = await setup();
-    await ana.mutation(api.contextLooks.claim, { reason: "memory", day });
+    const claim = () => ana.mutation(api.contextLooks.claim, { reason: "setup", day });
+    expect(await claim()).toEqual({ go: true });
+    expect(await claim()).toMatchObject({ go: false });
     vi.setSystemTime(Date.now() + 61_000);
-    expect(await ana.mutation(api.contextLooks.claim, { reason: "setup", day })).toEqual({ go: true });
+    expect(await claim()).toEqual({ go: true });
   });
 });
 
@@ -61,11 +57,29 @@ describe("what a look keeps", () => {
     await ana.mutation(api.proposals.answer, { proposalId: card!.proposalId, accept: false });
     expect((await ana.query(api.contextLooks.prepare, {})).declined).toEqual(["Band album"]);
   });
-  it("outside Setup makes nothing, and offers two at most", async () => {
+  const keep = (ana: Awaited<ReturnType<typeof setup>>, works: object[], more: object = {}) =>
+    ana.mutation(api.proposals.keepLook, { setup: false, make: ["school"], workspaces: [], works: works as never, day, ...more });
+  const offered = async (ana: Awaited<ReturnType<typeof setup>>) => ((await ana.query(api.contextLooks.prepare, {})).waiting ?? []).map(({ title }) => title);
+
+  it("outside Setup makes nothing, and offers a missing space beside the works", async () => {
     const ana = await setup();
-    expect(await ana.mutation(api.proposals.keepLook, { setup: false, make: ["school"], workspaces: [{ name: "Physics", from: "school" }], works: [work("Physics IA"), work("History essay"), work("French oral")] })).toMatchObject({ made: 0 });
-    const there = await ana.query(api.contextLooks.prepare, {});
-    expect(there.workspaces.map(({ name }) => name)).not.toContain("Physics");
-    expect((await ana.query(api.proposals.pending, {})).length).toBeLessThanOrEqual(2);
+    expect(await keep(ana, [work("Physics IA"), work("History essay"), work("French oral")], { workspaces: [{ name: "Physics", from: "school" }] })).toMatchObject({ made: 0, offered: 3 });
+    expect((await ana.query(api.contextLooks.prepare, {})).workspaces.map(({ name }) => name)).not.toContain("Physics");
+    expect(await offered(ana)).toEqual(expect.arrayContaining(["Physics IA", "History essay"]));
   });
+  it("goes on offering while an earlier one waits, and says when there is no room", async () => {
+    const ana = await setup();
+    expect(await keep(ana, [work("Physics IA")])).toMatchObject({ offered: 1, waiting: 0 });
+    expect(await keep(ana, [work("History essay"), work("French oral")])).toMatchObject({ offered: 2, waiting: 0 });
+    expect(await keep(ana, [work("Maths exam")])).toMatchObject({ offered: 0, waiting: 1 });
+  });
+  it("takes away what no longer fits or is past, and may suggest it again", async () => {
+    const ana = await setup();
+    await keep(ana, [{ ...work("Physics IA"), dueDay: "2027-01-07" }, { ...work("History essay"), dueDay: "2026-12-28" }]);
+    const physics = (await ana.query(api.contextLooks.prepare, {})).waiting!.find(({ title }) => title === "Physics IA")!;
+    // The physics date moved, so it is said again; the essay's day went by.
+    await keep(ana, [{ ...work("Physics IA"), dueDay: "2027-01-14" }], { over: [physics.id], day: "2026-12-29" });
+    expect((await ana.query(api.contextLooks.prepare, {})).waiting).toMatchObject([{ title: "Physics IA", due: "2027-01-14" }]);
+  });
+
 });

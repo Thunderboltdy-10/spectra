@@ -4,6 +4,7 @@ import { layerRoot } from "@/components/ui/layer-root";
 import { getSpectraMotionSnapshot } from "../motion/motion-level";
 import { markCause } from "../life/use-life";
 import { bandScroll, HAND_PACE, inRect, reachMs, reachPoint, springStep, type Point, type Spring } from "./motion";
+import { pannedOf, panning, panTo } from "./pan";
 import type { Place, Spot } from "./place";
 
 /*
@@ -19,15 +20,19 @@ import type { Place, Spot } from "./place";
  * is not involved, so a busy page never makes the cursor stutter.
  */
 
-export type HandLook = { name: string; /** Someone else's AI wears its owner's colour. */ color?: string };
+export type HandLook = { name: string; /** Whose colour it wears (collaboration/signature.ts); without one, this person's own. */ color?: string };
 type Mode = "point" | "drag" | "write";
 export type Reached = "there" | "unseen" | "dropped";
 
 /** The hand leaves this long after its last act. */
 const REST_MS = 900;
+/** With nothing to do for this long, it has finished here for now. */
+const IDLE_MS = 250;
 const PRESS_MS = 105 / HAND_PACE + 45;
 /** What is on top is asked for this often between moves; it is the one costly read. */
 const COVER_EVERY_MS = 90;
+/** The page is brought to where the cursor is going within this long. */
+const SCROLL_MS = 2_600;
 
 let watchedActor: string | null = null;
 /** Whose work the person is watching: only that hand may move the page. */
@@ -38,6 +43,14 @@ export function setWatchedHand(actorId: string | null) {
 }
 
 const hands = new Map<string, Hand>();
+/** Tasks still going: their hands stay where they last worked while Spectra thinks, and go on from there. */
+const working = new Set<string>();
+export function atWork(actorId: string, on: boolean) {
+  if (on) working.add(actorId);
+  else working.delete(actorId);
+}
+/** Whether a task of this person's own is still going. */
+export const isAtWork = (actorId: string) => working.has(actorId);
 type Camera = { y: Spring; x: Spring; wantY: number; wantX: number };
 const scrollers = new Map<HTMLElement, Camera>();
 let frame = 0;
@@ -58,8 +71,11 @@ function tick(now: number) {
 }
 
 /** Keeps what a watched hand works on in the calm band of everything that scrolls it. */
-function follow(place: Place, point: Point, dt: number) {
+function follow(place: Place, point: Point, dt: number, idle: boolean) {
   const still = getSpectraMotionSnapshot().reduced;
+  const on = place.on?.();
+  const board = pannedOf(on);
+  if (board && !idle) panTo(board, on!, dt, still);
   let depth = 0;
   for (let scroller = place.scroller?.() ?? null; scroller && depth < 4; depth += 1) {
     const box = scroller.getBoundingClientRect();
@@ -93,13 +109,20 @@ function follow(place: Place, point: Point, dt: number) {
   }
 }
 
+/** The nearest point of what shows, a little in from its edge. */
+const within = ({ x, y }: Point, { left, top, right, bottom }: Spot["clip"]): Point => ({
+  x: Math.max(Math.min(left + 24, right), Math.min(x, right - 24)),
+  y: Math.max(Math.min(top + 24, bottom), Math.min(y, bottom - 24)),
+});
+
+/** Full and round at its corners, with the point it presses with at 3, 2. */
 const ARROW =
-  '<svg viewBox="0 0 22 24" aria-hidden="true"><defs><linearGradient id="spectra-hand-ink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e5588a"/><stop offset=".45" stop-color="#7c5cf0"/><stop offset="1" stop-color="#3aa7d8"/></linearGradient></defs><path d="M3 2 L19 12.2 L11.4 13.8 L7.6 21 Z" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+  '<svg viewBox="0 0 26 27" aria-hidden="true"><path d="M3.3 4.7 C2.7 2.9 4 1.7 5.7 2.4 L22.6 9.2 C24.7 10.1 24.6 12.9 22.5 13.6 L17.2 15.4 C16.4 15.7 15.9 16.2 15.6 17 L13.4 23 C12.6 25.1 9.8 25.1 9.1 23 Z" stroke-width="2" stroke-linejoin="round"/></svg>';
 
 export class Hand {
   private body: HTMLElement | null = null;
   private caret: HTMLElement | null = null;
-  private tag: HTMLElement | null = null;
+  private carried: HTMLElement | null = null;
   private place: Place | null = null;
   private mode: Mode = "point";
   private key: string | null = null;
@@ -111,12 +134,20 @@ export class Hand {
   private coverPoint: Point | null = null;
   private caretAt: Point | null = null;
   private restTimer: ReturnType<typeof setTimeout> | undefined;
-  private nameTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The board it works on. What it made there is drawn anew once it is saved, so it can't be asked for the board then. */
+  private board: Element | null = null;
+  private nameWidth = 90;
+  /** Since when it has had nothing to do. */
+  private idleAt = 0;
 
   constructor(
     readonly actorId: string,
     private look: HandLook,
   ) {}
+
+  get goesBy() {
+    return this.look.name;
+  }
 
   setLook(look: HandLook) {
     if (look.name === this.look.name && look.color === this.look.color) return;
@@ -159,16 +190,15 @@ export class Hand {
     }
     const start = from ?? homePoint() ?? { x: spot.point.x + 34, y: spot.point.y + 42 };
     const distance = Math.hypot(spot.point.x - start.x, spot.point.y - start.y);
-    // Writing on from where it is, is not a trip.
-    if (mode === "write" && this.caretAt && distance < 240) {
-      this.setMode("write");
+    // Writing on from where it is, on the next line or over the words it holds, is not a trip.
+    const on = mode === "write" && (this.mode === "drag" || (this.caretAt && (distance < 240 || Math.abs(spot.point.y - start.y) < 140)));
+    if (on || (from && distance < 14)) {
+      this.setMode(mode);
       wake();
       return Promise.resolve("there");
     }
     this.setMode("point");
     this.at = start;
-    // Inside an artifact it says it once, as it comes in; from then on it is among the words.
-    if (distance > 150 && mode === "point" && !spot.height && (place.element || !from)) this.introduce();
     const duration = getSpectraMotionSnapshot().reduced ? 1 : reachMs(distance, spot.height ? 14 : (spot.size ?? 24), quick);
     if (place.element) place.element.dataset.spectraHand = "near";
     return new Promise((resolve) => {
@@ -199,6 +229,38 @@ export class Hand {
     if (element?.dataset.spectraHand === "down") delete element.dataset.spectraHand;
   }
 
+  /** What it takes along while it drags, worded as it is when a person drags it. */
+  carry(label: string | null) {
+    this.carried?.remove();
+    this.carried = null;
+    if (!label || !this.body) return;
+    const chip = document.createElement("b");
+    const name = document.createElement("em");
+    name.textContent = label;
+    chip.append(name, "move");
+    this.body.append(chip);
+    this.carried = chip;
+  }
+
+  /** On its way, or the page is still being brought to where it works. */
+  get arriving() {
+    if (document.visibilityState === "hidden") return false;
+    if (this.reach) return true;
+    if (watchedActor !== this.actorId || !this.place) return false;
+    const spot = this.place.read();
+    if (spot && !inRect(spot.point, spot.clip)) return true;
+    // Nothing is picked up or changed on a page that is still moving.
+    return this.mode !== "write" && this.pageMoves();
+  }
+
+  /** What it works on is still being brought to its place. */
+  private pageMoves() {
+    if (!this.place) return false;
+    const scroller = this.place.scroller?.();
+    const camera = scroller ? scrollers.get(scroller) : undefined;
+    return Boolean(camera && Math.abs(camera.wantY - camera.y.at) > 6) || panning(this.board?.isConnected ? this.board : pannedOf(this.place.on?.()));
+  }
+
   /** Whether the person can see it where it is now. */
   get visibleNow() {
     return this.seen;
@@ -213,23 +275,30 @@ export class Hand {
     if (this.key === key) this.rest(ms);
   }
 
-  /** Its work here is done: it stays a moment, then goes. */
-  rest(ms = REST_MS) {
+  /** Its work here is done: it stays until the next thing it does, or, with its task over, a moment. */
+  rest(ms = REST_MS, done = true) {
     clearTimeout(this.restTimer);
-    this.restTimer = setTimeout(() => this.leave(), ms);
+    if (done) this.idleAt ||= performance.now();
+    if (working.has(this.actorId)) return;
+    // Not while the page it leaves is still on its way.
+    const go = () => {
+      if (watchedActor === this.actorId && document.visibilityState !== "hidden" && this.pageMoves()) this.restTimer = setTimeout(go, 200);
+      else this.leave();
+    };
+    this.restTimer = setTimeout(go, ms);
   }
 
   leave() {
     clearTimeout(this.restTimer);
-    clearTimeout(this.nameTimer);
     this.release();
     this.reach?.done("dropped");
     this.reach = null;
     this.place = null;
+    this.board = null;
     this.key = null;
     this.show(false);
     const { body, caret } = this;
-    this.body = this.caret = this.tag = null;
+    this.body = this.caret = this.carried = null;
     this.at = this.caretAt = null;
     hands.delete(this.actorId);
     setTimeout(() => {
@@ -242,22 +311,40 @@ export class Hand {
   draw(now: number, dt: number): boolean {
     const { place } = this;
     if (!place || !this.body || !this.caret) return false;
-    const spot = place.read();
+    let read = place.read();
+    const watched = watchedActor === this.actorId;
+    // The page is moved first, so the cursor is drawn where its place is now.
+    const idle = this.idleAt > 0 && now - this.idleAt > IDLE_MS;
+    if (read) this.board = pannedOf(place.on?.()) ?? (idle ? this.board : null);
+    // With nothing more to do there for now, all of the board is shown.
+    if (watched && idle && this.board?.isConnected) panTo(this.board, this.board, dt, getSpectraMotionSnapshot().reduced, true);
+    if (read && watched) {
+      follow(place, read.point, dt, idle);
+      read = place.read();
+    }
+    // The page is on its way to it: until then the cursor waits at the edge it comes in from.
+    const away = Boolean(read) && watched && !inRect(read!.point, read!.clip);
+    const spot = away ? { ...read!, point: within(read!.point, read!.clip) } : read;
     if (!spot) {
-      this.show(false);
       this.reach?.done("unseen");
+      // What it pressed has closed or gone: watched, it waits right there for what comes next.
+      if (watchedActor === this.actorId && this.at && this.at.x < window.innerWidth && this.at.y < window.innerHeight && this.at.x > 0 && this.at.y > 0) {
+        // In the middle of writing it stays the caret: the next line is about to be there.
+        if (this.mode !== "write" || !this.caretAt) this.setMode("point");
+        this.show(true);
+        this.move();
+      } else this.show(false);
       return true;
     }
-    if (watchedActor === this.actorId) follow(place, spot.point, dt);
     if (this.reach) {
       const t = Math.min(1, (now - this.reach.startedAt) / this.reach.duration);
       this.at = reachPoint(this.reach.from, spot.point, t);
       this.show(this.visible(spot, now) || (watchedActor === this.actorId && t < 1));
       this.move();
-      if (t >= 1) this.reach.done(this.seen ? "there" : "unseen");
+      if (t >= 1 && !(away && now - this.reach.startedAt < SCROLL_MS)) this.reach.done(this.seen ? "there" : "unseen");
       return true;
     }
-    const seen = this.visible(spot, now);
+    const seen = this.visible(spot, now) && !(away && this.mode === "write");
     this.show(seen);
     if (this.mode === "write") {
       const height = Math.max(12, spot.height ?? 18);
@@ -267,9 +354,10 @@ export class Hand {
       this.at = this.caretAt;
       this.caret.style.height = `${height}px`;
       this.caret.style.transform = `translate3d(${this.caretAt.x}px, ${this.caretAt.y - height / 2}px, 0)`;
+      this.show(seen);
     } else {
       // On its target it moves with it: a page scrolled by the person carries it along.
-      const ease = this.mode === "drag" && this.at ? Math.min(1, dt * 26) : 1;
+      const ease = this.at && (this.mode === "drag" || spot.glides) ? Math.min(1, dt * (spot.glides ? 16 : 26)) : 1;
       this.at = this.at && ease < 1 ? { x: this.at.x + (spot.point.x - this.at.x) * ease, y: this.at.y + (spot.point.y - this.at.y) * ease } : spot.point;
     }
     this.move();
@@ -288,6 +376,7 @@ export class Hand {
   }
 
   private stay() {
+    this.idleAt = 0;
     clearTimeout(this.restTimer);
   }
 
@@ -309,23 +398,16 @@ export class Hand {
     this.seen = seen;
     if (!this.body || !this.caret) return;
     this.body.dataset.shown = String(seen && this.mode !== "write");
-    this.caret.dataset.shown = String(seen && this.mode === "write");
+    // Not before it has been put where it writes.
+    this.caret.dataset.shown = String(seen && this.mode === "write" && Boolean(this.caretAt));
   }
 
   private move() {
     if (!this.body || !this.at) return;
     this.body.style.transform = `translate3d(${this.at.x - 3}px, ${this.at.y - 2}px, 0)`;
-    this.body.dataset.side = this.at.x > window.innerWidth - 110 ? "left" : "right";
-  }
-
-  /** It says who it is while it crosses the page, never while it is over words. */
-  private introduce() {
-    if (!this.body) return;
-    this.body.dataset.named = "";
-    clearTimeout(this.nameTimer);
-    this.nameTimer = setTimeout(() => {
-      if (this.body) delete this.body.dataset.named;
-    }, 1_100 / HAND_PACE + 300);
+    const side = this.at.x > window.innerWidth - this.nameWidth - 30 ? "left" : "right";
+    this.body.dataset.side = side;
+    if (this.caret) this.caret.dataset.side = side;
   }
 
   private ensure() {
@@ -336,22 +418,23 @@ export class Hand {
     this.body.dataset.shown = "false";
     this.body.dataset.actor = this.actorId;
     this.body.innerHTML = `${ARROW}<i></i><span></span>`;
-    this.tag = this.body.querySelector("span");
     this.caret = document.createElement("div");
     this.caret.className = "spectra-hand-caret";
     this.caret.setAttribute("aria-hidden", "true");
     this.caret.dataset.shown = "false";
+    this.caret.innerHTML = "<span></span>";
     this.dress();
     layerRoot().append(this.caret, this.body);
   }
 
   private dress() {
     if (!this.body || !this.caret) return;
-    if (this.tag) this.tag.textContent = this.look.name;
+    // Known without measuring: about seven pixels a letter at its size.
+    this.nameWidth = Math.min(180, this.look.name.length * 7 + 14);
     for (const element of [this.body, this.caret]) {
+      element.querySelector("span")!.textContent = this.look.name;
       if (this.look.color) element.style.setProperty("--hand-ink", this.look.color);
       else element.style.removeProperty("--hand-ink");
-      element.toggleAttribute("data-other", Boolean(this.look.color));
     }
   }
 }
@@ -362,13 +445,35 @@ function homePoint(): Point | null {
   return box?.width ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null;
 }
 
+/** An initial alone names nobody. */
+const firstName = (name: string) => {
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  return first.length > 1 ? first : name.trim();
+};
+/** Whose AI it is, the same for everyone who sees it: "Pablo's AI", or the assistant's own name in its place. */
+export const aiName = (owner: string | null | undefined, assistant?: string) => {
+  const first = firstName(owner ?? "");
+  return first ? `${first}'s ${assistant ?? "AI"}` : (assistant ?? "Your AI");
+};
+export const personName = (name: string) => firstName(name) || "Someone";
+
+let ownName: string | null = null;
+/** Whose page this is, for the name their own AI goes by. */
+export function setOwnName(name: string | null) {
+  if (name === ownName) return;
+  const before = aiName(ownName);
+  ownName = name;
+  for (const hand of hands.values()) if (hand.goesBy === before) hand.setLook({ name: aiName(name) });
+}
+export const ownAiLook = (assistant?: string): HandLook => ({ name: aiName(ownName, assistant) });
+
 /** The hand of one actor, made the first time it does something. */
-export function handOf(actorId: string, look: HandLook = { name: "Spectra" }): Hand {
+export function handOf(actorId: string, look?: HandLook): Hand {
   let hand = hands.get(actorId);
   if (!hand) {
-    hand = new Hand(actorId, look);
+    hand = new Hand(actorId, look ?? ownAiLook());
     hands.set(actorId, hand);
-  } else if (look.color || look.name !== "Spectra") hand.setLook(look);
+  } else if (look) hand.setLook(look);
   return hand;
 }
 
@@ -385,5 +490,6 @@ export function __resetHands() {
   if (frame) cancelAnimationFrame(frame);
   frame = 0;
   watchedActor = null;
+  working.clear();
   scrollers.clear();
 }

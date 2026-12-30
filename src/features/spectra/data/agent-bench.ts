@@ -7,6 +7,7 @@ import type {
   BenchTarget,
 } from "../agents/foundry";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
+import type { FileReading } from "../compute/files/read-file";
 import { requestSpectra } from "./request";
 
 /*
@@ -150,7 +151,7 @@ export async function streamAgentBench(input: {
   /** Earlier turns of a Try it conversation, oldest first. */
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   /** Files sent with this message, as the composer reads them. */
-  attachments?: Array<{ name: string; mimeType: string; size: number; handling: string; data?: string }>;
+  attachments?: Array<{ name: string; mimeType: string; size: number; handling: string; data?: string; words?: FileReading }>;
   signal?: AbortSignal;
   onText: (text: string) => void;
 }): Promise<BenchRun> {

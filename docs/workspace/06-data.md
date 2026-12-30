@@ -18,7 +18,7 @@ read and written, so it holds only what must be durable or live.
 | Part | Runs on | Holds and does | How it is billed |
 | --- | --- | --- | --- |
 | **Browser** | The person's device | Sorting, grouping, filtering, counting and searching rows already loaded (in a worker thread when large); the Library index cache; repeating events and lessons (04); received mail as shown, in memory (its words are kept in Convex, 05 "Kept email"); provider calls with a short-lived token (03); Office files read and written with the desktop app's reader (03); the collaboration cache of the 24 most recent artifacts (64 MB, as today); unsent edits (02) | Free |
-| **Spectra for desktop** | The person's computer | Watching folders, hashing, reading and writing Office files on the computer, the journal, artifacts kept on the computer, the relay's far end, the person's own AI subscriptions (Codex, Claude Code) | Free |
+| **Spectra for desktop** | The person's computer | Watching folders, hashing, reading and writing Office files on the computer, the journal, artifacts kept on the computer, the relay's far end, the person's own Codex and Claude Code and their conversations with each thread, with a copy so that one can always go on (12) | Free |
 | **Convex (US)** | Convex Cloud | Durable rows, live queries, the scheduler (sends, syncs, renewals), the nightly sweeper, AI allowance checks | Per call, per GB read and written, per GB stored |
 | **R2** | Cloudflare | Bytes: files, attachments, snapshots of synced files, copies sent by sharing (11), old versions | Per GB stored; no fee for downloads |
 | **Workers and Durable Objects** | Cloudflare | Provider pings (verify, drop echoes, gather, one Convex call per batch, 03), the Notion proxy, telemetry intake, signed R2 addresses | Per request and CPU time; Durable Objects per request and while awake |
@@ -44,7 +44,8 @@ openrouter.ai/openai/gpt-6-luna). Recheck them before each phase that changes pl
 | D1 | 50 million rows written included, then $1 per million |
 | Fly | About $6.70 a month for a shared 1 GB machine |
 | Vercel Pro | $20 a month with 1 TB of transfer; $0.60 per million calls |
-| OpenRouter, GPT-6 Luna (the default model) | $0.10 per million input tokens, $0.50 per million output, $0.01 per million cached input |
+| Anthropic, Claude Haiku 5.5 (Spectra AI's answers) | $0.10 per million input tokens, $0.50 per million output, a tenth for cached input, a quarter more for storing it; five times all that over 100,000 tokens of prompt |
+| OpenRouter, GPT-6 Luna (small jobs, and answers when the first can't) | $0.10 per million input tokens, $0.50 per million output, $0.01 per million cached input |
 
 | Need | Cheapest place | Why not the other |
 | --- | --- | --- |
@@ -83,15 +84,72 @@ a day per student, and with its seven indexes each one cost about ten times its 
   table without one, or an entry whose index doesn't exist.
 - **One sweeper**, nightly, reads only due rows through those indexes, removes or compacts them with a budget per run
   (it continues the next night if a run's budget is used up), and records how many rows each table lost.
+- Code projects ([12-code.md](12-code.md)) keep little here: `aiUsageDays` (use by hour and model, no words) goes after 100
+  days, a GitHub sign-in after 15 minutes, and the GitHub keys the moment the person disconnects.
 - Not built yet and part of the sweeper's first version: run compaction (the largest single win), version thinning,
   the 30-day Trash purge, retiring legacy collaboration claims. Memory maintenance (`memory.maintain`) exists and is
   never scheduled; it becomes one of the sweeper's tasks.
 - The migration crons that finished long ago are removed. Seventeen crons remain (December 2026): the replica truth
   sweep every 15 minutes (it reads only expired rows), the rest hourly or slower, and the **heartbeat**
-  (`convex/heartbeat.ts`). Every five minutes it asks each of twelve frequent jobs (stale runs, announcements,
+  (`convex/heartbeat.ts`). Every five minutes it asks each of sixteen frequent jobs (stale runs, announcements,
   lifecycle jobs, morning briefs, overdue school syncs, stale Bridge work, the outbox and cloud sweeps, erasures,
-  semantic upkeep, calendar links) whether it has work, with one indexed read each, and starts only those that do,
+  semantic upkeep, calendar links, calendars and inboxes nothing was heard of, lost background work and schedules) whether it has work, with one indexed read each, and starts only those that do,
   each at its old pace. Each cron and job has a "due at" index and appears in the registry.
+
+## Background work
+
+What Spectra does by itself goes through one queue in Convex, whether a page is open or not: `backgroundWork`, one row per person and
+kind (`convex/backgroundWork.ts`, rules in `shared/background-work.ts`).
+
+| Kind | Does | Starts on |
+| --- | --- | --- |
+| `brief` | Writes the morning brief ([HOME](../product/HOME.md)) | Half an hour before they wake |
+| `prepare` | Suggests edits in every work whose material changed ([WORK](../product/WORK.md#what-spectra-prepares)) | An edit, once writing has been quiet for two minutes |
+| `look` | Offers works and spaces, and lets go of old suggestions ([PROPOSALS](../product/PROPOSALS.md#when-something-new-comes-in)) | A new artifact, an import, memory, school, the calendar |
+| `mail` | Sorts what came in and writes replies ready ([05](05-mail.md#mail-in-the-background)) | New unread email |
+| `finished` | Writes what was done in a finished work, for Passport and memory | A work being finished |
+
+**The rules**
+
+- **News starts it, not a clock.** 20 seconds of quiet end a burst, and one that never stops is run after five minutes, so forty
+  imported files are one run.
+- **Nothing new, no model call.** Each run marks what it read. The same mark as last time asks nothing. This keeps it cheap, not limits.
+- **One at a time** for a person and kind. News that comes meanwhile gives one more run after it.
+- **Mail and calendar news waits for a good moment**: when they open Spectra, at 10 unread emails, or 20 minutes before they usually
+  come, whichever is first. A calendar change about the next 24 hours doesn't wait. When they usually come is learned from the half
+  hours they open Spectra in (`openings`), weekdays and weekends apart, the last four weeks counting most. Until there are five
+  days of it, it is the brief's time and the end of their school day.
+- **What a run makes is no news** for the same kind, so none starts itself.
+- **Over 40 runs of a kind in a day** is a fault: it stops until the next day and is logged (`spectra.background.stopped`).
+- **After three days away** everything rests but schedules, which have a rule of their own. Opening Spectra wakes it.
+- A run that fails is tried again after 1, 5 and 30 minutes. A lost wake-up is caught by the heartbeat.
+- Spectra's own AI does it, at the same model and thinking as before, so no computer has to be on. Schedules
+  ([SCHEDULES](../product/SCHEDULES.md)) run beside the queue, one after another.
+
+**What it costs a person** (GPT-6 Luna, December 2026)
+
+| One of | Read / written, tokens | Costs |
+| --- | --- | --- |
+| Brief | 3,600 / 1,200 to 1,500 | $0.0012 |
+| Look | 3,300 / 230 to 520 | $0.0006 |
+| Prepare, one work of 1,500 words | 3,600 / 400 | $0.0006 |
+| Mail, 6 emails sorted and 3 answered | 1,800 / 285 | $0.0003 |
+| A schedule's run | 60,000 to 115,000, most of it cached / 1,000 to 3,000 | $0.0035 to $0.0064 |
+
+| Day | Before | After |
+| --- | --- | --- |
+| **Normal**: a brief, two works edited in four sittings, four pieces of news, 12 emails with 2 to answer | $0.0025 | $0.006 |
+| **Very busy**: 25 sittings, 12 pieces of news, 60 emails with 10 to answer | $0.004 | $0.025 |
+| Every kind at its limit, which means something is wrong | | About $0.12 |
+| Five schedules a day, on top | | $0.025 |
+
+- **How the numbers were made.** The cost of one call is what OpenRouter reported for real calls on 29 December 2026: the look from
+  runs of the queue on a local stack with 60 artifacts and 28 dates, schedules from real runs there, and brief, prepare and mail with the
+  app's own prompts on invented content of a usual size. The days are those costs times the runs, so they are worked out, not
+  measured on people. In development each side job logs its tokens and cost (`[spectra:side-work]`).
+- **Before**, the brief and one prepared work ran once a day, a look at most three times and only with a page open, and sorting only
+  with Mail open. It cost less because most news was never looked at. A normal day now costs about $0.004 more, or $0.12 a month.
+- A run makes about eight Convex calls. Finding nothing new makes four and asks no model.
 
 ## Reads and writes: the rules
 
@@ -214,13 +272,17 @@ version is agreed with the source. It is the merge base, the first thing an idle
 restores, and the copy that stays when the original disappears. A Document's snapshot is a few kilobytes; a PDF's is
 the PDF. They count toward the person's storage.
 
+Published code projects are still Convex files, whose addresses work for as long as the file is there. Taking a project
+offline deletes its files, except a version an artifact has pinned (`convex/runtimeBuildFiles.ts`).
+
 ## Loading fast
 
 - **The Library index on the device.** The browser keeps an index of every artifact and folder the person can see
   (name, kind, place, source glyph, size, sharing, last edited; a few hundred bytes each, about 2 MB for 5,000
   artifacts) in IndexedDB. Opening the Library draws from it at once, then asks one query for what changed since the
   index's cursor (an `updatedAt` index on Library nodes, with deletions kept as markers for 30 days; an older cursor
-  reloads the index in pages of 500, the visible place first). Only the rows on screen are subscribed live. The index
+  reloads the index in pages of 500, the visible place first). Only the rows on screen are subscribed live, and, while a
+  search the index answers is open, what changed since it opened. The index
   is cleared on sign-out. Today the Library loads its lists fresh on every visit; the first measurement (Phase 0)
   records how many rows each page loads.
 - **Work in a worker thread.** Sorting, filtering, grouping and search over the index run in a Web Worker once there
@@ -274,13 +336,14 @@ them, so a price change can be re-applied to past months and every dashboard can
 - **Raw**: every model call records its model, provider and tokens by kind (input, cached input, output, reasoning).
   Today the harness keeps tokens; it starts keeping them by kind and per model. Input the provider stores for later
   requests costs a quarter more and is priced so. A stopped answer is billed but never reports its tokens, so it is
-  counted by an estimate. A web search is counted at what OpenRouter billed, since the search fee is not in the tokens.
+  counted by an estimate. Claude Haiku 5.5 costs five times as much for a request with over 100,000 tokens of prompt, so
+  those are counted apart (`long`). A web search is counted at what OpenRouter billed, since the search fee is not in the tokens.
 - **Prices** come from Artificial Analysis. A daily Convex job fetches its model list with prices
   (`ARTIFICIAL_ANALYSIS_API_KEY`, set in production, in `.env.local` and passed to local instances by the stack) and
   caches it in `modelPrices`, one row per model and day, kept 13 months. A model Artificial Analysis doesn't list, or
   a token kind it has no price for (cached input), takes OpenRouter's models list as a fallback, marked as such.
 - **Dollars** for a call are its tokens times that day's cached prices. OpenRouter's reported `usage.cost` is recorded
-  beside it as a check; a gap above 5% across a day is listed in Superadmin › Costs.
+  beside it as a check of its part (Anthropic reports tokens, no dollars); a gap above 5% across a day is listed in Superadmin › Costs.
 - **Own subscriptions** (Codex, Claude Code through Spectra for desktop) cost Spectra nothing and never count toward
   the allowance. Their raw tokens are recorded with what they would have cost at the same prices, in a separate
   series (`source: own_subscription`), never added to Spectra's costs. They answer "what would this person cost if

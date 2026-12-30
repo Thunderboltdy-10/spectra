@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+mod at_work;
 mod desktop;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -473,6 +474,46 @@ impl LocalBridgeControl for SpectraLocalControl {
             folder.display()
         );
         Ok(agreed(&self.app, words, "Open a terminal in this project?", "Open terminal").await)
+    }
+    async fn allow_code_app(&self, folder: &std::path::Path, command: &str) -> Result<bool, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let words = format!(
+            "{}\n\nThis starts the project's app:\n{command}\n\nIt runs on this computer as you, and can do what any program you open can do. Only start a project you trust. Spectra won't ask again for this one.",
+            folder.display()
+        );
+        Ok(agreed(&self.app, words, "Start this project's app?", "Start").await)
+    }
+    async fn allow_never_ask(&self, folder: &std::path::Path) -> Result<bool, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let words = format!(
+            "{}\n\nCodex and Claude won't ask you about anything in this project any more. They can delete files, install programs, open passwords and change things outside this folder, as you, on this computer.\n\nYou can turn this off in Spectra whenever you like.",
+            folder.display()
+        );
+        Ok(agreed(&self.app, words, "Give Full access in this project?", "Give Full access").await)
+    }
+    async fn allow_full_access(&self) -> Result<bool, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let words = "Codex and Claude will do what you allowed in Spectra's Settings, under Permissions, without asking you, in every code project on this computer. With Full access they can delete files, install programs, open passwords and change the computer itself, as you.\n\nYou can turn this off in Spectra whenever you like.".to_string();
+        Ok(agreed(&self.app, words, "Give Full access on this computer?", "Give Full access").await)
+    }
+    async fn allow_code_device(&self, name: &str, number: &str) -> Result<bool, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Another question from Spectra is open on the computer. Answer that one first.".to_string())?;
+        let words = format!(
+            "{name} is signed in to your Spectra account and shows the number {number}.\n\nIf you say yes, it can write to the AI in your projects, change their files, open a command line and start their apps, on this computer, as you.\n\nSay yes only if that device is yours and shows this same number. You can take it back in Spectra's Settings, under Permissions.",
+        );
+        Ok(agreed(&self.app, words, "Let this device use your computer?", "It’s mine, let it in").await)
     }
     async fn sync_named(&self, path: &str) -> Result<Option<SyncedFile>, String> {
         let _selection = self
@@ -1308,6 +1349,7 @@ fn health_report(grants: &GrantRegistry, journal: &Journal, paused: bool) -> Dev
         paused,
         folders: mounts.len(),
         providers: onenote_sync::providers(),
+        programs: spectra_bridge_core::agent_relay::programs_now(),
         problem: problem.map(|(code, _)| code.to_owned()),
         // Only the folder's own name leaves the computer, as it already does
         // when the folder is registered; its parents stay local.
@@ -1334,12 +1376,14 @@ impl HealthReporter {
                     &last.problem,
                     &last.problem_folder,
                     &last.providers,
+                    &last.programs,
                 ) != (
                     report.paused,
                     report.folders,
                     &report.problem,
                     &report.problem_folder,
                     &report.providers,
+                    &report.programs,
                 ) || now.saturating_duration_since(*sent_at) >= HEALTH_REPORT_INTERVAL
             }
         }
@@ -3521,10 +3565,10 @@ async fn report_folders_if_changed(
     }
     // `again` means Spectra kept a gone folder because files are still in it;
     // the next report retries once those files have been dealt with.
-    if let Ok(answer) = report_folders(deployment, credential, mount_id, folders, complete).await {
-        if answer.get("again").and_then(serde_json::Value::as_bool) != Some(true) {
-            let _ = journal.set_config(&key, &fingerprint);
-        }
+    if let Ok(answer) = report_folders(deployment, credential, mount_id, folders, complete).await
+        && answer.get("again").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        let _ = journal.set_config(&key, &fingerprint);
     }
 }
 
@@ -3616,10 +3660,10 @@ fn apply_folder_op(grants: &GrantRegistry, root: &std::path::Path, op: &ClaimedF
             }
             let actual = folder_collision_path(root, std::path::Path::new(target));
             let destination = root.join(&actual);
-            if let Some(parent) = destination.parent() {
-                if let Err(error) = std::fs::create_dir_all(parent) {
-                    return io(error);
-                }
+            if let Some(parent) = destination.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                return io(error);
             }
             match std::fs::rename(&source, &destination) {
                 Ok(()) => FolderOpResult::Done {
@@ -6745,6 +6789,20 @@ It stays on this computer and stays in step with Spectra. Spectra AI can't run a
 
 /// Asks on this computer, in front of whatever is there.
 async fn agreed(app: &tauri::AppHandle, words: String, title: &str, yes: &str) -> bool {
+    loop {
+        let shown = std::time::Instant::now();
+        let confirmed = asked_once(app, words.clone(), title, yes).await;
+        if !(confirmed && shown.elapsed() < TOO_SOON_TO_HAVE_READ) {
+            return confirmed;
+        }
+    }
+}
+
+/// The window comes in front with Yes ready for Enter. A yes this soon was a key
+/// meant for the window before it, so it is asked again.
+const TOO_SOON_TO_HAVE_READ: std::time::Duration = std::time::Duration::from_millis(900);
+
+async fn asked_once(app: &tauri::AppHandle, words: String, title: &str, yes: &str) -> bool {
     let (answer_tx, answer_rx) = tokio::sync::oneshot::channel();
     let owner = PickerOwner::new(app);
     let message = app.dialog().message(words);
@@ -8364,6 +8422,7 @@ fn main() {
             let active_mount_syncs = app.state::<BridgeRuntime>().active_mount_syncs.clone();
             // Ctrl+Space, once the journal that keeps its setting is there.
             overlay::start(app.handle());
+            at_work::start(app.handle());
             let local_control = Arc::new(SpectraLocalControl {
                 app: app.handle().clone(),
                 state: state.clone(),

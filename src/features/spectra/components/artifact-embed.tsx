@@ -1,7 +1,7 @@
 "use client";
 
 import { useEmbedFromDevice } from "./use-embed-from-device";
-import { ArrowUpRight, Check, RotateCw, AlertCircle, FileQuestion, Laptop, LockKeyhole, Maximize2, Minimize2, Pencil, Pin, Layers, Plus, Radio, Send, X } from "@/components/icons/glyph-icons";
+import { ArrowUpRight, Check, RotateCw, AlertCircle, FileQuestion, LockKeyhole, Maximize2, Minimize2, Pencil, Pin, Layers, Plus, Radio, Send, X } from "@/components/icons/glyph-icons";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import type { SpectraArtifactEmbed } from "../data/api";
@@ -13,16 +13,21 @@ import { RetainedPinRecovery } from "./retained-pin-recovery";
 import { shouldMountArtifactEmbedRuntime } from "./artifact-embed-runtime";
 import { EmbedFace } from "./artifact-embed-faces";
 import { useEmbedContent } from "./use-embed-content";
-import { embedSections, embedShown, sectionNoun, shownSections, type EmbedShown } from "../../../../shared/embed-sections";
+import { embedSections, embedShown, embedSize, sheetGraph, shownSections, type EmbedShown, type EmbedSize } from "../../../../shared/embed-sections";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { embeddedFileKind } from "../files/file-kind";
+import type { WorkRegion } from "../anchors/locate";
+import { EmbedResize } from "./embed-resize";
+import { KeptOnComputer } from "./embed-kept-on-computer";
+import { EmbedShowChooser, hasChoice } from "./embed-show-chooser";
+import { GhostLines } from "@/components/ui/skeleton";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { useStudioContextItems, type StudioMenuItem } from "./studio-context-menu";
 
-export { whiteboardPreviewNodes, type WhiteboardPreviewNode } from "./artifact-embed-faces";
-
 /*
- * An embedded work is the same index card the shelf lays out (LIBRARY.md,
- * "The shelf"), set into the page: its kind's tab, its name, and its face,
- * which here is the work itself and works where it sits (artifact-embed-faces).
+ * An embedded work is one quiet frame around the work itself (EDITORS.md,
+ * "Embeds"): a bar with its kind's icon and its name, and its face, which is the
+ * work and works where it sits (artifact-embed-faces).
  * A click on the face opens the work beside the page, a double-click edits it
  * in place where the type allows (EDITORS.md, "Embeds"). The card's own
  * controls stay quiet until the reader comes near it.
@@ -39,13 +44,33 @@ const PREVIEW_CONTROLS =
 /** How long a click waits to see if it is the first of a double-click (which edits instead of opening). */
 const DOUBLE_CLICK_MS = 260;
 
-function pressedControl(event: ReactMouseEvent) {
+/** Whether a press was on something inside an embed that uses it, rather than on the embed as a thing. */
+export function pressedControl(event: ReactMouseEvent) {
   return event.target instanceof Element && Boolean(event.target.closest(PREVIEW_CONTROLS));
 }
 
 type EmbedAction =
   | "open" | "edit" | "expand" | "compact" | "live" | "pin" | "another" | "unstack" | "remove"
-  | "show" | "one" | "all" | `section:${string}`;
+  | "show" | "unsize";
+
+/** What keeps its shape as it is made larger or smaller: a picture, a slide, a graph, a board. */
+function keepsShape(type: string, shown: EmbedShown, file: ReturnType<typeof embeddedFileKind>) {
+  return type === "presentation" || type === "whiteboard" || Boolean(shown.chart) || (type === "resource" && (file === "image" || file === "pdf"));
+}
+
+/** The place inside the work an embed shows, so opening it lands there. */
+function regionShown(type: string, content: unknown, shown: EmbedShown, at: string | undefined): WorkRegion | undefined {
+  if (type === "resource") return undefined;
+  if (shown.range) return { id: shown.range, label: shown.range };
+  if (shown.chart) {
+    const graph = sheetGraph(content, shown.chart);
+    return graph ? { id: graph.id, label: graph.name } : undefined;
+  }
+  const id = shown.sections[0] ?? at;
+  if (!id) return undefined;
+  const name = embedSections(type, content).find((section) => section.id === id)?.name;
+  return { id, ...(name ? { label: name } : {}) };
+}
 
 type Status = { icon: typeof Send; title: string; detail: string };
 
@@ -144,13 +169,17 @@ export function ArtifactEmbed({
   onUnstack,
   onShow,
   seamless = false,
+  boxed = false,
+  held = false,
 }: {
   embed: SpectraArtifactEmbed;
   busy?: boolean;
-  onOpenSource?: (artifactId: string) => void;
+  /** Opens the work, at the part shown here. */
+  onOpenSource?: (artifactId: string, region?: WorkRegion) => void;
   onRetry?: () => void;
   onModeChange?: (mode: "compact" | "expanded") => void;
-  onResize?: (size: { width: number; height: number }) => void;
+  /** It was dragged to this size; nothing in it gives it its own size again. */
+  onResize?: (size: EmbedSize) => void;
   onRequestAccess?: () => void;
   onCancelAccessRequest?: (requestId: string) => void;
   /** Back to the live work: offered for a pinned version too, which only reads. */
@@ -173,8 +202,12 @@ export function ArtifactEmbed({
   onShow?: (shown: EmbedShown) => void;
   /** In running text a visualisation is part of the page: no card around it. */
   seamless?: boolean;
+  /** Its place has a size, and it fills that. */
+  boxed?: boolean;
+  /** Its place isn't chosen: a press is for the place, to choose or move it. */
+  held?: boolean;
 }) {
-  const embed = useEmbedFromDevice(reference);
+  const { embed, reading: readingDevice, retry: retryDevice } = useEmbedFromDevice(reference);
   const rootRef = useRef<HTMLElement | null>(null);
   const faceRef = useRef<HTMLDivElement | null>(null);
   // Right-clicking a reference offers what its own menu does.
@@ -193,12 +226,11 @@ export function ArtifactEmbed({
   // Once a code runtime has come on screen it stays mounted (see
   // shouldMountArtifactEmbedRuntime): no reload on scroll or alt-tab.
   const [runtimeMounted, setRuntimeMounted] = useState(false);
-  /* A drag on the native resize grip is the only thing that may persist a size.
-     Reading the box on any pointer-up would save a size the reader never chose
-     — a plain click, a text selection, or a pane resize would silently pin the
-     card. So we remember the box when the pointer goes down and write only if
-     that same interaction actually changed it. */
-  const dragOriginRef = useRef<{ width: number; height: number } | null>(null);
+  /** The size while it is being dragged. */
+  const [dragged, setDragged] = useState<EmbedSize | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  /** The part on show where they are stepped through. */
+  const [at, setAt] = useState<string>();
   const motionLevel = useSpectraMotion();
 
   // A visualisation waits until it nears the viewport for its first run, and a
@@ -288,11 +320,16 @@ export function ArtifactEmbed({
     .filter(Boolean)
     .join(", ");
 
+  const type = source.blueprintKey;
+  const shown = embedShown(embed.displayPreferences);
+  const open = onOpenSource ? () => onOpenSource(sourceId, regionShown(type, content, shown, at)) : undefined;
+
   const openFromPreview = (event: ReactMouseEvent) => {
-    if (!onOpenSource || pressedControl(event)) return;
+    // In a box, a press chooses or moves the box; its name and its menu open the work.
+    if (!open || boxed || pressedControl(event)) return;
     window.clearTimeout(openTimer.current);
-    if (!onEdit) return onOpenSource(sourceId);
-    openTimer.current = window.setTimeout(() => onOpenSource(sourceId), DOUBLE_CLICK_MS);
+    if (!onEdit) return open();
+    openTimer.current = window.setTimeout(open, DOUBLE_CLICK_MS);
   };
   const editFromPreview = (event: ReactMouseEvent) => {
     if (!onEdit || pressedControl(event)) return;
@@ -300,36 +337,18 @@ export function ArtifactEmbed({
     onEdit();
   };
 
-  const shown = embedShown(embed.displayPreferences);
   const drawn = shownSections(sections, shown);
-  // Parts chosen and since deleted no longer count: what is drawn is what is ticked.
-  const chosen = shown.show === "section" && !drawn.step ? drawn.sections.map((section) => section.id) : [];
-  const show = chosen.length ? "section" : shown.show === "all" ? "all" : "one";
-  const many = sectionNoun(source.blueprintKey, true);
-  const showItem: OverflowItem<EmbedAction> | null =
-    onShow && sections.length
-      ? {
-          key: "show",
-          label: `Choose ${many}`,
-          icon: Layers,
-          items: [
-            { key: "one", label: "One at a time", checked: show === "one" },
-            { key: "all", label: "All in order", checked: show === "all" },
-            ...sections.map((section, index) => ({
-              key: `section:${section.id}` as const,
-              label: section.name,
-              checked: chosen.includes(section.id),
-              divided: index === 0,
-            })),
-          ],
-        }
-      : null;
+  const show = shown.show === "section" && !drawn.step ? "section" : shown.show === "all" ? "all" : "one";
+  const size = boxed ? {} : embedSize(embed.displayPreferences);
+  const file = type === "resource" ? embeddedFileKind(source.title, source.nativeFormat) : null;
 
   const embedActions: OverflowItem<EmbedAction>[] = [
     ...(onOpenSource ? [{ key: "open" as const, label: "Open", icon: ArrowUpRight }] : []),
     ...(onEdit ? [{ key: "edit" as const, label: "Edit here", icon: Pencil, hint: "Double-click" }] : []),
-    ...(showItem ? [showItem] : []),
-    ...(onModeChange
+    ...(onShow && hasChoice(source) && !embed.keptOn ? [{ key: "show" as const, label: "Choose what shows here", icon: Layers }] : []),
+    ...(onResize && (size.width || size.height) ? [{ key: "unsize" as const, label: "Back to its own size", icon: Minimize2 }] : []),
+    // Something with a size of its own, or that shows whole anyway, has no more or less to it.
+    ...(onModeChange && !boxed && !size.height && !shown.chart && !shown.range && type !== "presentation" && type !== "code"
       ? [expanded
           ? { key: "compact" as const, label: "Show less", icon: Minimize2 }
           : { key: "expand" as const, label: "Show more", icon: Maximize2 }]
@@ -345,43 +364,35 @@ export function ArtifactEmbed({
     ...(onRemove ? [{ key: "remove" as const, label: "Remove from page", icon: X }] : []),
   ].map((item) => ({ ...item, disabled: busy && item.key !== "open" }));
   const runAction = (action: EmbedAction) => {
-    if (action === "open") onOpenSource?.(sourceId);
+    if (action === "open") open?.();
     else if (action === "edit") onEdit?.();
     else if (action === "expand") onModeChange?.("expanded");
     else if (action === "compact") onModeChange?.("compact");
     else if (action === "live") onUseLiveVersion?.();
     else if (action === "pin") onPinVersion?.();
     else if (action === "another") onStackAnother?.();
-    else if (action === "one" || action === "all") onShow?.({ show: action, sections: [] });
-    else if (action.startsWith("section:")) {
-      const id = action.slice("section:".length);
-      const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
-      // In the work's own order, however they were ticked; none left is the whole work again.
-      const ordered = sections.filter((section) => next.includes(section.id)).map((section) => section.id);
-      onShow?.(ordered.length ? { show: "section", sections: ordered } : { show: "one", sections: [] });
-    } else if (action === "unstack") onUnstack?.();
+    else if (action === "show") setChoosing(true);
+    else if (action === "unsize") onResize?.({});
+    else if (action === "unstack") onUnstack?.();
     else onRemove?.();
   };
-  menuItems.current = embedActions.flatMap((item) => (item.items ? item.items.filter((option) => option.key === "one" || option.key === "all") : [item])).map((item) => ({
+  menuItems.current = embedActions.map((item) => ({
     key: `embed-${item.key}`,
-    label: item.key === "one" ? `Show ${many} one at a time` : item.key === "all" ? `Show all ${many} in order` : item.label,
+    label: item.label,
     icon: typeof item.icon === "string" ? undefined : item.icon,
     hint: item.hint,
     disabled: item.disabled,
     onSelect: () => runAction(item.key),
   }));
 
-  // Seamless: only the visualisation, with its name and menu kept out of the
-  // way until the reader comes near. A stack, an editor and a saved version keep
-  // their tab, which says what they are.
-  const bare = seamless && isCode && !tabs && !editor && !pinned && !embed.sourceUnavailable && !embed.keptOn;
-  const sized = expanded
-    ? {
-        width: typeof embed.displayPreferences?.width === "number" ? embed.displayPreferences.width : undefined,
-        height: typeof embed.displayPreferences?.height === "number" ? embed.displayPreferences.height : undefined,
-        resize: onResize ? ("both" as const) : undefined,
-      }
-    : undefined;
+  // Seamless: what was put on the page as data (a visualisation, a picture or
+  // file, a graph, some cells, one slide) stands in the text by itself, its name
+  // and menu out of the way until the reader comes near. A stack, an editor and
+  // a saved version keep their bar, which says what they are.
+  const asData = isCode || type === "resource" && (file === "image" || file === "pdf") || Boolean(shown.chart || shown.range) || (type === "presentation" && show === "section");
+  const bare = seamless && asData && !tabs && !editor && !pinned && !embed.sourceUnavailable && !embed.keptOn;
+  const now = dragged ?? size;
+  const height = editor ? undefined : now.height;
 
   return (
     <section
@@ -393,17 +404,20 @@ export function ArtifactEmbed({
       data-show={sections.length ? show : undefined}
       data-seamless={bare || undefined}
       className="work-embed"
-      style={workCardStyle(source.blueprintKey)}
+      data-boxed={boxed || undefined}
+      data-sized={(!editor && (now.width || now.height)) ? "" : undefined}
+      data-dragged={dragged ? "" : undefined}
+      style={{ ...workCardStyle(source.blueprintKey, null, source.title, source.nativeFormat), width: editor ? undefined : now.width }}
     >
       <div className="work-embed-top">
-      {/* The tab names the work; its kind is in the icon and the card's hue.
+      {/* The bar names the work; its kind is in the icon and its hue.
           A stacked card has a tab for each of its works instead. */}
       {tabs ?? (
       <span className="work-card-tab work-embed-tab">
         <Icon className="size-3.5" aria-hidden />
         <span className="sr-only">{meta.label}: </span>
         {onOpenSource ? (
-          <button type="button" tabIndex={-1} onClick={() => onOpenSource(sourceId)} className="work-embed-title">
+          <button type="button" tabIndex={-1} onClick={open} className="work-embed-title">
             {source.title}
           </button>
         ) : (
@@ -424,8 +438,8 @@ export function ArtifactEmbed({
         ) : null}
       </span>
       )}
-      {/* Everything the reader can do to the embed itself waits in one menu on
-          its border, so the face holds only the work. */}
+      {/* Everything the reader can do to the embed itself waits in one menu at
+          the end of the bar, so the face holds only the work. */}
       <div className="work-embed-more">
         {editor && onDoneEditing ? (
           <button type="button" onClick={onDoneEditing} title="Stop editing here (Esc)" className="work-embed-done">
@@ -447,27 +461,7 @@ export function ArtifactEmbed({
       <div
         ref={faceRef}
         className="work-card-face work-embed-face"
-        style={sized}
-        onPointerDown={() => {
-          if (!onResize || !expanded || !faceRef.current) {
-            dragOriginRef.current = null;
-            return;
-          }
-          const bounds = faceRef.current.getBoundingClientRect();
-          dragOriginRef.current = { width: Math.round(bounds.width), height: Math.round(bounds.height) };
-        }}
-        onPointerCancel={() => {
-          dragOriginRef.current = null;
-        }}
-        onPointerUp={() => {
-          const origin = dragOriginRef.current;
-          dragOriginRef.current = null;
-          if (!onResize || !expanded || !faceRef.current || !origin) return;
-          const bounds = faceRef.current.getBoundingClientRect();
-          const width = Math.round(bounds.width);
-          const height = Math.round(bounds.height);
-          if (Math.abs(width - origin.width) > 3 || Math.abs(height - origin.height) > 3) onResize({ width, height });
-        }}
+        style={height ? { height } : undefined}
       >
         {editor ?? (
           <motion.div
@@ -476,7 +470,8 @@ export function ArtifactEmbed({
             data-life-key={embedLifeKey(embed.embedId)}
             data-life-launch=""
             data-embed-preview=""
-            data-opens={onOpenSource ? "true" : undefined}
+            data-opens={onOpenSource && !boxed ? "true" : undefined}
+            inert={held || undefined}
             onClick={openFromPreview}
             onDoubleClick={editFromPreview}
             initial={motionLevel.disabled ? false : { opacity: 0 }}
@@ -493,21 +488,37 @@ export function ArtifactEmbed({
             className="work-embed-body"
           >
             {embed.keptOn ? (
-              <p className="work-embed-kept">
-                <Laptop className="size-4 shrink-0" aria-hidden />
-                <span>
-                  <strong>Kept on {embed.keptOn.deviceName}</strong>
-                  Its contents stay on that computer, so they don&apos;t show here. Open it there to read it.
-                </span>
-              </p>
+              <KeptOnComputer kind={meta.label} kept={embed.keptOn} onRetry={retryDevice} onOpen={open} />
+            ) : readingDevice ? (
+              <GhostLines className="work-embed-waiting" />
             ) : shouldMountArtifactEmbedRuntime({ sourceType: source.blueprintKey, nearViewport, mounted: runtimeMounted }) ? (
-              <EmbedFace embed={embed} content={content} />
+              <EmbedFace embed={embed} content={content} onPart={setAt} fill={boxed} />
             ) : (
               <div className="work-embed-waiting" aria-hidden />
             )}
           </motion.div>
         )}
       </div>
+      {onResize && !editor && !busy && !embed.keptOn ? (
+        <EmbedResize frame={rootRef} face={faceRef} shaped={keepsShape(type, shown, file)} onDrag={setDragged} onResize={onResize} />
+      ) : null}
+      {onShow ? (
+        <Dialog open={choosing} onOpenChange={setChoosing}>
+          <DialogContent className="embed-show-dialog">
+            <DialogTitle className="sr-only">Choose what shows here</DialogTitle>
+            <DialogDescription className="sr-only">Pick the part of {source.title} this place shows.</DialogDescription>
+            <EmbedShowChooser
+              work={{ _id: sourceId, blueprintKey: type, title: source.title, updatedAt: source.updatedAt ?? 0, nativeFormat: source.nativeFormat }}
+              initial={shown}
+              action="Show this"
+              onEmbed={(next) => {
+                setChoosing(false);
+                onShow(next);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </section>
   );
 }

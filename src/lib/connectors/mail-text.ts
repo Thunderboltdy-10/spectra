@@ -4,6 +4,8 @@
  * so what is kept is what was written.
  */
 
+import { withoutElements, withoutTags } from "../../../shared/markup";
+
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 function decodeEntities(text: string) {
@@ -16,14 +18,17 @@ function decodeEntities(text: string) {
   });
 }
 
+/** Longer than any letter: what comes after is a newsletter's styles or someone's joke. */
+const MOST_READ = 2_000_000;
+
 function htmlText(html: string) {
   return decodeEntities(
-    html
-      .replace(/<(script|style|head|title)[^>]*>[\s\S]*?<\/\1>/gi, "")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|table)>/gi, "\n")
-      .replace(/<li[^>]*>/gi, "- ")
-      .replace(/<[^>]+>/g, ""),
+    withoutTags(
+      withoutElements(html, ["script", "style", "head", "title"])
+        .replace(/<br\s{0,9}\/?>/gi, "\n")
+        .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|table)>/gi, "\n")
+        .replace(/<li(?![\w-])[^<>]*>/gi, "- "),
+    ),
   );
 }
 
@@ -31,7 +36,7 @@ function htmlText(html: string) {
 const QUOTE_START = /^(On .{4,200} wrote:|-{2,}\s*Original Message\s*-{2,}|From: .+\n(Sent|Date): .+)$/im;
 
 export function mailText(body: string, isHtml: boolean) {
-  let text = (isHtml ? htmlText(body) : body).replace(/\r\n?/g, "\n");
+  let text = (isHtml ? htmlText(body.slice(0, MOST_READ)) : body.slice(0, MOST_READ)).replace(/\r\n?/g, "\n");
   const quote = QUOTE_START.exec(text);
   if (quote && quote.index > 40) text = text.slice(0, quote.index);
   return text

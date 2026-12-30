@@ -1,0 +1,16 @@
+{
+  "keys": [
+    ".env", "api/.env.local", ".ENV", ".env.production", ".env.bak", "prod.env", "deploy/staging.env", ".envrc", ".dev.vars", ".dev.vars.production",
+    ".npmrc", ".pypirc", ".netrc", "_netrc", ".pgpass", ".my.cnf", ".htpasswd", ".git-credentials", ".dockercfg", ".credentials.json", ".vault-token",
+    "credential", "credentials", "credentials.json", "config/credentials.yml.enc", "secrets.json", "secrets.yml", "k8s/secrets.yaml", "secrets.toml", "secret.json",
+    "a/id_rsa", "id_ed25519", "id_ed25519_work", "x.pem", "server.key", "config/master.key", "AuthKey_X.p8", "a.p12", "a.pfx", "a.jks", "a.keystore", "a.kdbx", "a.ppk", "home.ovpn",
+    "infra/terraform.tfvars", "prod.auto.tfvars", "terraform.tfvars.json", "terraform.tfstate", "terraform.tfstate.backup",
+    "service-account.json", "serviceAccountKey.json", "gcp/service_account_prod.json", "shop-firebase-adminsdk-ab12.json", "client_secret_123.apps.json",
+    "local.settings.json", "kubeconfig", "home/.kube/config", ".docker/config.json", ".aws/config", ".ssh/known_hosts", ".gnupg/x", ".codex/auth.json"
+  ],
+  "others": [
+    ".env.example", ".env.sample", ".env.template", ".env.dist", "example.env", ".dev.vars.example", "src/env.d.ts", "src/environment.ts",
+    "src/credentials.ts", "credentials.test.tsx", "src/secrets.py", "secrets.md", "keyboard.ts", "README.md", "id_ed25519.pub", "id_rsa_work.pub",
+    "service-account.ts", "terraform.tf", "variables.tf", "config.json", "auth.json", "settings.json", "notes/aws/config", "monkey.json", "keys.ts"
+  ]
+}

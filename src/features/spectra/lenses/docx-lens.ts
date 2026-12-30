@@ -4093,7 +4093,7 @@ function chromeTemplate(root: XmlElement) {
       return `${words[0]}\t${words.slice(1, -1).filter(Boolean).join("  ")}\t${words.at(-1)}`;
     });
   });
-  return linesIn(root).join("\n").replace(/\n+$/u, "");
+  return linesIn(root).join("\n").replace(/(?<!\n)\n+$/u, "");
 }
 
 function pageSetupFromDocument(document: Document) {
@@ -5081,7 +5081,7 @@ export async function docxProjectionSemanticDigest(projection: Pick<DocxProjecti
     return {
       ...rest,
       ...(inline && !plainOnly ? { inlineContent: inline } : {}),
-      text: block.text.replace(/ +$/u, ""),
+      text: block.text.replace(/(?<! ) +$/u, ""),
     };
   });
   return sha256Payload(
@@ -5131,7 +5131,7 @@ function runsAgree(
   const want = spans(requested);
   let readIndex = 0, wantIndex = 0, readAt = 0, wantAt = 0;
   const trimmedEnd = (list: typeof read, index: number, at: number) =>
-    list.slice(index).every((span, offset) => !span.object && !span.text.slice(offset ? 0 : at).replace(/ +$/u, ""));
+    list.slice(index).every((span, offset) => !span.object && !span.text.slice(offset ? 0 : at).replace(/(?<! ) +$/u, ""));
   while (readIndex < read.length && wantIndex < want.length) {
     const got = read[readIndex]!;
     const asked = want[wantIndex]!;
@@ -5320,7 +5320,7 @@ export async function docxProjectionReadbackDigest(
       semanticInline
         .map((item) => (typeof item.text === "string" ? item.text : ""))
         .join("")
-        .replace(/ +$/u, "") === block.text.replace(/ +$/u, "");
+        .replace(/(?<! ) +$/u, "") === block.text.replace(/(?<! ) +$/u, "");
     const {
       attrs: _readbackAttrs,
       inlineContent: _readbackInlineContent,
@@ -5328,7 +5328,7 @@ export async function docxProjectionReadbackDigest(
     } = block;
     const plainRuns = block.inlineContent?.every((item) => item.kind === "text");
     const textMatchesRuns = !plainRuns
-      || block.inlineContent!.map((item) => ("text" in item ? item.text : "")).join("").replace(/ +$/u, "") === block.text.replace(/ +$/u, "");
+      || block.inlineContent!.map((item) => ("text" in item ? item.text : "")).join("").replace(/(?<! ) +$/u, "") === block.text.replace(/(?<! ) +$/u, "");
     // A paragraph Word reads as one plain run has no runs of its own; its text
     // and summary format are that run, which a request's runs may still match.
     const readRuns: DocxRichInline[] | undefined = block.inlineContent ?? (

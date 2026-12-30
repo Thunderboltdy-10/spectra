@@ -3,10 +3,10 @@
 import { GhostLines } from "@/components/ui/skeleton";
 import { Stepper } from "./artifact-embed-stepper";
 import dynamic from "next/dynamic";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarDays } from "@/components/icons/glyph-icons";
 import type { SpectraArtifactEmbed } from "../data/api";
-import { codeAtPage, codePageLinked, embedSections, embedShown, sectionNoun, shownSections, type EmbedSection } from "../../../../shared/embed-sections";
+import { codeAtPage, codePageLinked, embedSections, embedShown, embedSize, sectionNoun, shownSections, type EmbedSection } from "../../../../shared/embed-sections";
 import { normalizeCodeContent } from "../code/model";
 import { LiveCodeRuntime } from "./live-code-runtime";
 import { PublishedCodeRuntime } from "./published-code-runtime";
@@ -17,7 +17,13 @@ import { ArtifactEmbedQuiz } from "./artifact-embed-quiz";
 import { plainTextFromStored } from "../rich-content";
 import { SpectraStoredText } from "./spectra-rich-content";
 import { normalizePresentationContent } from "../presentation/model";
+import { Button } from "@/components/ui/button";
+import { CODE_AVAILABLE, projectHref } from "../code/projects/available";
+import { useSpectraRouter } from "../hooks/use-spectra-router";
+import { runsHere, wordsOf } from "./code/code-home";
 import { useWorkPreview, type PreviewSource } from "../artifacts/use-work-previews";
+import { deckCards } from "./artifact-content-model";
+import { useWorkAssets } from "./use-embed-content";
 
 /*
  * The face of an embedded work: the part of the card that is the work itself,
@@ -32,7 +38,8 @@ import { useWorkPreview, type PreviewSource } from "../artifacts/use-work-previe
    loads it only when a deck's face is first shown. */
 const BoardView = dynamic(() => import("../whiteboard/board-view").then((module) => module.BoardView), { ssr: false });
 const DocumentReader = dynamic(() => import("./embed-document-face"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
-const SheetFace = dynamic(() => import("./embed-sheet-face"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
+const FileFace = dynamic(() => import("./embed-file-face"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
+const SheetPart = dynamic(() => import("./embed-sheet-part"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
 const SlideCanvas = dynamic(
   () => import("./presentation-slide-canvas").then((module) => module.SlideCanvas),
   { ssr: false },
@@ -48,7 +55,7 @@ function records(value: unknown) {
   return Array.isArray(value) ? value.map(record) : [];
 }
 
-/* Rich fields (quiz prompts, option text, card faces) are stored as HTML or
+/* Rich fields (quiz prompts, option text) are stored as HTML or
    Markdown by their studios. A summary reads them as words through the shared
    model — never injected markup and never the raw tags. */
 function textFrom(value: unknown, limit = 360): string {
@@ -75,66 +82,6 @@ function textFrom(value: unknown, limit = 360): string {
     : String(value).slice(0, limit);
 }
 
-export type WhiteboardPreviewNode = {
-  id: string;
-  label: string;
-  /** Percent of the frame, from the node's place on the board. */
-  left: number;
-  top: number;
-};
-
-const finite = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
-
-/**
- * A board preview keeps the board's own arrangement: each node sits where it
- * sits on the board's current page, scaled into the frame, so a flow chart
- * still reads as one and two nodes side by side stay side by side.
- */
-export function whiteboardPreviewNodes(
-  content: Record<string, unknown>,
-  limit: number,
-): WhiteboardPreviewNode[] {
-  const all = records(content.nodes).filter((node) => node.hidden !== true);
-  const viewportPage = record(content.viewport).pageId;
-  const page =
-    typeof viewportPage === "string"
-      ? viewportPage
-      : records(content.pages)[0]?.id;
-  const onPage =
-    typeof page === "string" && all.some((node) => node.pageId === page)
-      ? all.filter((node) => node.pageId === page)
-      : all;
-  const nodes = onPage.slice(0, limit);
-  const placed = nodes.filter((node) => finite(node.x) && finite(node.y));
-  const minX = Math.min(...placed.map((node) => node.x as number));
-  const minY = Math.min(...placed.map((node) => node.y as number));
-  const maxX = Math.max(...placed.map((node) => node.x as number));
-  const maxY = Math.max(...placed.map((node) => node.y as number));
-  const spanX = maxX - minX;
-  const spanY = maxY - minY;
-  return nodes.map((node, index) => {
-    const label = textFrom(node.content, 70) || String(node.type ?? "Node");
-    const id = String(node.id ?? index);
-    if (!finite(node.x) || !finite(node.y))
-      return {
-        id,
-        label,
-        left: 8 + ((index * 23) % 70),
-        top: 10 + ((index * 31) % 68),
-      };
-    // 6–76% across and 8–72% down leaves room for the node's own box.
-    const left = spanX > 0 ? 6 + ((node.x - minX) / spanX) * 70 : 40;
-    const top = spanY > 0 ? 8 + ((node.y - minY) / spanY) * 64 : 40;
-    return {
-      id,
-      label,
-      left: Math.round(left * 10) / 10,
-      top: Math.round(top * 10) / 10,
-    };
-  });
-}
-
 /**
  * A work's parts as this embed shows them: one at a time with a stepper, or
  * the ones chosen one after another. A work with a single part is just itself.
@@ -144,14 +91,21 @@ function Parts({
   step,
   noun,
   part,
+  onPart,
 }: {
   sections: readonly EmbedSection[];
   step: boolean;
   noun: string;
   /** `open` shows another part, where they are shown one at a time. */
   part: (section: EmbedSection | undefined, open?: (id: string) => void) => ReactNode;
+  /** Another part came on show. */
+  onPart?: (id: string) => void;
 }) {
-  const [index, setIndex] = useState(0);
+  const [index, turnTo] = useState(0);
+  const setIndex = (next: number) => {
+    turnTo(next);
+    if (sections[next]) onPart?.(sections[next].id);
+  };
   if (!sections.length) return <>{part(undefined)}</>;
   if (step) {
     const at = Math.min(index, sections.length - 1);
@@ -211,7 +165,7 @@ function DocumentReadFace({ work }: { work: PreviewSource }) {
     <div ref={ref} className="work-embed-document">
       {preview === undefined ? <GhostLines count={3} className="py-2" /> : null}
       {preview !== undefined && !heading && !lines.length ? <p className="work-embed-empty">Nothing written yet</p> : null}
-      {heading ? <h4>{heading}</h4> : null}
+      {heading && heading.trim() !== work.title?.trim() ? <h4>{heading}</h4> : null}
       {lines.map((line, index) => (
         <p key={index}>{line}</p>
       ))}
@@ -224,48 +178,26 @@ function DocumentFace({ content, compact, work, sectionId }: { content: Record<s
   if (!records(content.blocks).length && !content.tiptap) return <DocumentReadFace work={work} />;
   return (
     <div className="work-embed-document" data-section={sectionId ? "" : undefined}>
-      <DocumentReader content={content} sectionId={sectionId} compact={compact} />
+      <DocumentReader content={content} title={work.title} sectionId={sectionId} compact={compact} />
     </div>
   );
 }
 
-/* Turning a card and stepping through the deck read the work; they never
-   change it, so an embedded deck can always be studied where it sits. */
-function Flashcard({ card }: { card: Record<string, unknown> }) {
-  const [revealed, setRevealed] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() => setRevealed((value) => !value)}
-      className="work-embed-flashcard"
-      data-side={revealed ? "back" : "front"}
-      aria-label={revealed ? "Show the question" : "Show the answer"}
-    >
-      <span key={String(revealed)} className="work-embed-turn">
-        <SpectraStoredText
-          value={textFrom(revealed ? card.back : card.front, 600)}
-          fallback="Empty card"
-          className="work-embed-card-words"
-        />
-        {revealed && card.explanation ? (
-          <small>
-            <SpectraStoredText value={textFrom(card.explanation, 600)} inline />
-          </small>
-        ) : null}
-      </span>
-    </button>
-  );
-}
+const CardFace = dynamic(() => import("./embed-card-face"), { ssr: false, loading: () => <GhostLines count={2} className="p-4" /> });
+
+const PICTURED = new Set(["image", "video"]);
 
 /** The deck's own slides, drawn by the same canvas the studio draws them with. */
-function SlideFace({ content, slideId }: { content: Record<string, unknown>; slideId?: string }) {
+function SlideFace({ content, slideId, artifactId }: { content: Record<string, unknown>; slideId?: string; artifactId: string }) {
   const deck = useMemo(() => normalizePresentationContent(content), [content]);
+  const pictured = deck.slides.some((slide) => slide.objects.some((object) => PICTURED.has(object.type)) || Boolean(slide.background));
+  const assets = useWorkAssets(pictured ? artifactId : null);
   const at = slideId ? records(content.slides).findIndex((slide, index) => (slide.id ? slide.id === slideId : `slide${index}` === slideId)) : 0;
   const slide = deck.slides.find((candidate) => candidate.id === slideId) ?? deck.slides[Math.max(0, at)];
   if (!slide) return <p className="work-embed-empty">No slides yet</p>;
   return (
     <div className="work-embed-slide">
-      <SlideCanvas slide={slide} deck={deck} assets={[]} readOnly compact />
+      <SlideCanvas slide={slide} deck={deck} assets={assets} readOnly compact embeds="alive" />
     </div>
   );
 }
@@ -317,17 +249,21 @@ function AgentFace({ content }: { content: Record<string, unknown> }) {
 }
 
 /** The usable face of one embedded work. */
-export function EmbedFace({ embed, content: given }: { embed: SpectraArtifactEmbed; content?: Record<string, unknown> }) {
+export function EmbedFace({ embed, content: given, onPages, onPart, fill = false }: { embed: SpectraArtifactEmbed; content?: Record<string, unknown>; /** Its place gives it a height: a graph takes all of it. */ fill?: boolean; /** How many pages a file turned out to have. */ onPages?: (count: number) => void; /** Another of its parts was turned to. */ onPart?: (id: string) => void }) {
   const source = embed.source;
   const type = source?.blueprintKey;
   const content = useMemo(() => given ?? record(source?.snapshot?.content), [given, source?.snapshot?.content]);
   const all = useMemo(() => embedSections(type ?? "", content), [type, content]);
-  if (!type || !source || !isArtifactTypeKey(type)) return null;
+  if (!type || !source) return null;
   const compact = embed.mode === "compact";
   const shown = embedShown(embed.displayPreferences);
+  const { height } = embedSize(embed.displayPreferences);
+  if (type === "resource")
+    return <FileFace work={{ _id: source.artifactId, blueprintKey: "resource", updatedAt: source.updatedAt ?? 0, title: source.title, nativeFormat: source.nativeFormat }} pages={shown.sections} onPages={onPages} />;
+  if (!isArtifactTypeKey(type)) return null;
   const { sections, step } = shownSections(all, shown);
   const parts = (part: (section: EmbedSection | undefined, open?: (id: string) => void) => ReactNode) => (
-    <Parts sections={sections} step={step} noun={sectionNoun(type)} part={part} />
+    <Parts sections={sections} step={step} noun={sectionNoun(type)} part={part} onPart={onPart} />
   );
   switch (type) {
     case "document":
@@ -336,31 +272,72 @@ export function EmbedFace({ embed, content: given }: { embed: SpectraArtifactEmb
           content={content}
           compact={compact}
           sectionId={section?.id}
-          work={{ _id: source.artifactId, blueprintKey: "document", updatedAt: source.updatedAt ?? 0 }}
+          work={{ _id: source.artifactId, blueprintKey: "document", updatedAt: source.updatedAt ?? 0, title: source.title }}
         />
       ));
-    case "flashcard_deck":
+    case "flashcard_deck": {
+      const cards = deckCards(content);
       if (!records(content.cards).length) return <p className="work-embed-empty">No cards yet</p>;
-      return parts((section) => <Flashcard card={record(partOf(content.cards, "c", section))} />);
+      const place = (section: EmbedSection | undefined) => (section ? Math.max(0, all.findIndex((entry) => entry.id === section.id)) : 0);
+      return parts((section) => <CardFace card={cards[place(section)]!} />);
+    }
     case "quiz":
       return <ArtifactEmbedQuiz embed={embed} shown={sections.length ? sections.map((section) => section.id) : undefined} step={step || !sections.length} />;
     case "planner_task":
       return <TaskFace content={content} />;
     case "presentation":
-      return parts((section) => <SlideFace content={content} slideId={section?.id} />);
+      return parts((section) => <SlideFace content={content} slideId={section?.id} artifactId={source.artifactId} />);
     case "sheets":
-      return parts((section) => <SheetFace content={content} sheetId={section && String(partOf(content.sheets, "sheet", section)?.id ?? "")} compact={compact} />);
+      if (shown.chart || shown.range) return <SheetPart content={content} chart={shown.chart} range={shown.range} tall={fill || Boolean(height)} />;
+      return parts((section) => <SheetPart content={content} sheetId={section && String(partOf(content.sheets, "sheet", section)?.id ?? "")} />);
     case "whiteboard":
-      return parts((section) => <BoardView content={content} pageId={section?.id} artifactId={source.artifactId} />);
+      return parts((section) => <BoardFace content={content} pageId={section?.id} artifactId={source.artifactId} mostHeight={height ?? (compact ? 380 : 640)} boxed={fill} />);
     case "timetable":
       return <TimetableFace content={content} compact={compact} />;
     case "agent":
       return <AgentFace content={content} />;
-    case "code":
+    case "code": {
+      const project = normalizeCodeContent(content);
+      if (project.project) return <FolderProjectFace artifactId={source.artifactId} computer={project.project.computer} />;
+      // Nothing in it runs: what it says about itself, not its files.
+      const words = runsHere(project) ? null : wordsOf(project);
+      if (words) return <div className="work-embed-document"><SpectraStoredText value={words.source} className="work-embed-document-prose" /></div>;
       return parts((section, open) => <CodeFace embed={embed} content={content} pageId={section?.id} onPage={open} />);
+    }
     default:
       return null;
   }
+}
+
+/** A board drawn whole: within the box a person gave it on another board, or up to a height of its own. */
+function BoardFace({ boxed, mostHeight, ...board }: { content: Record<string, unknown>; pageId?: string; artifactId: string; mostHeight: number; boxed: boolean }) {
+  const inside = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const box = boxed ? inside.current?.closest<HTMLElement>("[data-boxed] > .work-embed-face") : null;
+    if (!box) return;
+    const measure = () => {
+      const { paddingTop, paddingBottom } = getComputedStyle(box);
+      const steps = box.querySelector<HTMLElement>(".work-embed-stepper")?.offsetHeight ?? 0;
+      setRoom(Math.max(60, box.clientHeight - Number.parseFloat(paddingTop) - Number.parseFloat(paddingBottom) - steps));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [boxed]);
+  return <div ref={inside}><BoardView {...board} mostHeight={room || mostHeight} /></div>;
+}
+
+/** A project in a folder isn't here to run: where it is, and the way to it. */
+function FolderProjectFace({ artifactId, computer }: { artifactId: string; computer?: string }) {
+  const router = useSpectraRouter();
+  return (
+    <div className="work-embed-folder">
+      <span>{computer ? `In a folder on ${computer}` : "In a folder on your computer"}</span>
+      {CODE_AVAILABLE ? <Button variant="secondary" size="sm" onClick={() => router.push(projectHref(artifactId))}>Open in Code</Button> : null}
+    </div>
+  );
 }
 
 function CodeFace({ embed, content, pageId, onPage }: { embed: SpectraArtifactEmbed; content: Record<string, unknown>; pageId?: string; onPage?: (id: string) => void }) {

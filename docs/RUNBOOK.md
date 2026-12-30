@@ -91,19 +91,22 @@ there is none yet), in this order, so each part only calls parts already out:
 1. **Convex** when `convex/` or `shared/` changed. Functions go first so the new
    app never calls one that isn't there. Changes must work with the app and
    Bridges still running the old code.
-2. **Workers** whose folder changed, each with its own `npm run deploy`. The
+2. **Push `main`**; Vercel builds it. The app now live and the new Convex may
+   not fit together (`shared/from-server.ts`), so its build begins at once and
+   the rest goes out while it runs. A build that fails then leaves people
+   without answers: try the commit first, in a fresh copy (`git worktree add`,
+   `npm ci`, `npm run build`).
+3. **Workers** whose folder changed, each with its own `npm run deploy`. The
    events worker gets production's Convex site address
    (`NEXT_PUBLIC_CONVEX_SITE_URL`) in place of the local one in its
    `wrangler.jsonc`. The telemetry worker is skipped until its D1 database
    exists (`workers/telemetry/README.md`). The assistants worker goes with any
    change to the app: it serves the view ChatGPT and Claude show, built from the
    app's own code (`workers/assistants/README.md` has its first-time steps).
-3. **Gateway** when any file its Dockerfile copies changed (the script reads
+4. **Gateway** when any file its Dockerfile copies changed (the script reads
    the `COPY` lines), or the Dockerfile or `fly.toml` did. Always one machine:
    `--ha=false`.
-4. **Push `main`**; Vercel builds it. The script waits for the build when
-   `VERCEL_TOKEN` is set.
-5. Tags the commit `prod-<date>-<time>` and lists the one-off jobs below that
+5. Waits for the build when `VERCEL_TOKEN` is set, tags the commit `prod-<date>-<time>` and lists the one-off jobs below that
    are still open.
 
 Workers and the gateway use `CLOUDFLARE_API_TOKEN` and `FLY_API_TOKEN` from
@@ -126,6 +129,67 @@ Spectra for desktop is never released from here: only Pablo pushes a
 
 A background job counts as a loop past 3,000 runs a day or 25 failures a day
 (`convex/ops.ts`).
+
+## Replacing keys
+
+Names only; values never go in git, a chat or a command line. Put a new key in only when the code that could have
+shown the old one is no longer live: until then the new one can be read the same way. For the keys the old
+server-side Python and picture reading could have shown, that means: both fixes live first, then every key. "Vercel" is the project's
+production settings, and a change there counts from the next deployment. Change `.env.deploy.production` too.
+
+| Key | Where to replace it | What breaks meanwhile |
+|---|---|---|
+| `CLERK_SECRET_KEY` | Clerk, then Vercel | Sign-in on the server until both match. Clerk can hold two keys: add the new one first |
+| `CLERK_WEBHOOK_SECRET` | Clerk webhook, then Vercel | Account changes wait, and Clerk sends them again |
+| `ANTHROPIC_API_KEY` | Claude Console, then Vercel (not Convex) | Nothing: OpenRouter answers meanwhile, and a new key is tried with the next answer |
+| `OPENROUTER_API_KEY` | OpenRouter, then Vercel and Convex | AI answers. Make the new key first and nothing stops |
+| `RESEND_API_KEY` | Resend, then Vercel | Invitations and contact letters. Same order |
+| `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_SECRET`, `NOTION_CLIENT_SECRET` | Each provider's console, then Vercel | New connections and token renewals. Google and Microsoft can hold two at once |
+| `SPECTRA_COLLAB_TOKEN_SECRET` | Vercel, Fly, and `GATEWAY_KEY` of the assistants Worker (`workers/assistants/key.mjs`) | Open rooms and Bridges reconnect. ChatGPT and Claude must be connected again |
+| `SPECTRA_COLLAB_BRIDGE_KEY` | Vercel, Convex and Fly together | Saving from rooms, scheduled jobs and the Bridge's ticket until all three match |
+| `SPECTRA_SECRET_BRIDGE_KEY` | Vercel and Convex together | Uploads, the contact form (its key is made from this one, so the site and Convex have to go out together). Public links made by the AI get new addresses, so old ones stop |
+| `SPECTRA_CONNECTOR_BRIDGE_KEY` | Vercel and Convex together | ManageBac sync |
+| `SPECTRA_EVENTS_KEY` | Vercel, Convex, and `EVENTS_KEY` of the events Worker | News from Google, OneDrive and Notion until the watches are renewed |
+| `SPECTRA_AGENT_EVAL_BRIDGE_KEY`, `SPECTRA_AGENT_MANIFEST_SIGNING_KEY`, `SPECTRA_MANAGEBAC_WORKER_HTTP_KEY` | Vercel (and Convex), only if set | Agent checks, agent files, ManageBac work |
+| `SPECTRA_MASTER_ENCRYPTION_KEY` | Vercel, with the steps below | Nothing, with the steps below |
+
+These should not be on Vercel at all; replace any that is: `BLOB_SIGNING_KEY`, `TELEMETRY_READ_SECRET`,
+`GATEWAY_TELEMETRY_SECRET`, `CONVEX_DEPLOY_KEY`, `MANAGEBAC_API_KEY`.
+
+### The master key
+
+**Never just swap it.** It locks everyone's Google, Microsoft, Notion and GitHub tokens and the schools' ManageBac
+keys. Swapped without these steps, everyone connects again and schools enter their keys again. It also locks the
+AI's own notes of a chat (`spectraTalks`), which need no moving: they open with either key, last 30 days at most, and
+one that doesn't open is begun anew from the chat's words.
+
+1. Make the new key: `openssl rand -base64 32`.
+2. On Vercel and in `.env.deploy.production`: `SPECTRA_MASTER_ENCRYPTION_KEY` gets the new key,
+   `SPECTRA_MASTER_ENCRYPTION_KEY_BEFORE` the old one. Deploy. Values now open with either key and are locked with the
+   new one.
+3. Wait 15 minutes, so nothing started under the old deployment still runs: it can't open what the job moves.
+4. Look: `npm run ops:reseal`. It counts what is done and left, and changes nothing.
+5. Do it: `npm run ops:reseal -- --yes`. 100 at a time. It can be stopped and run again; what is done stays done.
+   Run it until it says nothing is left under the old key.
+6. A value that opens with neither key is named by its row id and left as it is. That connection already didn't
+   work: the person is asked to connect again.
+7. A day later, remove `SPECTRA_MASTER_ENCRYPTION_KEY_BEFORE` in both places and deploy.
+
+To go back before step 7, swap the two values, deploy, wait, and run step 5 again. Backups of Convex from before still
+hold values under the old key. If somebody may have seen both the old key and the stored values, moving them isn't
+enough: have people disconnect and connect again, and schools make new keys.
+
+## Credit for Spectra AI
+
+Spectra AI's answers use prepaid credit in the Claude Console; when it is used up, OpenRouter answers and nobody notices
+([HARNESS.md](ai/HARNESS.md#when-it-cant-answer)).
+
+1. In the Claude Console make a workspace for Spectra and give it a monthly spending limit. Leave **auto-reload off** in
+   Billing: nothing in Spectra can buy credit, that setting can.
+2. Add credit, make a key in that workspace, and put it in Vercel as `ANTHROPIC_API_KEY` (production, not Convex). It
+   counts from the next deployment.
+3. After topping up, press **Try now** under Emergency stop in the admin console, or wait: it is tried again within an
+   hour.
 
 ## One-off jobs
 

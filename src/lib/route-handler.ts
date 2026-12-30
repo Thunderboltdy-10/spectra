@@ -37,6 +37,8 @@ function normalizeErrorStatus(message: string) {
   // A mailbox Spectra may not read, or a connection that ended: the person's to fix.
   if (message.startsWith("MAIL_NOT_ON") || message.startsWith("MAIL_SEND_ONLY")) return 403;
   if (message.startsWith("CONNECTION_NOT_FOUND")) return 404;
+  // Work on the person's computer from a device it didn't let in.
+  if (message.startsWith("NOT_LET_IN")) return 403;
   if (message.startsWith("CONNECTION_REVOKED")) return 409;
   if (message.startsWith("QUIZ_PRACTICE_NOT_PUBLISHED:")) return 409;
   // ManageBac refused the key: the administrator's to correct, not a server failure.
@@ -93,6 +95,15 @@ export function errorStatus(error: unknown) {
   return normalizeErrorStatus(readConvexError(error).message);
 }
 
+/** A fault in the program or the connection. Its text can quote what it failed
+ * on, a header with a key in it for one, so it is never read out. */
+const isFault = (error: unknown) =>
+  error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError || error instanceof SyntaxError ||
+  (error instanceof Error && "code" in error && /^(?:E[A-Z]|ERR_|UND_ERR)/.test(String(error.code)));
+
+/** What an error says, for an answer people read: a fault is never quoted. */
+export const errorWords = (error: unknown, otherwise: string) => (error instanceof Error && !isFault(error) ? error.message : otherwise);
+
 function parseCodeAndMessage(normalized: string) {
   const [prefix, ...rest] = normalized.split(":");
   if (/^[A-Z0-9_]+$/.test(prefix) && rest.length > 0) {
@@ -139,8 +150,9 @@ export async function withRouteErrorHandling<T>(
       error instanceof Error ? error.message : PUBLIC_SERVER_FAILURE;
     const unwrapped =
       error instanceof Error ? readConvexError(error).message : rawMessage;
-    const status = normalizeErrorStatus(unwrapped);
-    const { code, message } = parseCodeAndMessage(unwrapped);
+    const fault = isFault(error);
+    const status = fault ? 500 : normalizeErrorStatus(unwrapped);
+    const { code, message } = fault ? { code: "INTERNAL_ERROR", message: "" } : parseCodeAndMessage(unwrapped);
     const safeMessage = status >= 500 && status !== 503 ? PUBLIC_SERVER_FAILURE : message;
     const requestId = logger.context.requestId || randomUUID().slice(0, 8);
 

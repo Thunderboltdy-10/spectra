@@ -16,15 +16,19 @@ export type SearchFieldProps = Omit<React.InputHTMLAttributes<HTMLInputElement>,
   onChange: (value: string) => void;
   /** The field's name, read aloud; the placeholder when none is given. */
   label: string;
+  /** Shown before the words: what the search was understood to say, as labels. */
+  leading?: React.ReactNode;
   /** Shown at the end of the field: a clear button appears there by itself once something is typed. */
   trailing?: React.ReactNode;
+  /** What Clear does when the field holds more than its words. */
+  onClearAll?: () => void;
   /** A press of Clear also empties the field; off where Escape is handled by the caller. */
   clearable?: boolean;
   className?: string;
 };
 
 export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
-  { value, onChange, label, trailing, clearable = true, className, placeholder, ...input },
+  { value, onChange, label, leading, trailing, onClearAll, clearable = true, className, placeholder, ...input },
   ref,
 ) {
   return (
@@ -37,6 +41,7 @@ export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(
       )}
     >
       <Icon name="search" size={18} />
+      {leading}
       <input
         ref={ref}
         type="search"
@@ -48,11 +53,11 @@ export const SearchField = React.forwardRef<HTMLInputElement, SearchFieldProps>(
         {...input}
       />
       {trailing}
-      {clearable && value ? (
+      {clearable && (value || leading) ? (
         <button
           type="button"
           aria-label="Clear search"
-          onClick={() => onChange("")}
+          onClick={() => (onClearAll ? onClearAll() : onChange(""))}
           className="-mr-1.5 grid size-6 shrink-0 place-items-center rounded-chip text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]"
         >
           <Icon name="close" size={14} />

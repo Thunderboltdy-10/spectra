@@ -1,5 +1,7 @@
 import { plannerTaskBlueprint } from "../../../artifacts/schema/planner-task";
+import { applySingleTask, singleTaskView } from "../../../plan/model";
 import { validateQuizForPublishing } from "../../../quiz/interchange";
+import { EMBED_FIELDS, keptTextEmbeds, textEmbeds, withEmbedMarks, wordsWithoutEmbeds } from "../../../../../../shared/text-embeds";
 import { carriedMarkdown } from "./carry-formatting";
 import { notFoundMessage } from "./locate";
 import { AuthoringError, type IdFactory, defaultIdFactory, isPlaceholder, list, record, text, truncate } from "./shared";
@@ -46,6 +48,40 @@ function optionalText(target: Record<string, unknown>, key: string, value: unkno
   const next = trimmed(value);
   if (next) target[key] = next;
   else delete target[key];
+}
+
+// ---------------------------------------------------------------- embeds in words
+
+/** Some words as the model reads them: an embed is its mark, still there when the words are cut short. */
+function shownText(value: unknown, max: number) {
+  const marked = withEmbedMarks(text(value));
+  if (marked.length <= max) return marked;
+  const marks = textEmbeds(marked).map(({ embedId }) => `[[embed:${embedId}]]`);
+  return [truncate(marks.length ? wordsWithoutEmbeds(marked).trim() : marked, max), ...marks].join(" ");
+}
+
+const EMBED_NOTE = "[[embed:id]] is an artifact embedded there. Keep its mark where it should stand when you rewrite those words; read_embeds says what it shows, and manage_embed changes it or takes it out.";
+const embedNote = (content: unknown) => (textEmbeds(content).length ? [EMBED_NOTE] : []);
+
+/** An item's rewritten words with the embeds they held: new wording says nothing about them. */
+function keepEmbeds(type: string, previous: Record<string, unknown>, next: Record<string, unknown>) {
+  const fields = EMBED_FIELDS[type] ?? [];
+  for (const field of fields) {
+    if (next[field] === previous[field]) continue;
+    const elsewhere = new Set(fields.flatMap((other) => (other === field ? [] : textEmbeds(next[other]).map(({ embedId }) => embedId))));
+    const kept = keptTextEmbeds(text(previous[field]), text(next[field]), elsewhere);
+    if (kept) next[field] = kept;
+  }
+}
+
+/** Each embed is one record in one place: an edit can move words around it, not make another. */
+function checkEmbeds(before: unknown, after: unknown) {
+  const count = (content: unknown) => textEmbeds(content).reduce((held, { embedId }) => held.set(embedId, (held.get(embedId) ?? 0) + 1), new Map<string, number>());
+  const had = count(before);
+  for (const [id, times] of count(after)) {
+    if (!had.has(id)) throw new AuthoringError(`There is no embed "${id}" here. To embed an artifact, use insert_reference.`);
+    if (times > had.get(id)!) throw new AuthoringError(`The embed "${id}" would stand in two places. To show that artifact somewhere else too, use insert_reference; to move it, take it out with manage_embed first.`);
+  }
 }
 
 // ---------------------------------------------------------------- flashcards
@@ -123,7 +159,8 @@ const flashcards: ListKind = {
     content.settings = settings;
   },
   describe(card, index) {
-    return `${index + 1}. ${truncate(text(card.front), 140)} → ${truncate(text(card.back), 160)}${card.hint ? ` (hint: ${truncate(text(card.hint), 60)})` : ""}`;
+    const why = textEmbeds(card.explanation).map(({ embedId }) => `[[embed:${embedId}]]`).join(" ");
+    return `${index + 1}. ${shownText(card.front, 140)} → ${shownText(card.back, 160)}${card.hint ? ` (hint: ${truncate(text(card.hint), 60)})` : ""}${why ? ` (in its explanation: ${why})` : ""}`;
   },
   problems(content) {
     const problems: string[] = [];
@@ -246,10 +283,11 @@ const quiz: ListKind = {
     const answer = list(question.correctAnswers).length ? list(question.correctAnswers).map(text).join(" | ") : text(question.correctAnswer);
     const pairs = list(question.matchingPairs).map((pair) => `${text(record(pair).left)} = ${text(record(pair).right)}`);
     return [
-      `${index + 1}. [${text(question.type)}] ${truncate(text(question.prompt), 200)}`,
+      `${index + 1}. [${text(question.type)}] ${shownText(question.prompt, 200)}`,
       ...(options.length ? [`   options: ${options.join(" | ")}`] : []),
       ...(pairs.length ? [`   pairs: ${pairs.join("; ")}`] : []),
       ...(answer ? [`   answer: ${truncate(answer, 160)}`] : []),
+      ...(textEmbeds(question.explanation).length ? [`   explanation: ${shownText(question.explanation, 160)}`] : []),
     ].join("\n");
   },
   problems(content) {
@@ -348,7 +386,9 @@ export function applyListEdits(type: string, content: unknown, ops: ListEditOp[]
         const at = findItem(items, op.item, kind, label);
         const { op: _op, item: _item, ...fields } = op;
         if (!Object.keys(fields).length) throw new AuthoringError(`${label}: give at least one field to change.`);
-        items[at] = kind.build(fields, items[at]!, label, ids, next);
+        const previous = items[at]!;
+        items[at] = kind.build(fields, previous, label, ids, next);
+        keepEmbeds(type, previous, items[at]!);
         break;
       }
       case "delete": {
@@ -369,14 +409,17 @@ export function applyListEdits(type: string, content: unknown, ops: ListEditOp[]
       case "replace": {
         if (!op.find) throw new AuthoringError(`${label}: \`find\` is empty.`);
         let count = 0;
+        // The words as they were read: an embed is its mark.
+        const read = (item: Item, field: string) => withEmbedMarks(text(item[field]));
         for (const item of items)
-          for (const field of kind.textFields) count += text(item[field]).split(op.find).length - 1;
-        if (!count) throw new AuthoringError(notFoundMessage(label, "find", op.find, items.flatMap((item) => kind.textFields.map((field) => text(item[field]))).join("\n"), "any item"));
+          for (const field of kind.textFields) count += read(item, field).split(op.find).length - 1;
+        if (!count) throw new AuthoringError(notFoundMessage(label, "find", op.find, items.flatMap((item) => kind.textFields.map((field) => read(item, field))).join("\n"), "any item"));
         if (count > 1 && !op.all) throw new AuthoringError(`${label}: \`find\` text appears ${count} times. Set "all": true or include more text.`);
         items = items.map((item) => {
           const copy = { ...item };
           for (const field of kind.textFields)
-            if (typeof copy[field] === "string") copy[field] = carriedMarkdown(copy[field] as string, (copy[field] as string).split(op.find).join(op.replace));
+            if (typeof copy[field] === "string" && read(item, field).includes(op.find)) copy[field] = carriedMarkdown(read(item, field), read(item, field).split(op.find).join(op.replace));
+          keepEmbeds(type, item, copy);
           return copy;
         });
         break;
@@ -401,6 +444,7 @@ export function applyListEdits(type: string, content: unknown, ops: ListEditOp[]
   });
   if (!items.length && type !== "timetable") throw new AuthoringError(`A ${type === "quiz" ? "quiz" : "deck"} keeps at least one ${kind.noun}.`);
   next[kind.field] = items;
+  checkEmbeds(content, next);
   if (open !== undefined) kind.publish!(next, open);
   return next;
 }
@@ -435,7 +479,7 @@ export function listOutline(type: string, content: unknown, options: { from?: nu
   const settings = record(record(content).settings);
   const status = kind.status ? ` ${kind.status(record(content))}` : "";
   return truncate(
-    [`${items.length} ${kind.noun}${items.length === 1 ? "" : "s"}${Object.keys(settings).length ? `; settings ${JSON.stringify(settings)}` : ""}.${status}`, ...lines].join("\n"),
+    [`${items.length} ${kind.noun}${items.length === 1 ? "" : "s"}${Object.keys(settings).length ? `; settings ${JSON.stringify(settings)}` : ""}.${status}`, ...embedNote(items), ...lines].join("\n"),
     options.max ?? 6_000,
   );
 }
@@ -528,8 +572,15 @@ function findSubtask(subtasks: Array<Record<string, unknown>>, ref: unknown, lab
   return index;
 }
 
+/** The task as its page shows it: once opened, a task holds its words in the plan's one task too, and those are the ones read. */
+function taskShown(content: unknown): Record<string, unknown> {
+  const { tasks: _tasks, ...shown } = singleTaskView(record(content));
+  return shown;
+}
+
 export function applyPlannerTaskEdits(content: unknown, ops: PlannerTaskOp[], ids: IdFactory = defaultIdFactory()) {
-  const task = { ...structuredClone(plannerTaskBlueprint.defaultContent as Record<string, unknown>), ...structuredClone(record(content)) };
+  const before = taskShown(content);
+  const task: Record<string, unknown> = { ...structuredClone(plannerTaskBlueprint.defaultContent as Record<string, unknown>), ...structuredClone(before) };
   const timeZone = text(task.timezone) || "UTC";
   let subtasks = list(task.subtasks).map((entry) => ({ ...record(entry) }));
   if (!Array.isArray(ops) || !ops.length) throw new AuthoringError("No operations were given.");
@@ -541,7 +592,7 @@ export function applyPlannerTaskEdits(content: unknown, ops: PlannerTaskOp[], id
           if (!trimmed(op.title)) throw new AuthoringError(`${label}: title is empty.`);
           task.taskTitle = trimmed(op.title).slice(0, 500);
         }
-        if (op.description !== undefined) task.description = String(op.description);
+        if (op.description !== undefined) task.description = keptTextEmbeds(text(task.description), String(op.description));
         if (op.progressNote !== undefined) task.progressNote = String(op.progressNote).slice(0, 2_000);
         for (const [field, key] of [["due", "dueAt"], ["start", "startAt"], ["end", "endAt"]] as const)
           if (op[field] !== undefined) task[key] = plannerTime(op[field], timeZone, label, field);
@@ -597,13 +648,15 @@ export function applyPlannerTaskEdits(content: unknown, ops: PlannerTaskOp[], id
     task.allDay = false;
   }
   delete task.endAt;
+  checkEmbeds(before, task);
   if (typeof task.startAt === "number" && typeof task.dueAt !== "number") {
     task.dueAt = task.startAt;
     task.allDay = false;
   }
   if (typeof task.startAt === "number" && typeof task.dueAt === "number" && task.startAt >= task.dueAt) delete task.startAt;
   if (task.startAt === null) delete task.startAt;
-  return task;
+  const { tasks } = record(content);
+  return Array.isArray(tasks) ? applySingleTask(content, { ...task, tasks }) : task;
 }
 
 export function plannerTaskFromSpec(
@@ -637,7 +690,7 @@ function formatInstant(value: unknown, timeZone: string, allDay: boolean) {
 }
 
 export function plannerTaskOutline(content: unknown) {
-  const task = record(content);
+  const task = taskShown(content);
   const timeZone = text(task.timezone) || "UTC";
   const subtasks = list(task.subtasks).map(record);
   return [
@@ -645,13 +698,13 @@ export function plannerTaskOutline(content: unknown) {
     typeof task.startAt === "number" && typeof task.dueAt === "number" && task.startAt < task.dueAt
       ? `When: ${formatInstant(task.startAt, timeZone, false)} to ${formatInstant(task.dueAt, timeZone, false)} (${timeZone})`
       : `Due: ${formatInstant(task.dueAt, timeZone, task.allDay === true)} (${timeZone})`,
-    ...(task.description ? [`Description: ${truncate(text(task.description), 600)}`] : []),
+    ...(task.description ? [`Description: ${shownText(task.description, 600)}`, ...embedNote(task.description)] : []),
     ...(subtasks.length ? [`Subtasks:`, ...subtasks.map((entry, index) => `${index + 1}. [${entry.done ? "x" : " "}] ${text(entry.title)}`)] : []),
   ].join("\n");
 }
 
 export function plannerTaskProblems(content: unknown) {
-  const task = record(content);
+  const task = taskShown(content);
   const problems: string[] = [];
   if (!trimmed(task.taskTitle)) problems.push("the task has no title");
   list(task.subtasks).forEach((entry, index) => {

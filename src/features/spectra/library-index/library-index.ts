@@ -136,6 +136,11 @@ export class LibraryIndex {
 
   private cursor: number | null = null;
 
+  /** From when to ask what changed, where this device holds the whole Library; null where it doesn't. */
+  get since() {
+    return this.ready && !this.weak && this.rows.size > 0 ? this.cursor : null;
+  }
+
   private reset(owner: string | null) {
     this.owner = owner;
     this.rows = new Map();
@@ -275,6 +280,19 @@ export class LibraryIndex {
     return undefined;
   }
 
+  private spacesAt = -1;
+  private spacesKept: Array<{ nodeId: string; workspaceId?: string; name: string }> = [];
+  /** The spaces of this Library, to be named in a search. The same list until the index changes them. */
+  spaces() {
+    if (this.spacesAt === this.version) return this.spacesKept;
+    this.spacesAt = this.version;
+    const now = [...this.rows.values()]
+      .filter((row) => row.kind === "workspace" && row.trashedAt === undefined && row.workspace?.status !== "archived")
+      .map((row) => ({ nodeId: row.nodeId, ...(row.workspace?.workspaceId ? { workspaceId: row.workspace.workspaceId } : {}), name: row.name }));
+    if (JSON.stringify(now) !== JSON.stringify(this.spacesKept)) this.spacesKept = now;
+    return this.spacesKept;
+  }
+
   /** An answer now, from the page, for an index small enough. */
   answerNow(request: IndexRequest, limit = INDEX_ANSWER_LIMIT) {
     return answerFromIndex(this.rows, request, limit);
@@ -296,6 +314,7 @@ export class LibraryIndex {
 }
 
 export const libraryIndex = new LibraryIndex();
+const NO_SPACES: ReturnType<LibraryIndex["spaces"]> = [];
 
 /** Forget the device's index (account-storage.ts calls this on every account change). */
 export function clearLibraryIndex() {
@@ -334,6 +353,12 @@ export function useIndexAnswer(request: IndexRequest | null, limit = INDEX_ANSWE
   if (!large) return now;
   return late && late.key === key ? late.answer : null;
 }
+
+/** From when the device's whole copy of the Library stands, or null without one. */
+export const useIndexSince = () => useSyncExternalStore(libraryIndex.subscribe, () => libraryIndex.since, () => null);
+
+/** The spaces on this device, by name (understand.ts). */
+export const useIndexedSpaces = () => useSyncExternalStore(libraryIndex.subscribe, () => libraryIndex.spaces(), () => NO_SPACES);
 
 /** While the Library is open: one catch-up now, and again when the window comes back (at most once a minute). */
 export function useLibraryIndexCatchUp() {

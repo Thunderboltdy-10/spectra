@@ -11,7 +11,6 @@ function passportOf(value: unknown): { kind: PassportKind; app: string; title?: 
   return { kind: kind as PassportKind, app: app.trim().slice(0, 40) || "Other", ...(named ? { title: named } : {}) };
 }
 import { revertRun } from "./harness/revert-run";
-import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { withSpectraRequestLog } from "@/features/spectra/ai/run-log";
 import { prepareAttachmentsKeepingFailures, type UnreadFile } from "@/features/spectra/compute/files/attachment-preprocessor";
 import { createNdjsonResponse } from "@/features/spectra/runs/streaming/ndjson-response";
@@ -19,8 +18,12 @@ import { requireActor } from "@/lib/auth-server";
 import { errorStatus } from "@/lib/route-handler";
 import { NextRequest } from "next/server";
 import { asOwner, verifyScheduledCallback } from "@/lib/scheduled-callback";
+import { forgetDeletedThreads } from "./harness/agent-forgets";
 import { runHarnessAttempt, stopLiveAttempt, tellMemory, type AttemptMode, type AttemptParams } from "./harness/attempt";
 import { AGENT_UNAVAILABLE, AGENT_UNAVAILABLE_MESSAGE } from "./harness/agents";
+import { chatsOwn, helperBegins, reportBack, startRun } from "./harness/helpers";
+import { askComputer } from "@/features/spectra/code/github-server";
+import { NOT_LET_IN, fingerprint, readGoAhead } from "@/features/spectra/code/go-ahead";
 import { loadRunAttachments, persistRunAttachments } from "./harness/attachments";
 import type {
   AttachmentInput,
@@ -110,6 +113,8 @@ async function executeScheduledRun(body: Body) {
   const executionId = required(body.executionId, "executionId");
   const resultCardId = required(body.resultCardId, "resultCardId");
   const payload = payloadFrom(body.payload);
+  // Only a signed Convex dispatch can say a schedule began the run.
+  const bySchedule = (body.payload as Record<string, unknown> | undefined)?.origin === "schedule";
   await asOwner(actorClerkId, async () => {
     try {
       // A start that came without files skips the read.
@@ -125,8 +130,7 @@ async function executeScheduledRun(body: Body) {
           workerId: `scheduled:${crypto.randomUUID()}`,
           attachments,
           scheduled: true,
-          // Only a signed Convex dispatch can say a schedule began the run.
-          ...((body.payload as Record<string, unknown> | undefined)?.origin === "schedule" ? { origin: "schedule" as const } : {}),
+          ...(bySchedule ? { origin: "schedule" as const } : {}),
         },
         () => undefined,
       );
@@ -151,8 +155,12 @@ async function executeScheduledRun(body: Body) {
         retryable: true,
         preservedPartial: false,
       }).catch(() => null);
+      if (bySchedule) await mutate("schedules:report", { actorClerkId, threadId: payload.threadId }).catch(() => null);
+      // A helper that never got going is told to its chat; refused for any other run.
+      else await reportBack({ actorClerkId, runId, executionId }, message, true).catch(() => null);
     }
-  });
+    // A schedule runs whether or not they are signed in anywhere.
+  }, { signIn: bySchedule });
 }
 
 /** Drop provisional work of an attempt that will not finish. */
@@ -207,6 +215,29 @@ async function dispatch(input: {
 
 type HarnessAnswer = NonNullable<Body["answer"]>;
 
+/** What comes with somebody's words for their computer (convex/letIn.ts). */
+type GoAhead = { goAhead?: string; letIn?: string };
+
+/**
+ * What the page told the person's computer about the words it sends here. For
+ * a project's chat the computer is asked first, so a message it wouldn't work
+ * on is never written down; the page keeps it in its field.
+ */
+async function goAheadOf(body: Body, accountId: string): Promise<GoAhead> {
+  const said = readGoAhead(body.goAhead);
+  if (!said) return {};
+  const goAhead = await fingerprint(said.word);
+  if (said.computer === undefined) return { goAhead };
+  await askComputer({ accountId, goAhead }, { do: "may-work" }, 12_000, said.computer || null);
+  return { goAhead, letIn: said.computer || "here" };
+}
+
+/** Refused, with a word for the page when it is about this device. */
+const refusal = (error: unknown) => {
+  const notLetIn = NOT_LET_IN.test(error instanceof Error ? error.message : "");
+  return new Response(publicError(error), { status: notLetIn ? 403 : 409, ...(notLetIn ? { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Spectra-Error": "NOT_LET_IN" } } : {}) });
+};
+
 /** A message (and files) that joins a run instead of starting one. */
 type JoiningMessage = {
   text: string;
@@ -245,7 +276,7 @@ function messageFiles(prepared: PreparedAttachment[], unread: UnreadFile[] = [])
  * Queues a message for the run's next turn. Files are stored first as this
  * attempt's run attachments, so whichever worker runs the turn can read them.
  */
-async function queueSteer(actorClerkId: string, runId: string, executionId: string, message: JoiningMessage) {
+async function queueSteer(actorClerkId: string, runId: string, executionId: string, message: JoiningMessage, goAhead: GoAhead) {
   const stored = message.attachments?.prepared.length
     ? await persistRunAttachments(runId, executionId, message.attachments.input, message.attachments.prepared, { steer: true })
     : null;
@@ -258,6 +289,7 @@ async function queueSteer(actorClerkId: string, runId: string, executionId: stri
     executionId,
     text,
     ...(attachmentIds.length ? { attachmentIds } : {}),
+    ...goAhead,
   });
 }
 
@@ -304,8 +336,10 @@ async function answerAndResume(input: {
   message?: JoiningMessage;
   uiObserver?: unknown;
   timeZone?: string;
-  /** The reply was typed in the composer: the stream opens like a new run. */
+  /** The reply was typed in the composer: the stream opens like a new run, and the thread keeps it once it is taken. */
   asNewTurn?: boolean;
+  keep?: () => Promise<void>;
+  goAhead: GoAhead;
 }) {
   const { actorClerkId, runId, executionId } = input;
   let answered: { alreadyAnswered: boolean; label?: string };
@@ -317,18 +351,21 @@ async function answerAndResume(input: {
       toolCallId: input.toolCallId,
       answer: input.answer,
       ...(input.uiObserver ? { uiObserver: uiObserverSchema.parse(input.uiObserver) } : {}),
+      ...(input.message ? { withWords: true } : {}),
+      ...input.goAhead,
     });
   } catch (error) {
-    return new Response(publicError(error), { status: 409 });
+    return refusal(error);
   }
   if (answered.alreadyAnswered) return new Response("This was already answered in another view.", { status: 409 });
+  await input.keep?.();
   // A step ChatGPT or Claude asked for has no thread and no reply to go on with: it is finished here, and its result goes back to their chat.
   const step = await finishStep({ clerkId: actorClerkId, runId, executionId, timeZone: input.timeZone }).catch((error: unknown) => new Response(publicError(error), { status: 409 }));
   if (step) return step instanceof Response ? step : Response.json(step);
   // The answer re-queued the run, so the message and its files can join it.
   const [, detail] = await Promise.all([
     input.message
-      ? queueSteer(actorClerkId, runId, executionId, input.message).catch(() => null)
+      ? queueSteer(actorClerkId, runId, executionId, input.message, input.goAhead).catch(() => null)
       : Promise.resolve(null),
     query<unknown & object, RunDetail>("spectraRuns:get", { actorClerkId, runId }),
   ]);
@@ -354,7 +391,8 @@ type JoinableRun = {
   executionId: string;
   threadId: string | null;
   status: string;
-  pending: { toolCallId: string; kind: "question" | "approval" } | null;
+  /** `leave`: a program on the computer waits for a yes or no, so words can't be its answer. */
+  pending: { toolCallId: string; kind: "question" | "approval"; leave?: boolean } | null;
 };
 
 /**
@@ -380,40 +418,44 @@ async function joinRun(input: {
   prompt: string;
   submissionKey?: string;
   timeZone?: string;
+  goAhead: GoAhead;
   attachments: { input: AttachmentInput[] | undefined; prepared: PreparedAttachment[]; failed: UnreadFile[] };
 }) {
   const { actorClerkId, run, prompt } = input;
   const promptForModel = `${prompt}${leftOutNote(input.attachments.failed)}`;
   const files = input.attachments.prepared.length ? input.attachments : undefined;
   if (run.pending) {
-    await keepJoiningMessage({
-      actorClerkId,
-      threadId: run.threadId,
-      runId: run.runId,
-      executionId: run.executionId,
-      text: prompt,
-      submissionKey: input.submissionKey,
-      prepared: input.attachments.prepared,
-      unread: input.attachments.failed,
-      metadata: { answersInput: run.pending.toolCallId },
-    });
-    // The text answers a question; for an approval it says what to do instead.
+    const { toolCallId } = run.pending;
+    // The text answers a question; where a yes or no is waited for, it says what to do instead.
     const approval = run.pending.kind === "approval";
+    const instead = approval || run.pending.leave;
     return answerAndResume({
       actorClerkId,
       runId: run.runId,
       executionId: run.executionId,
       toolCallId: run.pending.toolCallId,
-      answer: approval ? { kind: "approval", allowed: false } : { kind: "question", text: promptForModel },
-      ...(approval || files ? { message: { text: approval ? promptForModel : "", ...(files ? { attachments: files } : {}) } } : {}),
+      answer: approval ? { kind: "approval", allowed: false } : instead ? { kind: "question", choiceKey: "deny" } : { kind: "question", text: promptForModel },
+      ...(instead || files ? { message: { text: instead ? promptForModel : "", ...(files ? { attachments: files } : {}) } } : {}),
       timeZone: input.timeZone,
       asNewTurn: true,
+      keep: () => keepJoiningMessage({
+        actorClerkId,
+        threadId: run.threadId,
+        runId: run.runId,
+        executionId: run.executionId,
+        text: prompt,
+        submissionKey: input.submissionKey,
+        prepared: input.attachments.prepared,
+        unread: input.attachments.failed,
+        metadata: { answersInput: toolCallId },
+      }),
+      goAhead: input.goAhead,
     });
   }
   try {
-    await queueSteer(actorClerkId, run.runId, run.executionId, { text: promptForModel, ...(files ? { attachments: files } : {}) });
+    await queueSteer(actorClerkId, run.runId, run.executionId, { text: promptForModel, ...(files ? { attachments: files } : {}) }, input.goAhead);
   } catch (error) {
-    return new Response(publicError(error), { status: 409 });
+    return refusal(error);
   }
   await keepJoiningMessage({
     actorClerkId,
@@ -473,6 +515,30 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     }
   }
 
+  // A helper has its place, or a chat goes on because one is back or asks (convex/helpers.ts). A failure is tried again there.
+  if (action === "helper_begins" || action === "chat_goes_on") {
+    if (!verifyScheduledCallback(request, rawBody)) return new Response("Forbidden", { status: 403 });
+    const { actorClerkId, threadId, prompt, key, timeZone = "UTC" } = body;
+    const goAhead = typeof body.goAhead === "string" ? body.goAhead : undefined;
+    if (!actorClerkId || !threadId) return new Response("actorClerkId and threadId are required", { status: 400 });
+    try {
+      await asOwner(actorClerkId, async () => {
+        if (action === "chat_goes_on") return await startRun({ actorClerkId, threadId, prompt: prompt ?? "", key: key ?? "", timeZone, fromSpectra: true, goAhead });
+        await helperBegins(actorClerkId, threadId, ({ text, go: _go, goAhead: its, ...run }) => answerAndResume({ actorClerkId, ...run, answer: { kind: "question", text }, goAhead: chatsOwn(its) }));
+      });
+      return Response.json({ started: true });
+    } catch (error) {
+      return Response.json({ started: false, error: publicError(error) }, { status: 500 });
+    }
+  }
+
+  if (action === "agent_forgets") {
+    if (!verifyScheduledCallback(request, rawBody)) return new Response("Forbidden", { status: 403 });
+    const owner = body.actorClerkId?.trim();
+    if (!owner) return new Response("actorClerkId is required", { status: 400 });
+    return Response.json({ done: await asOwner(owner, () => forgetDeletedThreads(owner)).catch(() => 0) });
+  }
+
   let actor: Awaited<ReturnType<typeof requireActor>>;
   try {
     actor = await requireActor();
@@ -516,13 +582,15 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     const passport = passportOf(body.passport);
     if (passport && chosenAgentId !== MEMORY_AGENT_ID) return new Response("A passport is read by the Memory agent.", { status: 400 });
     // Independent checks run together: they sit before the first token.
-    const [prepared, joinable, agentAvailable] = await Promise.all([
+    const [goAhead, prepared, joinable, agentAvailable] = await Promise.all([
+      goAheadOf(body, actor.accountId).catch(refusal),
       // A file that cannot be read is set aside, never the message: the words
       // still start the thread and the reply says which file it could not open.
       prepareAttachmentsKeepingFailures(body.attachments),
       joinableRun(actor.clerkId, threadId, body.steerRunId?.trim() || undefined),
       chosenAgentId ? agentIsAvailable(actor.clerkId, chosenAgentId) : Promise.resolve(true),
     ]);
+    if (goAhead instanceof Response) return goAhead;
     let attachments = prepared.prepared;
     const unreadFiles: Array<{ name: string; reason: string }> = [...prepared.failed];
     if (joinable)
@@ -532,6 +600,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         prompt,
         submissionKey: body.submissionKey,
         timeZone: body.timeZone,
+        goAhead,
         attachments: { input: prepared.kept, prepared: attachments, failed: prepared.failed },
       });
     if (!agentAvailable) return agentUnavailable();
@@ -553,16 +622,16 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         threadId,
         workspaceId: body.workspaceId,
         artifactId: body.artifactId,
-        modelUsed: getSpectraModelId(),
         ...(Object.keys(pointers).length ? { pointers } : {}),
         ...(body.agentId === null ? { clearRetainedAgent: true } : {}),
         ...(passport && !threadId ? { passport } : {}),
         messageMetadata: {
           attachments: messageFiles(attachments, prepared.failed),
         },
+        ...goAhead,
       });
     } catch (error) {
-      return new Response(publicError(error), { status: 409 });
+      return refusal(error);
     }
     if (created.created && attachments.length > 0) {
       // The thread and the message already exist: the run goes on without a
@@ -642,6 +711,10 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     return new Response(null, { status: 204 });
   }
 
+  // Everything from here on says something into the run, or takes back what it did.
+  const goAhead = await goAheadOf(body, actor.accountId).catch(refusal);
+  if (goAhead instanceof Response) return goAhead;
+
   if (action === "steer") {
     const steer = body.text?.trim() ?? "";
     const files = await prepareAttachmentsKeepingFailures(body.attachments);
@@ -654,11 +727,11 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       queued = await queueSteer(actor.clerkId, runId, expectedExecutionId, {
         text: steerText,
         ...(prepared.length ? { attachments: { input: files.kept, prepared } } : {}),
-      });
+      }, goAhead);
     } catch (error) {
       // The run is waiting or finished: the client sends the message as a new
       // turn, which answers a waiting run or starts the next one.
-      return new Response(publicError(error), { status: 409 });
+      return refusal(error);
     }
     await keepJoiningMessage({
       actorClerkId: actor.clerkId,
@@ -695,6 +768,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       ...(body.text?.trim() ? { message: { text: body.text } } : {}),
       uiObserver: body.uiObserver,
       timeZone: body.timeZone,
+      goAhead,
     });
   }
 
@@ -711,9 +785,10 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         runId,
         executionId: expectedExecutionId,
         retryKey: body.submissionKey?.trim() || crypto.randomUUID(),
+        ...goAhead,
       });
     } catch (error) {
-      return new Response(publicError(error), { status: 409 });
+      return refusal(error);
     }
     if (!reset.resultCardId) return new Response("Result card not found", { status: 409 });
     const card = await latestCard(actor.clerkId, runId);
@@ -733,7 +808,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     });
   }
 
-  if (action === "revert") return revertRun(actor.clerkId, runId, expectedExecutionId);
+  if (action === "revert") return revertRun(actor.clerkId, runId, expectedExecutionId, undefined, undefined, goAhead.goAhead);
 
   return new Response("Unknown action", { status: 400 });
 }

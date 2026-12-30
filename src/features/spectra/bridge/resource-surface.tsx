@@ -36,6 +36,9 @@ const DOCUMENT_LENS = { has: isDocxExtension };
 const OFFICE_LENS = { has: (format: string) => isSpreadsheetExtension(format) || isPresentationExtension(format) };
 const ONENOTE_LENS = { has: isOneNoteFormat };
 
+/** How long a PDF waits to hear where its bytes are kept before it reads them by way of the server. */
+const DIRECT_WAIT_MS = 3_000;
+
 export function ResourceSurface({
   artifact,
   onClose,
@@ -96,10 +99,14 @@ export function ResourceSurface({
     if (previewKind !== "pdf") return undefined;
     void pdfView().catch(() => undefined);
     void loadPdfjs().catch(() => undefined);
-    return convex.query(api.replicas.payloadForWork, { workId: artifact._id as never, prefer: "cloud", withBase: false }).then(
-      (kept) => kept?.url ?? null,
-      () => null,
-    );
+    // Without a connection the question never settles; the address below answers over plain HTTP.
+    return Promise.race([
+      convex.query(api.replicas.payloadForWork, { workId: artifact._id as never, prefer: "cloud", withBase: false }).then(
+        (kept) => kept?.url ?? null,
+        () => null,
+      ),
+      new Promise<null>((resolve) => window.setTimeout(resolve, DIRECT_WAIT_MS, null)),
+    ]);
   });
   const nativeUrl = `/api/spectra/native?artifactId=${encodeURIComponent(artifact._id)}`;
   const hasPayload =

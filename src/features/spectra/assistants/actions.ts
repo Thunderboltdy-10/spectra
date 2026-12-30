@@ -4,14 +4,17 @@ import { ConvexHarnessBackend } from "@/app/api/spectra/run/harness/convex-backe
 import { readPlaces, readRunPreferences } from "@/app/api/spectra/run/harness/environment";
 import { permissionAreaForTool } from "../commands/ai-reach";
 import { emptyLoopState, runHarnessLoop, type LoopState } from "../ai/harness/loop";
-import { alwaysAllowLabel, askingCategory, deniedResult, permissionDecision, permissionOf, type PermissionPrefs } from "../ai/harness/permissions";
+import { closedAreas, deniedResult, permissionDecision, permissionOf, type PermissionPrefs } from "../ai/harness/permissions";
 import { buildHarnessTools, createSession } from "../ai/harness/tools";
+import { runOnlyTools } from "../ai/harness/tools/commands";
 import { rememberTitle } from "../ai/harness/tools/shared";
-import { ToolInputError, toolEffect, type AnyHarnessTool, type ArtifactTouch, type InputAnswer, type PendingInput } from "../ai/harness/types";
+import { ToolInputError, toolEffect, type AnyHarnessTool, type ArtifactTouch, type InputAnswer, type PendingInput, type ToolOutcome } from "../ai/harness/types";
+import { NOT_CHECKED } from "../../../../shared/permissions";
 import type { PermissionArea } from "../settings/schema/ai-permissions";
 import type { AskedInput } from "./contract";
 import { sha256 } from "./tokens";
-import { takesAway, type StepClass } from "./tools";
+import type { StepClass } from "./reach";
+import { takesAway } from "./tools";
 import { readRecord } from "./work";
 
 /*
@@ -28,7 +31,7 @@ import { readRecord } from "./work";
 export type StepCaller = { clerkId: string; assistantName: string; timeZone: string };
 
 export type StepOutcome =
-  | { state: "done"; ok: boolean; text: string; replayed?: boolean; artifacts: ArtifactTouch[] }
+  | { state: "done"; ok: boolean; text: string; replayed?: boolean; artifacts: ArtifactTouch[]; /** What the assistant sees beside the words, as data addresses. */ pictures?: string[] }
   | { state: "waiting"; ask: AskedInput; repeated?: boolean }
   | { state: "wrong_class"; class: StepClass }
   | { state: "in_progress" | "uncertain" };
@@ -56,15 +59,37 @@ export function classOf(tool: AnyHarnessTool, args: Record<string, unknown>): St
   return kind === "change" && !takesAway(inner.name, inner.args) ? "change" : "risky";
 }
 
+/** What a call would do, before its arguments are known. */
+export function classHint(tool: AnyHarnessTool, args: Record<string, unknown>): StepClass {
+  // What isn't given yet reads as nothing chosen.
+  const sofar = new Proxy(args, { get: (given, key) => (key in given ? given[key as string] : []) });
+  for (const read of [() => (tool.parse ? (tool.parse(args) as Record<string, unknown>) : args), () => sofar]) {
+    try {
+      return classOf(tool, read());
+    } catch {
+      // The other way of reading it, or the plain answer below.
+    }
+  }
+  return "change";
+}
+
 /** The person's own switches in Settings hold for an outside assistant too: the sentence to say when they turned reading off. */
 export async function readingOff(clerkId: string, area: PermissionArea) {
   const { permissions } = await readRunPreferences(clerkId);
-  return permissionDecision("read", undefined, permissions, area) === "deny" ? deniedResult(undefined, area) : null;
+  return permissionDecision("read", undefined, permissions, area) === "deny" ? (permissions.unread ? NOT_CHECKED : deniedResult(undefined, area)) : null;
 }
 
-export async function changesAsk(clerkId: string, area: PermissionArea) {
+/** For a change the server writes itself, with no card of its own: whether it has to wait for the person, and how. */
+export async function changesWait(clerkId: string, area: PermissionArea): Promise<"ask" | "suggest" | null> {
   const { permissions } = await readRunPreferences(clerkId);
-  return permissionDecision("write", undefined, permissions, area) !== "allow";
+  if (permissionDecision("write", undefined, permissions, area) !== "allow") return "ask";
+  return permissions.suggestEdits ? "suggest" : null;
+}
+
+/** What a step gives to look at. */
+function picturesOf(parts: ToolOutcome["parts"] = []): { pictures?: string[] } {
+  const pictures = parts.flatMap((part) => (part.type === "image_url" ? [part.image_url.url] : []));
+  return pictures.length ? { pictures } : {};
 }
 
 type Named = { id: string; title: string; type: string };
@@ -88,9 +113,10 @@ export function toolsFor(input: StepCaller & { runId?: string; executionId?: str
     ...(input.permissions ? { permissions: input.permissions } : {}),
     ...(input.toolOperations ? { toolOperations: input.toolOperations } : {}),
   });
-  const session = createSession({ backend, prompt: "", ...(input.permissions?.suggestEdits ? { suggestEdits: true } : {}), ...(input.places ? { places: input.places } : {}) });
+  const session = createSession({ backend, prompt: "", ...(input.permissions?.suggestEdits ? { suggestEdits: true } : {}), ...(input.permissions ? { closed: closedAreas(input.permissions) } : {}), ...(input.places ? { places: input.places } : {}) });
   for (const { id, title, type } of input.named ?? []) rememberTitle(session, id, title, type);
-  return new Map(buildHarnessTools(session).map((tool) => [tool.name, tool]));
+  // Those with no tool of their own come along so that look can say how each is run.
+  return new Map([...runOnlyTools(session), ...buildHarnessTools(session)].map((tool) => [tool.name, tool]));
 }
 
 /** The call with its arguments read, or the sentence that says what is wrong with them. */
@@ -109,6 +135,8 @@ export async function runStep(
     grantId: string;
     name: string;
     args: Record<string, unknown>;
+    /** What makes it the same request, when that isn't its arguments: a file's address is new each time. */
+    sameAs?: unknown;
     /** Which time the person wants exactly this, when it isn't the first. */
     again?: number;
     /** The classes this door lets through. */
@@ -124,13 +152,13 @@ export async function runStep(
 
   if (kind === "read" && !asks) {
     const area = permissionAreaForTool(tool.name, args);
-    if (permissionDecision("read", undefined, permissions, area) === "deny") return { state: "done", ok: false, text: deniedResult(undefined, area), artifacts: [] };
+    if (permissionDecision("read", undefined, permissions, area) === "deny") return { state: "done", ok: false, text: permissions.unread ? NOT_CHECKED : deniedResult(undefined, area), artifacts: [] };
     const outcome = await tool.execute(args, { signal: AbortSignal.any([input.signal, AbortSignal.timeout(STEP_LIMIT_MS)]), runId: "", toolCallId: `assistant:${crypto.randomUUID()}` });
-    return { state: "done", ok: outcome.ok, text: bounded(outcome.content), artifacts: outcome.artifacts ?? [] };
+    return { state: "done", ok: outcome.ok, text: bounded(outcome.content), artifacts: outcome.artifacts ?? [], ...picturesOf(outcome.parts) };
   }
 
   const named = asks ? [] : await namedIn(input.args);
-  const digest = sha256(JSON.stringify([input.name, input.args, ...(input.again ? [input.again] : [])]));
+  const digest = sha256(JSON.stringify([input.name, input.sameAs ?? input.args, ...(input.again ? [input.again] : [])]));
   const label = tool.label(args).replace(/\*/g, "");
   const began = await convexMutation<object, Began>("assistantGrants:beginEdit", {
     grantId: input.grantId,
@@ -183,7 +211,7 @@ async function takeStep(step: Step): Promise<StepOutcome> {
   const { runId, executionId, editId } = step;
   const settle = (saved: boolean, receipt: Receipt, more: { waiting?: boolean; answered?: boolean } = {}) =>
     convexMutation<object, { landed: boolean | null }>("assistantGrants:settleEdit", { editId, executionId, saved, receipt: receiptText(receipt), ...more });
-  const ended: Array<{ ok: boolean; content: string; read: boolean }> = [];
+  const ended: Array<{ ok: boolean; content: string; read: boolean; parts?: ToolOutcome["parts"] }> = [];
   let call = step.call;
   try {
     const outcome = await runHarnessLoop(
@@ -197,11 +225,13 @@ async function takeStep(step: Step): Promise<StepOutcome> {
           call = undefined;
           return { text: "", toolCalls: next ? [next] : [] };
         },
-        policy: (effect, category, area) => permissionDecision(effect, category, step.permissions, area),
+        decide: (call) => permissionDecision(call.effect, call.category, step.permissions, call.area),
+        ...(step.permissions.unread ? { permissionsUnread: true } : {}),
         runId,
         signal: step.signal,
         toolLimitMs: STEP_LIMIT_MS,
-        hooks: { onToolEnd: ({ outcome: result, effect }) => ended.push({ ok: result.ok, content: result.content, read: effect === "read" }) },
+        heldElsewhere: true,
+        hooks: { onToolEnd: ({ outcome: result, effect }) => ended.push({ ok: result.ok, content: result.content, read: effect === "read", parts: result.parts }) },
       },
       step.answer,
     );
@@ -220,12 +250,13 @@ async function takeStep(step: Step): Promise<StepOutcome> {
     }
     const last = ended.at(-1);
     if (!last) throw outcome.status === "failed" ? outcome.error : new Error("The step ended without a result.");
-    const text = bounded(last.content);
+    // Work in a project on their computer waits for a go-ahead only a page there can give. The sentence says so without its code.
+    const text = bounded(last.content.replace(/\bNOT_LET_IN: /g, ""));
     const artifacts = outcome.state.artifacts;
     const { landed } = await settle(last.ok, { ok: last.ok, text, artifacts, at: Date.now() }, last.read ? { answered: true } : {});
     // It said no, yet something was written: the assistant is told to look rather than to try again.
     if (!last.ok && landed) await settle(true, { ok: true, text, artifacts, at: Date.now() });
-    return { state: "done", ok: last.ok, text, artifacts };
+    return { state: "done", ok: last.ok, text, artifacts, ...picturesOf(last.parts) };
   } catch (error) {
     const { landed } = await settle(false, { ok: false, text: "This didn't go through.", artifacts: [], at: Date.now() }).catch(() => ({ landed: null }));
     if (landed === false) throw error;
@@ -238,7 +269,6 @@ async function takeStep(step: Step): Promise<StepOutcome> {
 const receiptText = (receipt: Receipt) => JSON.stringify("text" in receipt ? { ...receipt, text: receipt.text.slice(0, 4_000), artifacts: receipt.artifacts.slice(0, 8) } : receipt);
 
 function askedOf(pending: PendingInput, runId: string, executionId: string): AskedInput {
-  const always = pending.kind === "approval" ? alwaysAllowLabel(askingCategory("irreversible", pending.category, undefined)) : undefined;
   return {
     runId,
     executionId,
@@ -248,7 +278,6 @@ function askedOf(pending: PendingInput, runId: string, executionId: string): Ask
     ...(pending.options?.length ? { options: pending.options } : {}),
     ...(pending.parts?.length ? { parts: pending.parts } : {}),
     ...(pending.allowText ? { allowText: true } : {}),
-    ...(always ? { alwaysAllowLabel: always } : {}),
   };
 }
 

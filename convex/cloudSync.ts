@@ -257,6 +257,8 @@ const job = v.union(
     provider: v.optional(connectorProvider) }),
   v.object({ kind: v.literal("changes"), connectionId: v.id("cloudConnections"), round: v.optional(v.number()), provider: v.optional(connectorProvider) }),
   v.object({ kind: v.literal("channel"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
+  // Google and Outlook asked to say when the calendars shown move (convex/calendarWatch.ts).
+  v.object({ kind: v.literal("calendarWatch"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
   // Calendars and task lists (convex/calendarLayers.ts): find them, then fetch one layer or every shown one.
   v.object({ kind: v.literal("calendar"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider), layerId: v.optional(v.id("calendarLayers")) }),
   // An email written in Spectra, sent through its account (convex/mail.ts).

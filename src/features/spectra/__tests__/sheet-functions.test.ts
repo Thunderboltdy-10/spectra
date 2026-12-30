@@ -21,6 +21,14 @@ function workOut(cells: Record<string, unknown>, formulas: string[]) {
 const results = Object.entries(reference.results) as Array<[string, SheetScalar]>;
 
 describe("spreadsheet functions", () => {
+  it("answer at once whatever they are asked", () => {
+    const started = performance.now();
+    const text = "a".repeat(300);
+    expect(workOut({ A1: text, A2: "Abc", A3: "abd" }, [`=COUNTIF(A1:A3,"${"a*".repeat(25)}b")`, '=COUNTIF(A1:A3,"a?c")', '=COUNTIF(A1:A3,"a*")', '=COUNTIF(A1:A3,"*b*d")', '=COUNTIF(A1:A3,"a.*")', "=COMBIN(1000000000,500000000)", "=COMBIN(5,2)"]))
+      .toEqual([0, 1, 3, 1, 0, expect.anything(), 10]);
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
   it("work out what another spreadsheet program does", () => {
     const mine = workOut(reference.cells, results.map(([formula]) => formula));
     const different = results.flatMap(([formula, expected], i) => {

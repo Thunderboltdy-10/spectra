@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { embedSections, hasSections, type EmbedSection } from "../../../../shared/embed-sections";
-import { getSpectraArtifact, type SpectraArtifact, type SpectraArtifactEmbed } from "../data/api";
+import { getArtifactAssets, getSpectraArtifact, type SpectraArtifact, type SpectraArtifactAsset, type SpectraArtifactEmbed } from "../data/api";
 
 type Content = Record<string, unknown>;
 
@@ -19,7 +18,11 @@ function readContent(artifactId: string, updatedAt: number) {
   let reading = kept.get(key);
   if (!reading) {
     reading = getSpectraArtifact(artifactId)
-      .then(({ artifact }) => record(artifact?.content))
+      .then(({ artifact }) => {
+        // Kept on a computer that didn't answer: what stands here is an empty page of its type.
+        if (!artifact || artifact.bodyUnread) throw new Error("WORK_UNREAD");
+        return record(artifact.content);
+      })
       .catch(() => {
         kept.delete(key);
         return null;
@@ -28,6 +31,51 @@ function readContent(artifactId: string, updatedAt: number) {
     while (kept.size > MOST_KEPT) kept.delete(kept.keys().next().value!);
   }
   return reading;
+}
+
+const assetsKept = new Map<string, Promise<SpectraArtifactAsset[]>>();
+/** Addresses of pictures end after about an hour; they are asked for again well before. */
+const ASSETS_LAST = 20 * 60_000;
+
+function readAssets(artifactId: string) {
+  let reading = assetsKept.get(artifactId);
+  if (!reading) {
+    reading = getArtifactAssets(artifactId).then((found) => found.assets);
+    assetsKept.set(artifactId, reading);
+    const forget = () => { if (assetsKept.get(artifactId) === reading) assetsKept.delete(artifactId); };
+    reading.catch(forget);
+    window.setTimeout(forget, ASSETS_LAST);
+  }
+  return reading;
+}
+
+const NO_ASSETS: SpectraArtifactAsset[] = [];
+
+/** A work's own pictures, read once for every embed of it. */
+export function useWorkAssets(artifactId: string | null): SpectraArtifactAsset[] {
+  const [found, setFound] = useState<{ artifactId: string; assets: SpectraArtifactAsset[] } | null>(null);
+  useEffect(() => {
+    if (!artifactId) return;
+    let live = true;
+    readAssets(artifactId).then((assets) => { if (live) setFound({ artifactId, assets }); }, () => undefined);
+    return () => { live = false; };
+  }, [artifactId]);
+  return found && found.artifactId === artifactId ? found.assets : NO_ASSETS;
+}
+
+/** A work's content, read whole before it is embedded; null while it is read, undefined when it can't be. */
+export function useWorkContent(work: Pick<SpectraArtifact, "_id" | "updatedAt"> | null): Content | null | undefined {
+  const [found, setFound] = useState<{ key: string; content: Content | undefined } | null>(null);
+  const id = work?._id ?? "";
+  const updatedAt = work?.updatedAt ?? 0;
+  const key = `${id}:${updatedAt}`;
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    void readContent(id, updatedAt).then((content) => { if (live) setFound({ key, content: content ?? undefined }); });
+    return () => { live = false; };
+  }, [id, key, updatedAt]);
+  return found?.key === key ? found.content : null;
 }
 
 /** What the embed has to show, with a document's words read when its record leaves them out. */
@@ -56,27 +104,6 @@ export function useEmbedContent(embed: SpectraArtifactEmbed, near = true): Conte
     };
   }, [artifactId, updatedAt]);
   return artifactId && read?.artifactId === artifactId ? read.content : content;
-}
-
-/** The parts of a work about to be embedded; null while they are read, empty when it has only one. */
-export function useWorkSections(work: Pick<SpectraArtifact, "_id" | "blueprintKey" | "updatedAt"> | null): EmbedSection[] | null {
-  const [found, setFound] = useState<{ key: string; sections: EmbedSection[] } | null>(null);
-  const key = work && hasSections(work.blueprintKey) ? `${work._id}:${work.updatedAt ?? 0}` : null;
-  const type = work?.blueprintKey ?? "";
-  const id = work?._id ?? "";
-  const updatedAt = work?.updatedAt ?? 0;
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    void readContent(id, updatedAt).then((content) => {
-      if (live) setFound({ key, sections: content ? embedSections(type, content) : [] });
-    });
-    return () => {
-      live = false;
-    };
-  }, [id, key, type, updatedAt]);
-  if (!key) return [];
-  return found?.key === key ? found.sections : null;
 }
 
 /** The whole of each sheet and each table in a spreadsheet, as cells to choose. */

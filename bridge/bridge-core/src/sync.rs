@@ -128,6 +128,10 @@ pub async fn watch_work_signal(
                 convex::Value::String(id) => Some(id),
                 _ => None,
             },
+            shared: match field("shared") {
+                convex::Value::String(id) => Some(id),
+                _ => None,
+            },
         });
         if last.replace(value).is_none() {
             give_up_at = None;
@@ -1598,6 +1602,10 @@ pub struct DeviceHealthReport {
     /// Bridge that knows providers sends them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<ProviderAvailability>,
+    /// The version of Codex and Claude Code here and how an update goes, so
+    /// every open page hears of a change at once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1656,7 +1664,14 @@ pub async fn report_health(
         .collect::<Vec<_>>()
         .into();
     // Each older Spectra refuses a field it does not know: step down until one is taken.
-    let mut sent = mutation(deployment_url, "bridge:reportHealth", counted).await;
+    let mut newest = counted.clone();
+    if !report.programs.is_empty() {
+        newest["programs"] = report.programs.clone().into();
+    }
+    let mut sent = mutation(deployment_url, "bridge:reportHealth", newest).await;
+    if !report.programs.is_empty() && matches!(&sent, Err(error) if refuses_field(error)) {
+        sent = mutation(deployment_url, "bridge:reportHealth", counted).await;
+    }
     if matches!(&sent, Err(error) if refuses_field(error)) {
         sent = mutation(deployment_url, "bridge:reportHealth", args).await;
     }
@@ -2185,6 +2200,7 @@ mod tests {
                 problem_folder: None,
                 last_sync_at: None,
                 providers: Vec::new(),
+                programs: Vec::new(),
             },
         );
         assert_eq!(args["paused"], true);

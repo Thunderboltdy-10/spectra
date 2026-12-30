@@ -20,6 +20,8 @@ export type Env = {
   GATEWAY_TELEMETRY_SECRET?: string;
   ALLOWED_ORIGINS?: string;
   LOCAL_TOTALS?: string;
+  /** How often one address may send page timings; Cloudflare counts. */
+  PAGE_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   CF_ACCOUNT_ID?: string;
   CF_ANALYTICS_TOKEN?: string;
 };

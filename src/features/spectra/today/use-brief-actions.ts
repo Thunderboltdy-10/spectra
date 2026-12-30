@@ -11,6 +11,7 @@ import { taskInstant } from "../components/task/task-time";
 import { spectraBus } from "../events";
 import { useOpenSchoolTask } from "../school/open-school-task";
 import { useDeadlineClasses } from "../school/use-deadline-classes";
+import { useWorkChat } from "../work-units/use-work-chat";
 import type { BriefSuggestion, BriefTaskDraft } from "./daily-brief";
 import type { TodayAgenda } from "./today-model";
 
@@ -18,8 +19,8 @@ import type { TodayAgenda } from "./today-model";
  * What a press on one of the brief's suggestions does (HOME.md, "The morning
  * brief"). Each one is a single press: Spectra starts making the work, the
  * task is added with everything the brief filled in, a work or a task opens
- * beside Home, a question waits in the dock to send. What was made or added
- * is kept on the suggestion, so the brief shows it done and opens it after.
+ * beside Home, a question is asked. What belongs to a work is said in that
+ * work's chat, anything else in a new thread. What was made or added is kept on the suggestion, so the brief shows it done and opens it after.
  */
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -49,6 +50,7 @@ export function useBriefActions(day: string, agenda: TodayAgenda | null) {
   const classOf = useDeadlineClasses();
   const create = useMutation(api.spectraArtifacts.create);
   const mark = useMutation(api.dailyBriefs.mark);
+  const chat = useWorkChat();
 
   const openAgendaTask = useCallback(
     (id: string) => {
@@ -68,14 +70,12 @@ export function useBriefActions(day: string, agenda: TodayAgenda | null) {
       if (suggestion.doneId) return openWorkInSide(suggestion.doneId);
       switch (suggestion.kind) {
         case "make":
-          spectraBus.emit("island.compose", { fresh: true, text: suggestion.prompt, send: true });
-          await mark({ day, index });
-          return;
         case "ask":
-          return spectraBus.emit("island.compose", { fresh: true, text: suggestion.prompt });
+        // Spectra reads the email and leaves the answer in Mail's Drafts for them to check.
         case "reply":
-          // Spectra reads the email and leaves the answer in Mail's Drafts for them to check.
-          spectraBus.emit("island.compose", { fresh: true, text: suggestion.prompt, send: true });
+          if (!suggestion.prompt) return;
+          if (!suggestion.workUnitId) spectraBus.emit("island.compose", { fresh: true, text: suggestion.prompt, send: true });
+          else if (!(await chat.ask(suggestion.workUnitId, suggestion.prompt))) return;
           await mark({ day, index });
           return;
         case "open":
@@ -97,6 +97,6 @@ export function useBriefActions(day: string, agenda: TodayAgenda | null) {
         }
       }
     },
-    [create, day, mark, openAgendaTask],
+    [chat, create, day, mark, openAgendaTask],
   );
 }

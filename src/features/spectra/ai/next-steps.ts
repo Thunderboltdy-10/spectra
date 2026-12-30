@@ -58,7 +58,8 @@ export type NextStepKind =
   | "code"
   | "planner_task"
   | "event"
-  | "mail";
+  | "mail"
+  | "schedule";
 
 const KIND_WORDS: Readonly<Record<string, NextStepKind>> = {
   document: "document",
@@ -80,6 +81,7 @@ const KIND_WORDS: Readonly<Record<string, NextStepKind>> = {
   calendar: "event",
   email: "mail",
   mail: "mail",
+  schedule: "schedule",
 };
 
 export type NextStep = {
@@ -96,6 +98,13 @@ export function readNextStep(raw: string): NextStep {
   const match = /^\s*([a-z]+)\s*:\s*(.+)$/i.exec(raw);
   const kind = match ? KIND_WORDS[match[1]!.toLowerCase()] : undefined;
   return kind ? { text: match![2]!.trim(), kind } : { text: raw.trim(), kind: "ask" };
+}
+
+/** Doing it again at a set time is offered once in a thread: an earlier reply that did has had its turn. */
+export function freshSteps(steps: readonly NextStep[], earlier: ReadonlyArray<{ metadata?: unknown }>): NextStep[] {
+  if (!steps.some((step) => step.kind === "schedule")) return [...steps];
+  const offered = earlier.some((reply) => nextStepsOf(reply.metadata).some((step) => step.kind === "schedule"));
+  return offered ? steps.filter((step) => step.kind !== "schedule") : [...steps];
 }
 
 /** The steps a saved reply offered, read from its metadata. */

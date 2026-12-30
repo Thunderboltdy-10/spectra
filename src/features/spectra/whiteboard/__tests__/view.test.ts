@@ -21,6 +21,12 @@ describe("openingView", () => {
     expect(openingView({ left: 0, top: 0, right: 20_000, bottom: 10 }, { width: 900, height: 600 }).zoom).toBe(0.35);
   });
 
+  it("shows a whole diagram on a phone instead of cutting its right side", () => {
+    const view = openingView({ left: 0, top: 0, right: 1110, bottom: 480 }, { width: 390, height: 740 });
+    expect(view.x).toBeLessThanOrEqual(0);
+    expect(view.x + 390 / view.zoom).toBeGreaterThanOrEqual(1110);
+  });
+
   it("knows a view nobody chose", () => {
     expect(isDefaultView({ x: 0, y: 0, zoom: 1 })).toBe(true);
     expect(isDefaultView({ x: 0, y: 10, zoom: 1 })).toBe(false);

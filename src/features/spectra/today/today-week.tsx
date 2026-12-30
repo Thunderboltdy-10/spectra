@@ -7,7 +7,8 @@ import { todayKey } from "@/components/ui/when";
 import { toast } from "@/components/ui/toast";
 import { calendarPost } from "../calendar/data/calendar-post";
 import { isReschedulable } from "../calendar/domain/item-format";
-import { CalendarComposer } from "../calendar/ui/calendar-composer";
+import { useCalendarLayers, useOutsideItems } from "../calendar/data/use-calendar-layers";
+import { CalendarComposer, createIn } from "../calendar/ui/calendar-composer";
 import { spectraBus } from "../events";
 import type { ClassIdentity } from "../../../../shared/class-identity";
 import { CALENDAR_LAYERS, type CalendarItem } from "../calendar/domain/model";
@@ -22,6 +23,7 @@ import { inkStyle, useClassBook } from "../school/use-class-book";
 import { useDeadlineClasses } from "../school/use-deadline-classes";
 import { leadDay, onDay, type TodayAgenda } from "./today-model";
 import { useWorkspaceCatalog } from "../data/use-catalog-pages";
+import { ConnectCalendar } from "./connect-calendar";
 import { workspaceHref } from "../pages/shell-location";
 
 /*
@@ -69,7 +71,7 @@ const calendarAt = (day: number) => `/calendar?at=${day}`;
 const NO_PLANS: CalendarItem[] = [];
 const dayKey = (at: number) => startOfLocalDay(at);
 const layerColour = (item: CalendarItem) =>
-  CALENDAR_LAYERS.find((layer) => layer.itemKinds.includes(item.kind))?.color ?? "var(--text-tertiary)";
+  item.outside?.ink ?? CALENDAR_LAYERS.find((layer) => layer.itemKinds.includes(item.kind))?.color ?? "var(--text-tertiary)";
 const time = (at: number) => new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(at);
 /** A deadline at the very end of the day is "by the end of the day", not a time. */
 const endOfDay = (at: number) => {
@@ -90,13 +92,18 @@ export function TodayWeek({ agenda, failed, now, roomy = false, beside = false, 
   const [over, setOver] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
 
+  // Google, Outlook and link calendars, on the same days as everything else.
+  const { state: layers } = useCalendarLayers();
+  const elsewhere = useOutsideItems(startOfLocalDay(now), addLocalDays(startOfLocalDay(now), WEEK_DAYS), still ? undefined : layers?.layers);
+
   const days = useMemo(() => {
     const entries = new Map<number, Entry[]>();
     const all = [...(agenda?.today ?? []), ...(agenda?.week ?? agenda?.upcoming ?? [])].map((item) => {
       const place = moved.get(item.id);
       return place && place.revision === item.revision ? { ...item, startAt: place.startAt, endAt: place.endAt } : item;
     });
-    for (const item of moved.size ? all.sort((a, b) => (a.startAt ?? 0) - (b.startAt ?? 0)) : all) {
+    all.push(...elsewhere);
+    for (const item of moved.size || elsewhere.length ? all.sort((a, b) => (a.startAt ?? 0) - (b.startAt ?? 0)) : all) {
       if (item.startAt === undefined) continue;
       const day = dayKey(item.startAt);
       const lesson = item.kind === "official_event";
@@ -125,7 +132,7 @@ export function TodayWeek({ agenda, failed, now, roomy = false, beside = false, 
           .map((entry) => ({ ...entry, due: (held.get(entry.item.id) ?? []).map((item) => byId.get(item.id)!) })),
       };
     });
-  }, [agenda, book, classOf, moved, start]);
+  }, [agenda, book, classOf, elsewhere, moved, start]);
   const lead = agenda ? leadDay(days, now) : 0;
   const leadLoad = days[lead]!.entries.length;
   const restLoad = Math.max(0, ...days.map(({ entries }, index) => (index === lead ? 0 : entries.length)));
@@ -274,13 +281,15 @@ export function TodayWeek({ agenda, failed, now, roomy = false, beside = false, 
           })}
         </ol>
       )}
+      {still || !agenda || days.some(({ entries }) => entries.length) ? null : <ConnectCalendar />}
       {still ? null : (
         <CalendarComposer
           open={adding}
           at={lead > 0 ? leadPlace : null}
           onClose={() => setAdding(false)}
-          onCreate={async (draft) => {
-            await calendarPost({ action: "createPersonalItem", ...draft, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+          places={layers?.layers}
+          onCreate={async ({ layerId, ...draft }) => {
+            await createIn(layerId, draft, Intl.DateTimeFormat().resolvedOptions().timeZone);
             setAdding(false);
             spectraBus.emit("calendar.changed", {});
           }}
@@ -301,7 +310,7 @@ function DayItem({ entry, now, showTime, classWorkspaceId, drag }: { entry: Entr
   const { onTaskClick } = useOpenSchoolTask();
   const work = planWorkId(item);
   // Their own things move; a lesson or a deadline from school stays where school put it.
-  const moves = drag && !task && isReschedulable(item) ? drag : undefined;
+  const moves = drag && !task && !item.outside && isReschedulable(item) ? drag : undefined;
   const slip = (
       <Link
         draggable={Boolean(moves)}
@@ -318,7 +327,7 @@ function DayItem({ entry, now, showTime, classWorkspaceId, drag }: { entry: Entr
       >
         <span className="today-day-item-title">{item.title}</span>
         <span className="today-day-item-meta">
-          <span className="truncate">{item.kind === "official_event" ? KIND_LABEL[item.kind] : (identity?.name ?? KIND_LABEL[item.kind])}</span>
+          <span className="truncate">{item.kind === "official_event" ? KIND_LABEL[item.kind] : (item.outside?.layerName ?? identity?.name ?? KIND_LABEL[item.kind])}</span>
           {showTime && when ? <span className="ml-auto shrink-0 tabular-nums">{when}</span> : null}
         </span>
       </Link>

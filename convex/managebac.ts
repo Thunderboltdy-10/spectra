@@ -38,9 +38,10 @@ import {
 import { vSchoolSyncKind } from "./schoolSyncSchema";
 import {
   CLASS_IDENTITY_TYPES, failureRetryAt, refusalRetryAt, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor, SCHOOL_REFUSAL_CODES,
-  syncTargets, writeSyncState, settleStudentSyncState, schoolSetupForAccount, LOGIN_SYNC_SETUP_VERSION, scheduleManageBacDispatch,
+  syncTargets, writeSyncState, settleStudentSyncState, scheduleManageBacDispatch,
   type SyncPreferences, type SyncTargets, type SyncTrigger, type PastTaskWindow,
 } from "./schoolSyncShared";
+import { LOGIN_SYNC_SETUP_VERSION, schoolSetupForAccount } from "./schoolSetupShared";
 import { deleteStorageIfNoOtherBinding, storageHasOtherBinding } from "./durableStorageBindings";
 import { evaluateAccessForActor } from "./authorityShared";
 import {

@@ -5,7 +5,9 @@
  * the type the computer gives it is often missing or wrong.
  */
 
-import { ascii, imageMime, starts } from "../compute/files/image-kind";
+import { ascii, imageMime, isSvg, starts } from "../compute/files/image-kind";
+import type { FileReading } from "../compute/files/read-file";
+import { readOnDevice } from "../compute/files/read-on-device";
 
 export type AttachmentHandling = "pdf" | "text" | "docx" | "xlsx" | "pptx" | "image";
 
@@ -16,10 +18,12 @@ export type CommandAttachment = {
   size: number;
   handling: AttachmentHandling;
   data?: string;
+  /** What a PDF or Office file says, read here so our server doesn't have to open it. */
+  words?: FileReading;
   error?: string;
   /** Still being read: shown at once, sent once it is ready. */
   reading?: boolean;
-  /** A PDF's pages as pictures, so its figures and scanned pages can be seen. */
+  /** A PDF's pages as pictures, so its figures and scanned pages can be seen; or how an SVG looks. */
   pages?: CommandAttachment[];
   /** Set on a page: the PDF it is from. */
   pageOf?: string;
@@ -49,6 +53,7 @@ const IMAGE_BYTES = 1.5 * MB;
 /** PDFs up to this long are also shown page by page; a scan shows its first pages. */
 const SHORT_PDF_PAGES = 8;
 const SCANNED_PAGES = 10;
+const DRAWING_SIDE = 1500;
 
 const extensionOf = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
 
@@ -110,20 +115,15 @@ async function readImage(file: Blob, mime: string) {
 }
 
 /** The pages worth seeing: every page of a short PDF, the first ones of a scan. */
-async function readPdfPages(id: string, name: string, bytes: Uint8Array): Promise<CommandAttachment[]> {
+async function readPdfPages(id: string, name: string, bytes: Uint8Array, words: FileReading | undefined): Promise<CommandAttachment[]> {
   const { loadPdfjs, pdfParts } = await import("@/lib/pdfjs");
   const pdfjs = await loadPdfjs();
   const document_ = await pdfjs.getDocument({ data: bytes, enableScripting: false, ...pdfParts(pdfjs.version) } as Parameters<typeof pdfjs.getDocument>[0]).promise;
   try {
     const total = document_.numPages;
-    if (total > SHORT_PDF_PAGES) {
-      let words = 0;
-      for (let number = 1; number <= Math.min(5, total); number += 1) {
-        const text = await (await document_.getPage(number)).getTextContent();
-        words += text.items.reduce((sum, item) => sum + ("str" in item ? item.str.trim().length : 0), 0);
-      }
-      if (words > 200) return [];
-    }
+    // A long one with words is read; a scan has next to none on its first pages.
+    const early = words?.pages?.filter((page) => Number(page.label.slice(5)) <= 5) ?? [];
+    if (total > SHORT_PDF_PAGES && early.reduce((sum, page) => sum + (page.endOffset ?? 0) - (page.startOffset ?? 0) - page.label.length, 0) > 200) return [];
     const pages: CommandAttachment[] = [];
     const count = total <= SHORT_PDF_PAGES ? total : Math.min(total, SCANNED_PAGES);
     for (let number = 1; number <= count; number += 1) {
@@ -150,6 +150,23 @@ async function readPdfPages(id: string, name: string, bytes: Uint8Array): Promis
     return pages;
   } finally {
     await document_.cleanup().catch(() => undefined);
+  }
+}
+
+/** An SVG as it looks. An `img` runs nothing in it and brings nothing from outside. */
+async function readDrawing(id: string, name: string, bytes: Uint8Array): Promise<CommandAttachment[]> {
+  const address = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/svg+xml" }));
+  try {
+    const drawing = new Image();
+    drawing.src = address;
+    await drawing.decode();
+    // One that names no size of its own still has a shape.
+    const [width, height] = [drawing.naturalWidth || 300, drawing.naturalHeight || 150];
+    const scale = Math.min(8, DRAWING_SIDE / Math.max(width, height));
+    const blob = await redraw(drawing, width * scale, height * scale);
+    return [{ id: `${id}:1`, name: `${name}, drawn`, mimeType: "image/jpeg", size: blob.size, handling: "image", data: await dataUrl(blob), pageOf: id }];
+  } finally {
+    URL.revokeObjectURL(address);
   }
 }
 
@@ -197,14 +214,16 @@ export async function readCommandAttachment(file: File, id: string = crypto.rand
     if (ascii(bytes, 0, 1024).includes("%PDF-")) {
       if (tooLarge("pdf")) return limited("pdf");
       const data = await dataUrl(new Blob([bytes], { type: MIME.pdf }));
-      // A page that can't be drawn leaves the words, which are read either way.
-      const pages = await readPdfPages(id, base.name, bytes.slice()).catch(() => []);
-      return { ...base, handling: "pdf", mimeType: MIME.pdf, data, ...(pages.length ? { pages } : {}) };
+      const words = await readOnDevice("pdf", bytes.slice());
+      // A page that can't be drawn leaves the words.
+      const pages = await readPdfPages(id, base.name, bytes, words).catch(() => []);
+      return { ...base, handling: "pdf", mimeType: MIME.pdf, data, ...(words ? { words } : {}), ...(pages.length ? { pages } : {}) };
     }
     const office = OFFICE[extension];
     if (office && starts(bytes, [0x50, 0x4b])) {
       if (tooLarge(office)) return limited(office);
-      return { ...base, handling: office, mimeType: MIME[office], data: await dataUrl(new Blob([bytes], { type: MIME[office] })) };
+      const words = await readOnDevice(office, bytes);
+      return { ...base, handling: office, mimeType: MIME[office], data: await dataUrl(new Blob([bytes], { type: MIME[office] })), ...(words ? { words } : {}) };
     }
     if (!OLD_FORMATS.has(extension)) {
       const words = decodeText(bytes);
@@ -212,7 +231,9 @@ export async function readCommandAttachment(file: File, id: string = crypto.rand
         if (tooLarge("text")) return limited("text");
         const data = words.replace(/\u0000/g, "");
         if (!data.trim()) return { ...base, error: "This file is empty." };
-        return { ...base, handling: "text", mimeType: MIME.text, size: new Blob([data]).size, data };
+        // One that can't be drawn is still its words.
+        const pages = isSvg(bytes) ? await readDrawing(id, base.name, bytes).catch(() => []) : [];
+        return { ...base, handling: "text", mimeType: MIME.text, size: new Blob([data]).size, data, ...(pages.length ? { pages } : {}) };
       }
     }
     return { ...base, error: refusal(extension, file.type) };

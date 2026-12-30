@@ -7,6 +7,7 @@ import {
   type BuiltinAgent,
   type MarkerClass,
 } from "../../../../../../shared/agents/builtin";
+import { replaceTextEmbeds, wordsWithoutEmbeds } from "../../../../../../shared/text-embeds";
 import { QUIZ_MARK_FEEDBACK_CHARS } from "../../../../../../shared/quiz-marking";
 import type { MemoryHead } from "../../../../../../shared/memory-files";
 import { readPlaces } from "../../run/harness/environment";
@@ -50,7 +51,7 @@ export async function chooseMarker(userId: string, input: MarkingInput): Promise
   if (home) return { agent: classMarker(home), place: home };
   if (classes.length) {
     const markers = (await readAgentCandidates(userId, classes)).filter((candidate) => candidate.place);
-    const about = [input.quiz?.title ?? "", ...input.questions.slice(0, 3).map((question) => question.prompt)].join("\n");
+    const about = [input.quiz?.title ?? "", ...input.questions.slice(0, 3).map((question) => wordsWithoutEmbeds(question.prompt))].join("\n");
     const { pick } = await routeRequest(markers, `Mark my answer: ${about}`).catch(() => ({ pick: null }));
     const place = pick?.place ? classes.find((entry) => entry.id === pick.place) : undefined;
     if (place) return { agent: classMarker(place), place };
@@ -103,10 +104,10 @@ export function markingMessages(agent: BuiltinAgent, questions: readonly Pending
     .map((question) =>
       [
         `Question ${question.number} (${question.points} mark${question.points === 1 ? "" : "s"}, ${question.type.replace("_", " ")}):`,
-        clip(question.prompt, 4_000),
+        clip(replaceTextEmbeds(question.prompt, () => "(Another artifact is shown here.)"), 4_000),
         question.answer ? `Expected answer: ${clip(question.answer, 3_000)}` : "",
         question.rubric ? `Rubric: ${clip(question.rubric, 3_000)}` : "",
-        question.explanation ? `Explanation: ${clip(question.explanation, 2_000)}` : "",
+        question.explanation ? `Explanation: ${clip(wordsWithoutEmbeds(question.explanation), 2_000)}` : "",
         `Student's answer:\n${clip(responseText(question.response), 8_000)}`,
       ]
         .filter(Boolean)

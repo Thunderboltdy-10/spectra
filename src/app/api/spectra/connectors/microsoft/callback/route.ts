@@ -3,7 +3,7 @@ import { sealTokens } from "@/lib/connectors/crypto";
 import {
   abilitiesOfScope, exchangeMicrosoftCode, grantIdentity, isAdminConsentError, tokensOf, type MicrosoftAbility,
 } from "@/lib/connectors/microsoft/api";
-import { answerSignIn, grantFailure, keepGrant, readSignIn } from "@/lib/connectors/sign-in";
+import { answerSignIn, grantFailure, keepGrant, notTheirs, readSignIn } from "@/lib/connectors/sign-in";
 
 /**
  * Microsoft's answer: the code becomes an encrypted token pair, saved as one
@@ -20,6 +20,8 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const end = await readSignIn(request, "microsoft");
   if (!end) return answerSignIn(request, "microsoft", null, "expired");
+  const turnedAway = params.get("code") ? await notTheirs(request, end) : null;
+  if (turnedAway) return turnedAway;
   // A school whose IT hasn't allowed outside apps answers here, before any code.
   if (isAdminConsentError(params.get("error"), params.get("error_description"))) return answerSignIn(request, "microsoft", end, "school");
   if (params.get("error") || !params.get("code")) return answerSignIn(request, "microsoft", end, "cancelled");

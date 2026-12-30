@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   SUMMARY_MARKER,
-  THREAD_FOLD_AT,
-  THREAD_KEEP_MESSAGES,
+  MAIN_CHAT,
   compactionCut,
   createCompactor,
   estimateTokens,
   threadFold,
+  threadRoom,
   threadFoldTranscript,
 } from "../compaction";
 import { ALREADY_READ_RESULT, UNCHANGED_RESULT, type ModelCaller } from "../loop";
@@ -99,16 +99,38 @@ describe("compaction of one long run", () => {
 });
 
 describe("thread notes", () => {
-  it("fold the oldest messages of a long thread and carry the notes so far forward", () => {
-    const messages = Array.from({ length: THREAD_FOLD_AT }, (_, index) => ({
+  const talk = (count: number, chars: number) =>
+    Array.from({ length: count }, (_, index) => ({
       role: (index % 2 ? "assistant" : "user") as "user" | "assistant",
-      content: `turn ${index}`,
+      content: `turn ${index} ${"w".repeat(chars)}`,
       createdAt: 100 + index,
+      runId: `r${Math.floor(index / 2)}`,
     }));
-    expect(threadFold(messages)).toBeNull();
-    const longer = [...messages, { role: "user" as const, content: "latest", createdAt: 999 }];
-    const fold = threadFold(longer)!;
-    expect(fold.older).toHaveLength(longer.length - THREAD_KEEP_MESSAGES);
+
+  it("never fold a thread for how many messages it has", () => {
+    expect(threadFold(talk(1_000, 100), threadRoom(200_000))).toBeNull();
+    expect(threadFold(talk(60, 100), MAIN_CHAT)).toBeNull();
+  });
+
+  it("fold an ordinary thread near the limit of the model that answers", () => {
+    const messages = talk(100, 6_500);
+    expect(threadFold(messages, threadRoom(1_000_000))).toBeNull();
+    const fold = threadFold(messages, threadRoom(200_000))!;
+    expect(fold.older.length % 2).toBe(0);
+    const kept = messages.slice(fold.older.length);
+    expect(estimateTokens(kept)).toBeLessThanOrEqual(threadRoom(200_000).keep);
+    expect(estimateTokens(kept)).toBeGreaterThan(threadRoom(200_000).keep * 0.7);
+  });
+
+  it("keep the last exchange of a main chat however long it is", () => {
+    const messages = talk(4, 40_000);
+    expect(threadFold(messages, MAIN_CHAT)!.older).toHaveLength(2);
+    expect(threadFold(messages.slice(0, 2), MAIN_CHAT)).toBeNull();
+  });
+
+  it("fold the oldest messages of a main chat and carry the notes so far forward", () => {
+    const longer = [...talk(40, 1_200), { role: "user" as const, content: "latest", createdAt: 999, runId: "last" }];
+    const fold = threadFold(longer, MAIN_CHAT)!;
     expect(fold.through).toBe(fold.older.at(-1)!.createdAt);
     const transcript = threadFoldTranscript("## Done so far\nA deck on cells (id d1).", fold.older);
     expect(transcript.startsWith("NOTES SO FAR:\n## Done so far")).toBe(true);
@@ -209,8 +231,10 @@ describe("runHarness", () => {
     });
     expect(result.status).toBe("completed");
     expect(result.state.text).toBe("Made your notes on mitosis.");
-    expect(events.map((event) => event.type)).toEqual(["step_start", "step_end", "artifact", "text"]);
-    expect(events[2]).toMatchObject({ type: "artifact", artifact: { title: "Mitosis", action: "created" } });
+    expect(events.map((event) => event.type)).toEqual(["answering", "visual_draft", "step_start", "step_end", "artifact", "text"]);
+    // What it writes is shown as it is written, all of it by the time it is saved.
+    expect(events[1]).toMatchObject({ kind: "work", workType: "document", title: "Mitosis", whole: true });
+    expect(events[4]).toMatchObject({ type: "artifact", artifact: { title: "Mitosis", action: "created" } });
     expect(checkpoints.at(-1)).toBe("completed");
     expect([...backend.artifacts.values()]).toHaveLength(1);
   });
@@ -317,7 +341,7 @@ describe("runHarness", () => {
       sink: { emit: (event) => events.push(event), checkpoint: async () => undefined },
     });
     expect(result.status).toBe("completed");
-    expect(events.map((event) => event.type)).toEqual(["text"]);
+    expect(events.map((event) => event.type)).toEqual(["answering", "text"]);
     expect(JSON.stringify(events)).not.toMatch(/Getting ready|skill/i);
   });
 

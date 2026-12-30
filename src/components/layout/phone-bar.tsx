@@ -7,8 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../../../convex/_generated/api";
 import { Icon, type IconName } from "@/components/icons";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
-import { applyOrder } from "@/components/ui/use-drag-reorder";
-import { byRailGroup, type RailDestination } from "@/features/spectra/app-map";
+import { activeRailDestination, inRailOrder, type RailDestination } from "@/features/spectra/app-map";
 import { DevicesIssueMark } from "@/features/spectra/bridge/bridge-issues";
 import { OfflineMark } from "@/features/spectra/bridge/product-offline-banner";
 import { spectraBus } from "@/features/spectra/events";
@@ -18,7 +17,7 @@ import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { noteWent, phoneTabRow, useKeyboardInset, useScene, useSteadyZoom } from "@/features/spectra/shell/phone";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
-import { activeRailDestination, pulseFrom } from "./rail";
+import { pulseFrom } from "./rail";
 import { goToDestination, NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
 import { RailWork } from "./rail-work";
 
@@ -56,7 +55,7 @@ export function PhoneBar({ onOpenElsewhere, seenBy }: { onOpenElsewhere?: (path:
   useEffect(() => spectraBus.on("shell.focusSidebarSearch", () => spectraBus.emit("threads.open", {})), []);
 
   const places = useMemo(
-    () => byRailGroup(applyOrder(destinations, (destination) => destination.key, preferences.appearance.railOrder)).filter((destination) => destination.group !== "menu"),
+    () => inRailOrder(destinations, preferences.appearance.railOrder),
     [destinations, preferences.appearance.railOrder],
   );
   // Without the island there is no mark in the middle, so its place goes to one more page.

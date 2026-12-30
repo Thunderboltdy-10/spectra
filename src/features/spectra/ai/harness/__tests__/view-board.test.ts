@@ -53,7 +53,7 @@ function run(tools: ReturnType<typeof setup>["tools"], args: Record<string, unkn
     systemPrompt: "test",
     tools,
     callModel: caller,
-    policy: () => "allow",
+    decide: () => "allow",
     runId: "run",
     signal: new AbortController().signal,
   }).then(() => seen);

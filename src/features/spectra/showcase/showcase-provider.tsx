@@ -7,6 +7,7 @@ import { invalidateSpectraCache, invalidateSpectraRunTabsCache } from "../data/a
 import { clearRunTabs, refreshRunTabs } from "../island/run-tabs";
 import { ShowcaseConvexClient, type ShowcaseMutation, type ShowcaseQuery } from "./showcase-client";
 import { forgetIdentity } from "../administration/identity";
+import { answerBuildsWith } from "../code/build-on-device";
 import { installShowcaseFetch, type ShowcaseRoute } from "./showcase-transport";
 
 /*
@@ -50,10 +51,13 @@ export function ShowcaseProvider({ world, atOnce = false, children }: { world: S
     invalidateSpectraRunTabsCache();
     forgetIdentity();
     const uninstall = installShowcaseFetch(world.route);
+    // The story's programs are one plain page each and run as written, with no builder brought in.
+    const plain = answerBuildsWith(({ files }) => ({ ok: true, files, sourceBytes: 0, outputBytes: 0, warnings: [] }));
     void refreshRunTabs(true).catch(() => undefined);
     setReady(true);
     return () => {
       uninstall();
+      plain();
       invalidateSpectraCache();
       // The story's person (Henry) is nobody's account: the app asks who is signed in again.
       forgetIdentity();

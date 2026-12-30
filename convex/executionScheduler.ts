@@ -136,6 +136,16 @@ export const dispatchSpectraRun = internalAction({
   },
 });
 
+/** A thread was deleted: its conversation on the person's computer goes too, when that is on. */
+export const dispatchAgentForgets = internalAction({
+  args: { actorClerkId: v.string() },
+  handler: async (_ctx, args) => {
+    // Without the app's address there is nobody to ask; it is done the next time their computer is spoken to.
+    if (!process.env.SPECTRA_APP_URL?.trim()) return;
+    await postSigned("/api/spectra/run", { action: "agent_forgets", ...args }, derivedKey("SPECTRA_COLLAB_BRIDGE_KEY", "spectra-event-callback:v1"), "spectra-scheduler").catch(() => undefined);
+  },
+});
+
 export const dispatchManageBacSync = internalAction({
   args: {
     integrationId: v.id("schoolIntegrations"),
@@ -170,18 +180,3 @@ export const dispatchManageBacSync = internalAction({
   },
 });
 
-/** The morning brief, written as the student a little before they wake. */
-export const dispatchDailyBrief = internalAction({
-  args: { clerkId: v.string(), timeZone: v.string(), wakeAt: v.number() },
-  handler: async (_ctx, args) => {
-    await postSigned(
-      "/api/spectra/brief",
-      { action: "scheduled", ...args },
-      derivedKey(
-        "SPECTRA_COLLAB_BRIDGE_KEY",
-        "spectra-event-callback:v1",
-      ),
-      "spectra-scheduler",
-    );
-  },
-});

@@ -2292,7 +2292,7 @@ function clonePartName(deck: Presentation, sourceName: string) {
   const file = sourceName.slice(slash + 1);
   const extension = file.includes(".") ? file.slice(file.lastIndexOf(".")) : "";
   const stem = extension ? file.slice(0, -extension.length) : file;
-  const numeric = stem.match(/^(.*?)(\d+)$/);
+  const numeric = stem.match(/^(|.*\D)(\d+)$/);
   const prefix = numeric?.[1] ?? `${stem}-copy`;
   let index = numeric ? Number(numeric[2]) + 1 : 1;
   const used = new Set(deck.office.package.parts().map((part) => part.name.toLowerCase()));

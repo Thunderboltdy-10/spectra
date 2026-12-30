@@ -345,51 +345,19 @@ export async function importLibraryResourceFile(
 }
 
 /**
- * Parse Office files through the same lens contracts used by Bridge sync.
- * The bridge is deliberately not involved here: the server only needs the
- * uploaded bytes to produce the canonical native Spectra projection.
+ * An Office file opened here, on the device it came from, and what it became
+ * kept with its artifact. Our server never opens it.
  */
 export async function projectOfficeImportWithLens(file: File, artifactId: string) {
-  const body = new FormData();
-  body.set("file", file, file.name);
-  body.set("artifactId", artifactId);
+  const { openOfficeFile } = await import("../lenses/office-import-client");
+  const bytes = await file.arrayBuffer();
+  const opened = await openOfficeFile({ format: file.name.split(".").pop()?.toLowerCase() ?? "", bytes });
   const response = await requestSpectra("/api/spectra/imports/office", {
     method: "POST",
-    body,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ artifactId, typeKey: opened.blueprintKey, sha256: await artifactBlobSha256(file), projection: opened.projection }),
   });
-  const payload = (await response.json().catch(() => null)) as {
-    ok?: boolean;
-    blueprintKey?: ArtifactTypeKey;
-    nativeFormat?: string;
-    content?: unknown;
-    fidelityReport?: Array<{
-      scope: string;
-      level: "exact" | "adapted" | "unsupported";
-      message: string;
-    }>;
-    unsupportedFeatures?: string[];
-    parserVersion?: string;
-    message?: string;
-    error?: string;
-    durableFailed?: boolean;
-    activationStub?: boolean;
-  } | null;
-  if (
-    !response.ok ||
-    !payload?.ok ||
-    !payload.blueprintKey ||
-    payload.content === undefined
-  ) {
-    const err = new Error(
-      payload?.message ||
-        "Spectra couldn't read this Office file.",
-    );
-    (err as Error & { code?: string; durableFailed?: boolean }).code =
-      payload?.error || `HTTP_${response.status}`;
-    (err as Error & { durableFailed?: boolean }).durableFailed =
-      payload?.durableFailed === true ||
-      payload?.error === "IMPORT_SNAPSHOT_TOO_LARGE";
-    throw err;
-  }
-  return payload;
+  const kept = (await response.json().catch(() => null)) as { ok?: boolean; content?: unknown; message?: string } | null;
+  if (!response.ok || !kept?.ok || kept.content === undefined) throw new Error(kept?.message || "Spectra couldn't keep this file. Try adding it again.");
+  return { content: kept.content, fidelityReport: opened.fidelityReport, unsupportedFeatures: opened.unsupportedFeatures };
 }

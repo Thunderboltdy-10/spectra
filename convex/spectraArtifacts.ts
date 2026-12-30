@@ -8,6 +8,7 @@ import { artifactScopeDigest, artifactWriteReceipt } from "./spectraArtifactWrit
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { markForDisk } from "./bridgeFolders";
+import { sharedFoldersAbove } from "./placeAccess";
 import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -70,6 +71,8 @@ import { isArtifactTypeKey, validateArtifactContent } from "../src/features/spec
 import { normalizeSheetsContent } from "../src/features/spectra/sheets/model";
 import { encodeArtifactContentForStorage } from "../shared/sheet-cells";
 import { isDurableContentRef } from "../shared/durable-content";
+import { SAVED_VISUAL } from "../shared/saved-visual";
+import { giveOwnEmbeds } from "./embedCopies";
 import { validateContentAdoption, validateDurablePayload } from "./collaborationDurablePayload";
 import { artifactPage, CATALOG_MIGRATION_KEY } from "./catalogPages";
 
@@ -2283,7 +2286,8 @@ const createArgs = {
   };
 
 /** Make an artifact for the signed-in person; also used by mutations that make a copy for them (sentCopies, assignments). */
-export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof createArgs>) {
+/** `from`: the artifact Spectra itself took the content from, for the embeds in it (embedCopies.ts). */
+export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof createArgs>, from?: Id<"spectraArtifacts">) {
     const actor = await requireSpectraActor(ctx);
     if (args.blueprintKey === "timetable") {
       throw new Error(
@@ -2318,10 +2322,16 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
       .toLowerCase()
       .replace(/[^a-z0-9._-]+/g, "")
       .slice(0, 32);
+    const beside = args.besideArtifactId && !args.parentNodeId && !args.workspaceId
+      ? await findPrimaryNode(ctx, actor.accountId, "work", args.besideArtifactId)
+      : null;
+    const parentId = args.parentNodeId && args.parentNodeId !== "root" ? args.parentNodeId : beside?.parentId;
     const keptOnDevice = Boolean(
-      args.storageStoreId && !nativeFormat && !(await workspaceIsShared(ctx, args.workspaceId)),
+      args.storageStoreId && !nativeFormat && !(await workspaceIsShared(ctx, args.workspaceId)) &&
+        // Made inside a folder that is shared at this moment: the others can open it from its first word.
+        !(await sharedFoldersAbove(ctx, parentId, actor.accountId)).length,
     );
-    const content = await contentForArtifactStorage(
+    let content = await contentForArtifactStorage(
       ctx,
       args.blueprintKey,
       keptOnDevice
@@ -2365,9 +2375,12 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
       createdAt: now,
       updatedAt: editedAt,
     });
-    const beside = args.besideArtifactId && !args.parentNodeId && !args.workspaceId
-      ? await findPrimaryNode(ctx, actor.accountId, "work", args.besideArtifactId)
-      : null;
+    // Made from another's content: its embeds are its own from here on.
+    const embeds = await giveOwnEmbeds(ctx, artifactId, args.content, from);
+    if (embeds && !keptOnDevice) {
+      content = await contentForArtifactStorage(ctx, args.blueprintKey, embeds.content);
+      await ctx.db.patch(artifactId, { content });
+    }
     /* Every created work is placed. With no workspace named it lands in
        General, so the Library never has to invent an "unplaced" state (D31). */
     const placementNode = await placeSourceNode(ctx, {
@@ -2438,7 +2451,7 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
     return {
       artifactId,
       nodeId,
-      ...(keptOnDevice ? { schemaVersion: defaultArtifactSchemaVersion(args.blueprintKey as BlueprintKey) } : {}),
+      ...(keptOnDevice ? { schemaVersion: defaultArtifactSchemaVersion(args.blueprintKey as BlueprintKey), ...(embeds ? { embeds: embeds.given } : {}) } : {}),
     };
   }
 
@@ -2598,6 +2611,8 @@ export const createPending = mutation({
     sourceAttachmentIds: v.optional(v.array(v.string())),
     /** Keep it on this computer's Bridge store rather than here. */
     storageStoreId: v.optional(v.string()),
+    /** One standalone piece, shown as a visual (shared/saved-visual.ts). */
+    visual: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
@@ -2644,6 +2659,7 @@ export const createPending = mutation({
         runId: args.runId,
         threadId: args.threadId,
         sourceAttachmentIds: args.sourceAttachmentIds,
+        ...(args.visual ? { contextSummary: `${SAVED_VISUAL}: made by Spectra to be kept.` } : {}),
       },
       createdAt: now,
       updatedAt: now,
@@ -3387,7 +3403,8 @@ export const discardPendingForRun = mutation({
       if (args.artifactId) {
         // Its run may still have written it, or a person may have: then it is work, not a blank.
         const operation = artifact.createdFrom?.operationId ? await ctx.db.get(artifact.createdFrom.operationId) : null;
-        if (artifact._id !== args.artifactId || artifact.storageHome === "device" || artifactWriteReceipt(operation?.output) ||
+        // On a computer it can't be told from here once a write was tried; one no operation ever took is blank.
+        if (artifact._id !== args.artifactId || (artifact.storageHome === "device" && artifact.createdFrom?.operationId) || artifactWriteReceipt(operation?.output) ||
             !isArtifactTypeKey(artifact.blueprintKey) || isDurableContentRef(artifact.content) ||
             artifact.createdFrom?.allocationContentDigest !== await artifactScopeDigest(canonicalArtifactWriteContent(artifact.blueprintKey, artifact.content))) continue;
       }

@@ -77,8 +77,8 @@ Some things are understood by seeing them, not by boxes and arrows: a labelled c
 cross-section of a volcano, a graph of a function, a map of a battle, a circuit. Draw those as a
 figure with `picture {svg, alt}`: one SVG with a `viewBox`, flat colours, labels of 14 or more
 and a few words each, placed `near` the nodes it explains. Spectra keeps its shape and shows it
-whole. A real photograph or artwork from a search goes in with `picture {url, alt}` (an https
-address you found, never one you guessed). Nodes still carry the ideas and connectors; a figure
+whole. A photograph, an artwork or any picture that exists already goes in with `add_picture`, `near`
+what it belongs to. Nodes still carry the ideas and connectors; a figure
 sits beside them, it does not replace them. One or two figures on a page is plenty.
 
 ## Ink and notebooks

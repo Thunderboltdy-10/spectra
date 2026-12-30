@@ -1,11 +1,14 @@
 /*
- * A visual or a program while the model is still writing it. A call's arguments
- * arrive as JSON cut off anywhere; this reads what is there and sends the page
- * only what is new, so the work appears as it is written.
+ * A visual, a program or an artifact while the model is still writing it. A
+ * call's arguments arrive as JSON cut off anywhere; this reads what is there and
+ * sends the page only what is new, so the work appears as it is written.
  */
 
 export type VisualDraft = {
-  kind: "widget" | "code";
+  /** `work`: a new artifact, sent as the call's own arguments; the page reads them the way the server will (hand/drafts.ts). */
+  kind: "widget" | "code" | "work";
+  /** The kind of artifact, for a `work`. */
+  workType?: string;
   title?: string;
   /** The artifact being rewritten, for an edit. */
   workId?: string;
@@ -13,7 +16,33 @@ export type VisualDraft = {
 };
 
 /** One file's new text: `from` is how much of it the page already has. */
-export type VisualDraftPart = { id: string; kind: "widget" | "code"; title?: string; workId?: string; path: string; from: number; text: string };
+export type VisualDraftPart = {
+  id: string;
+  kind: VisualDraft["kind"];
+  workType?: string;
+  title?: string;
+  workId?: string;
+  path: string;
+  from: number;
+  text: string;
+  /** A `work`'s call is complete: nothing more comes. */
+  whole?: true;
+};
+
+/** Artifacts whose words are shown as they are written. The rest are short, or are made another way. */
+export const WRITTEN_LIVE: ReadonlySet<string> = new Set(["document", "presentation", "sheets", "flashcard_deck", "quiz", "whiteboard"]);
+/** The one file of a `work`: the call's arguments. */
+export const WORK_ARGUMENTS = "arguments";
+
+/** A string field near the start of a call's arguments, once all of it is there. */
+function wholeField(args: string, key: string) {
+  const match = new RegExp(`"${key}"\\s*:\\s*("(?:[^"\\\\]|\\\\.){1,400}")`).exec(args.slice(0, 2_000));
+  try {
+    return match ? (JSON.parse(match[1]!) as string) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const MAX_DRAFT_CHARS = 160_000;
 export const VISUAL_DRAFT_EVERY_MS = 250;
@@ -143,7 +172,10 @@ export function visualDraftOf(name: string, args: string): VisualDraft | null {
     return html ? { kind: "widget", title: words(value.title), files: [{ path: "index.html", text: html }] } : null;
   }
   if (name === "create_artifact") {
-    if (!/"type"\s*:\s*"code"/.test(args)) return null;
+    if (!/"type"\s*:\s*"code"/.test(args)) {
+      const [workType, title] = [wholeField(args, "type"), wholeField(args, "title")];
+      return workType && title && WRITTEN_LIVE.has(workType) ? { kind: "work", workType, title, files: [{ path: WORK_ARGUMENTS, text: args }] } : null;
+    }
     const value = record(parsePartialJson(args));
     if (value.type !== "code") return null;
     const files = filesIn(record(value.content).files);
@@ -165,8 +197,9 @@ export function visualDrafts(now: () => number = Date.now) {
   const sent = new Map<string, Map<string, string>>();
   const readAt = new Map<string, number>();
   return {
-    read(call: { id: string; name: string; arguments: string }): VisualDraftPart[] {
-      if (now() - (readAt.get(call.id) ?? 0) < VISUAL_DRAFT_EVERY_MS) return [];
+    /** `whole`: the call is complete, so the rest of it goes at once. */
+    read(call: { id: string; name: string; arguments: string }, whole = false): VisualDraftPart[] {
+      if (!whole && now() - (readAt.get(call.id) ?? 0) < VISUAL_DRAFT_EVERY_MS) return [];
       const draft = visualDraftOf(call.name, call.arguments);
       if (!draft) return [];
       readAt.set(call.id, now());
@@ -174,18 +207,21 @@ export function visualDrafts(now: () => number = Date.now) {
       sent.set(call.id, known);
       return draft.files.flatMap(({ path, text }) => {
         const before = known.get(path) ?? "";
-        if (text === before) return [];
+        const ends = whole && draft.kind === "work";
+        if (text === before && !ends) return [];
         known.set(path, text);
         const from = text.startsWith(before) ? before.length : 0;
         return [
           {
             id: call.id,
             kind: draft.kind,
+            ...(draft.workType ? { workType: draft.workType } : {}),
             ...(draft.title ? { title: draft.title } : {}),
             ...(draft.workId ? { workId: draft.workId } : {}),
             path,
             from,
             text: text.slice(from),
+            ...(ends ? { whole: true as const } : {}),
           },
         ];
       });

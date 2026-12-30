@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireActor } from "@/lib/auth-server";
+import { askForProof, showedItIsThem } from "@/lib/fresh-proof";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { approve, declineAddress, readConnectRequest } from "@/features/spectra/assistants/oauth";
 import { assistantsAddress, assistantsOn, assistantsOpenTo } from "@/features/spectra/assistants/open-to";
@@ -24,6 +25,8 @@ export async function POST(request: NextRequest) {
     if (!asked) return NextResponse.json({ error: "This took too long. Go back and press Connect again." }, { status: 410 });
     if (body.allow === true && !assistantsOpenTo(actor.email))
       return NextResponse.json({ error: `Spectra in ${asked.assistantName} isn't open to your account yet.` }, { status: 403 });
+    // It works on after this session has ended.
+    if (body.allow === true && !(await showedItIsThem())) return askForProof();
     const address = body.allow === true ? await approve(asked, actor.clerkId, body.canEdit === true) : declineAddress(asked);
     return NextResponse.json({ address }, { headers: { "cache-control": "no-store" } });
   }, request);

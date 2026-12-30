@@ -135,6 +135,8 @@ export type FieldExtensionOptions = {
    * would store as a paragraph of its own.
    */
   box?: boolean;
+  /** What only this field holds: the artifacts embedded in a question, a card or a task. */
+  more?: AnyExtension[];
 };
 
 /**
@@ -142,7 +144,7 @@ export type FieldExtensionOptions = {
  * checklists, callouts, styled runs, alignment and equations, so nothing a
  * field is given is dropped when it opens.
  */
-export function fieldExtensions({ placeholder, host, box = false, resolveImageSrc }: FieldExtensionOptions): AnyExtension[] {
+export function fieldExtensions({ placeholder, host, box = false, more = [], resolveImageSrc }: FieldExtensionOptions): AnyExtension[] {
   return [
     StarterKit.configure({ link: false, underline: false, ...(box ? { heading: false, horizontalRule: false, trailingNode: false } : {}) }),
     Underline,
@@ -166,6 +168,7 @@ export function fieldExtensions({ placeholder, host, box = false, resolveImageSr
     TableRow,
     TableHeader,
     TableCell,
+    ...more,
     QuietPlaceholder.configure({ placeholder }),
     Autocorrect,
     // Spectra's words resolve from a slight blur while it writes this field (MOTION.md).

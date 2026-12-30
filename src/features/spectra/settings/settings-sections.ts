@@ -1,11 +1,12 @@
 /*
- * Settings' six sections (docs/workspace/01-shell.md, "Settings"), each at
+ * Settings' sections (docs/workspace/01-shell.md, "Settings"), each at
  * /settings/<id>. Plain data so the route can redirect old addresses on the
  * server before anything renders.
  */
 
 export const SETTINGS_SECTIONS = [
   { id: "ai", label: "Spectra AI", icon: "agent" },
+  { id: "permissions", label: "Permissions", icon: "shield" },
   { id: "writing", label: "Writing", icon: "edit" },
   { id: "day", label: "Your day", icon: "clock" },
   { id: "appearance", label: "Appearance", icon: "theme" },
@@ -42,14 +43,26 @@ export function settingsSectionFor(value: string | undefined): SettingsSectionId
 export const SETTING_ROWS: ReadonlyArray<{ label: string; section: SettingsSectionId; words?: readonly string[] }> = [
   { label: "Continue the current conversation", section: "ai", words: ["continuation", "thread"] },
   { label: "Open the thread when I send", section: "ai" },
-  { label: "Open requests for input", section: "ai", words: ["questions"] },
-  { label: "Keep completed runs nearby", section: "ai" },
+  { label: "When Spectra asks something", section: "appearance", words: ["questions", "approvals", "seconds"] },
+  { label: "When a chat finishes", section: "appearance", words: ["finished card", "seconds", "island"] },
+  { label: "Your colour", section: "appearance", words: ["signature", "AI colour", "cursor"] },
+  { label: "Keep finished threads in view", section: "ai" },
   { label: "Keep completed runs for", section: "ai" },
   { label: "When you ask for a change", section: "ai", words: ["suggest edits", "suggestions"] },
   { label: "Look ahead at your work", section: "ai", words: ["work ahead"] },
-  { label: "Default AI", section: "ai", words: ["codex", "claude code", "model", "subscription"] },
-  { label: "If it can't answer", section: "ai", words: ["fallback"] },
+  { label: "Main model", section: "ai", words: ["default model", "default AI", "models", "codex", "claude", "chatgpt"] },
+  { label: "Helpers", section: "ai", words: ["helper model", "worker", "models"] },
+  { label: "Simple helpers", section: "ai", words: ["cheapest model", "simple worker", "models"] },
+  { label: "When a limit is reached", section: "ai", words: ["fallback", "usage limit", "if it can't answer"] },
   { label: "Thinking", section: "ai", words: ["reasoning", "effort"] },
+  { label: "Library", section: "permissions", words: ["permissions", "ask first", "allow", "may the AI"] },
+  { label: "Calendar and tasks", section: "permissions", words: ["permissions", "ask first"] },
+  { label: "Mail", section: "permissions", words: ["permissions", "ask first", "read my email"] },
+  { label: "Connections and school", section: "permissions", words: ["permissions", "managebac"] },
+  { label: "Files in your synced folders", section: "permissions", words: ["permissions", "desktop files"] },
+  { label: "Spectra's settings", section: "permissions", words: ["permissions"] },
+  { label: "Sharing and publishing", section: "permissions", words: ["permissions", "public link"] },
+  { label: "Deleting for good", section: "permissions", words: ["permissions", "delete"] },
   { label: "Correct spelling", section: "writing", words: ["autocorrect", "spellcheck", "typos"] },
   { label: "Capitalise sentences", section: "writing", words: ["capitals", "capitalize"] },
   { label: "Quotes, dashes and symbols", section: "writing", words: ["punctuation", "smart quotes"] },

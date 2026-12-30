@@ -1,7 +1,7 @@
 import { valueAtPath, withStringAt } from "./artifact-live-preview";
 import { type AiStreamBeat } from "./interaction-choreography";
 import { pointForOffset } from "./text-transition";
-import { msToReveal, REVEAL_MAX_MS } from "../editor/ai-reveal";
+import { hurry, wordMs } from "../hand/writing-pace";
 
 /*
  * How fast the AI's work is shown. The edit is committed the moment it is
@@ -9,7 +9,7 @@ import { msToReveal, REVEAL_MAX_MS } from "../editor/ai-reveal";
  *
  * - fast (the default): the work appears as it arrives, at the pace of streamed
  *   text, with a short glide so it still reads as being written. In a document
- *   the words come at the pace of Spectra's writing (editor/ai-reveal.ts), and
+ *   the words come at the pace Spectra writes at (hand/writing-pace.ts), and
  *   the hand is always where they are appearing: both follow these beats.
  * - medium: the hand is there, with the pauses taken out.
  * - slow: the full human-paced performance.
@@ -82,14 +82,14 @@ function thinned(beats: readonly AiStreamBeat[]) {
 }
 
 /** Reaching for the next place, selecting and clearing the old words: together, at most this long. */
-const GESTURE_MS = 150;
+const GESTURE_MS = 240;
 /** Words are drawn this often: often enough to flow, seldom enough to leave the page free. */
-const WORDS_FRAME_MS = 50;
+const WORDS_FRAME_MS = 34;
 
 /**
- * A document's beats at the pace Spectra writes: whole words, 40 a second
- * rising to 80, each move between two places a moment, and all of it within
- * six seconds however much there is.
+ * A document's beats at the pace Spectra writes a new page: whole words, one
+ * steady pace that breathes between sentences, and each move between two
+ * places a moment. A long one goes evenly quicker from its first word.
  */
 function atWritingPace(beats: readonly AiStreamBeat[]): AiStreamBeat[] {
   const textAt = (beat: AiStreamBeat, path: string) => {
@@ -103,7 +103,6 @@ function atWritingPace(beats: readonly AiStreamBeat[]): AiStreamBeat[] {
     return text !== null && text.length > (textAt(beats[index - 1]!, beat.focusPath) ?? "").length;
   };
   const paced: AiStreamBeat[] = [];
-  let words = 0;
   for (let from = 0; from < beats.length; ) {
     const writing = writes(from);
     const path = beats[from]!.focusPath;
@@ -112,23 +111,37 @@ function atWritingPace(beats: readonly AiStreamBeat[]): AiStreamBeat[] {
     const stretch = beats.slice(from, to);
     if (writing) {
       const before = textAt(beats[from - 1]!, path!) ?? "";
-      const written = wordByWord(stretch.at(-1)!, before, textAt(stretch.at(-1)!, path!)!, words);
-      paced.push(...written.beats);
-      words = written.words;
+      paced.push(...wordByWord(stretch.at(-1)!, before, textAt(stretch.at(-1)!, path!)!));
     } else {
       // Between two stretches of writing, the gestures share one short moment.
       const total = stretch.reduce((sum, beat) => sum + Math.max(0, beat.delayMs), 0);
       const share = total <= GESTURE_MS || stretch.some((beat) => beat.carry) ? 1 : GESTURE_MS / total;
-      paced.push(...thinned(scaled(stretch, share)));
+      paced.push(...thinned(heldWhole(scaled(stretch, share))));
     }
     from = to;
   }
   const total = paced.reduce((sum, beat) => sum + beat.delayMs, 0);
-  return total > REVEAL_MAX_MS ? thinned(scaled(paced, REVEAL_MAX_MS / total)) : paced;
+  const quicker = hurry(total, true);
+  return quicker > 1 ? thinned(scaled(paced, 1 / quicker)) : paced;
+}
+
+/** Words are taken hold of in one sweep: the cursor's way across them is the sweep. */
+function heldWhole(beats: AiStreamBeat[]): AiStreamBeat[] {
+  const kept: AiStreamBeat[] = [];
+  let waited = 0;
+  beats.forEach((beat, index) => {
+    const next = beats[index + 1];
+    const same = beat.selectionEnd && next?.selectionEnd && next.focusPath === beat.focusPath && next.selectionStart === beat.selectionStart && next.lineIndex === beat.lineIndex;
+    waited += beat.delayMs;
+    if (same) return;
+    kept.push({ ...beat, delayMs: waited });
+    waited = 0;
+  });
+  return kept;
 }
 
 /** One stretch of writing, from `before` to the value `end` leaves, a few whole words at a time. */
-function wordByWord(end: AiStreamBeat, before: string, after: string, wordsSoFar: number) {
+function wordByWord(end: AiStreamBeat, before: string, after: string): AiStreamBeat[] {
   const shorter = Math.min(before.length, after.length);
   let start = 0;
   while (start < shorter && before[start] === after[start]) start += 1;
@@ -136,13 +149,15 @@ function wordByWord(end: AiStreamBeat, before: string, after: string, wordsSoFar
   while (tail < shorter - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
   const stop = after.length - tail;
   const path = end.focusPath!.split("/").slice(1).map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~"));
-  const ends = [...after.slice(start, stop).matchAll(/\S+\s*/g)].map((match) => start + match.index + match[0].length);
-  if (!ends.length) return { beats: [end], words: wordsSoFar };
+  const words = [...after.slice(start, stop).matchAll(/\S+\s*/g)];
+  if (!words.length) return [end];
   const beats: AiStreamBeat[] = [];
-  let shownAt = msToReveal(wordsSoFar);
-  ends.forEach((at, index) => {
-    const due = msToReveal(wordsSoFar + index + 1);
-    const last = index === ends.length - 1;
+  let shownAt = 0;
+  let due = 0;
+  words.forEach((word, index) => {
+    const at = start + word.index + word[0].length;
+    due += wordMs(word[0]);
+    const last = index === words.length - 1;
     if (!last && due - shownAt < WORDS_FRAME_MS) return;
     const text = after.slice(0, at) + after.slice(stop);
     const caret = pointForOffset(text, at);
@@ -155,7 +170,7 @@ function wordByWord(end: AiStreamBeat, before: string, after: string, wordsSoFar
     });
     shownAt = due;
   });
-  return { beats, words: wordsSoFar + ends.length };
+  return beats;
 }
 
 /**

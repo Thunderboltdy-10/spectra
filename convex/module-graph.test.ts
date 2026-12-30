@@ -185,6 +185,7 @@ describe("Convex module graph", () => {
     const names = entryPointModules();
     const exports = new Map<string, Record<string, unknown>>();
     for (const name of names) exports.set(name, await modules[`./${name}.ts`]() as Record<string, unknown>);
+    const byAdminKey = (file: string) => file.startsWith("scripts/") && readFileSync(path.join(convexDir, "..", file), "utf8").includes(".setAdminAuth(");
     const problems: string[] = [];
     const references = stringFunctionReferences(new Set(names));
     for (const reference of references) {
@@ -192,8 +193,9 @@ describe("Convex module graph", () => {
       const where = `${reference.file}:${reference.line} ${reference.module}:${reference.name}`;
       if (!fn || !(fn.isQuery || fn.isMutation || fn.isAction)) problems.push(`${where} is not a registered function`);
       // Next routes, the gateway and workers call through ConvexHttpClient,
-      // which can only reach public functions.
-      else if (!reference.file.startsWith("convex/") && !fn.isPublic) problems.push(`${where} is internal`);
+      // which can only reach public functions. An operator's script signs in with the
+      // deployment's admin key, which reaches the internal ones too.
+      else if (!reference.file.startsWith("convex/") && !fn.isPublic && !byAdminKey(reference.file)) problems.push(`${where} is internal`);
     }
     expect(references.length).toBeGreaterThan(300);
     expect(problems).toEqual([]);

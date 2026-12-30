@@ -144,6 +144,10 @@ async function artifactPlacements(ctx: QueryCtx, artifact: Doc<"spectraArtifacts
     const projects = sharesWithWorkspace(placement);
     if (projects) keys.push(workspaceKeyOf("artifact", workspace._id));
   }
+  for (const item of await ctx.db.query("sharedPlaceItems").withIndex("by_artifact", (q) => q.eq("artifactId", artifact._id)).take(10)) {
+    const spaceId = item.placeType === "space" ? ctx.db.normalizeId("spectraWorkspaces", item.placeId) : null;
+    if (spaceId) keys.push(workspaceKeyOf("artifact", spaceId));
+  }
   return { workspaceKeys: [...new Set(keys)].sort().slice(0, 2), workspaceId };
 }
 
@@ -258,7 +262,7 @@ const threadSource = defineSource({
   kind: "thread",
   table: "spectraThreads",
   watch: ["title", "summaryShort", "summaryLong", "status", "workspaceId", "messageCount", "lastMessageAt", "ownerAccountId", "schoolId"],
-  indexable: (doc) => doc.status !== "deleted",
+  indexable: (doc) => doc.status !== "deleted" && !doc.scheduleRunId,
   updatedAt: (doc) => doc.lastMessageAt ?? doc.updatedAt,
   schoolId: (doc) => doc.schoolId,
   async load(ctx, thread) {

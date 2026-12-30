@@ -11,6 +11,7 @@ import { aiSyncPurpose } from "../../../../shared/school-sync";
 import { expectLanding } from "../anchors/open-anchor";
 import { HOME_PATH, threadHref } from "../chat/home-routes";
 import { findPlace } from "../find/find-places";
+import { PROFILE_WORDS, isProfile, storeProfile } from "../../../../shared/permissions";
 
 export type ApplicationCommandDispatcher = (
   commandId: string,
@@ -291,6 +292,15 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
         host.replacePreferences(applyPreferencePatch(host.preferences, { ai: { continueCurrentConversation: params.value } }));
         return completed(commandId, "toggle", params.value ? "New messages will continue the current conversation." : "New messages will start a new conversation.", undefined, { value: params.value });
       }
+      // Only the command menu sends this; no tool of an AI's reaches it (ai-reach.ts, "permissions.ai").
+      case "app.security.authority-mode": {
+        if (!isProfile(params.profile)) throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.security.authority-mode requires profile");
+        if (params.profile === "full") {
+          return completed(commandId, "open", "Confirm Full access on this page.", readinessFrom(await host.navigate("settings", "permissions")));
+        }
+        host.replacePreferences(applyPreferencePatch(host.preferences, { ai: storeProfile(params.profile) }));
+        return completed(commandId, "mutate", `An AI now works as ${PROFILE_WORDS[params.profile].label}.`);
+      }
       case "app.work.reveal-anchor": {
         const anchor = objectRecord(params.anchor);
         if (typeof anchor.workId !== "string") throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.work.reveal-anchor requires anchor");
@@ -308,7 +318,7 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
       }
       case "app.reference.begin-picking": {
         if (typeof params.hostWorkId !== "string" || !params.hostWorkId.trim()) throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.reference.begin-picking requires hostWorkId");
-        return dispatchSemantic(commandId, "select", "reference.beginPicking", { hostWorkId: params.hostWorkId }, "Reference picking started.");
+        return dispatchSemantic(commandId, "select", "reference.add", { hostWorkId: params.hostWorkId }, "Pick the artifact to show here.");
       }
       case "app.settings.change":
       case "app.settings.manageAccount": {
@@ -375,7 +385,7 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
       case "app.sharing.change": {
         const resourceType = params.resourceType;
         const action = params.action;
-        if ((resourceType !== "workspace" && resourceType !== "artifact" && resourceType !== "agent") ||
+        if ((resourceType !== "workspace" && resourceType !== "artifact" && resourceType !== "agent" && resourceType !== "folder" && resourceType !== "work") ||
             (action !== "invite" && action !== "change_level" && action !== "revoke") ||
             typeof params.resourceId !== "string" || !params.resourceId.trim())
           throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.sharing.change requires resourceType, resourceId and action");

@@ -108,6 +108,21 @@ export function showBeside(tab: PaneTab) {
   if (tab.kind === "artifact") void spectraBus.command("work.open", { workId: tab.ref, surface: "panel" });
 }
 
+/** The tab an artifact has beside this page, whether it is in front or not. */
+export function tabBesideOf(workId: string): PaneTab | undefined {
+  const { side, page } = usePanes.getState();
+  return tabsBeside(side, page).find((entry) => entry.kind === "artifact" && entry.ref === workId);
+}
+
+/** An artifact already beside the page, behind another tab, comes back to the front. */
+export function bringForward(workId: string) {
+  const tab = tabBesideOf(workId);
+  if (!tab) return;
+  const panes = usePanes.getState();
+  panes.tuckSide(false);
+  panes.activate("side", tab.id);
+}
+
 /** Takes a tab out of the Side and shows the one next to it, which it returns. */
 export function leaveSide(id: string): PaneTab | null {
   const panes = usePanes.getState();
@@ -123,8 +138,7 @@ export function leaveSide(id: string): PaneTab | null {
 
 /** The same for an artifact, by its id. */
 export function leaveBeside(workId: string): PaneTab | null {
-  const { side, page } = usePanes.getState();
-  const tab = tabsBeside(side, page).find((entry) => entry.kind === "artifact" && entry.ref === workId);
+  const tab = tabBesideOf(workId);
   return tab ? leaveSide(tab.id) : null;
 }
 

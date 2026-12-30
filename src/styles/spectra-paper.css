@@ -1,0 +1,409 @@
+/* --- Works on paper ----------------------------------------------------------
+   Every export and print is made from pages drawn out of sight by the
+   components that show the work (features/spectra/files/paper.tsx). Here is
+   only what paper asks for: the page itself, no desk around it, and nothing
+   that is there to be pressed. */
+
+.spectra-paper {
+  position: fixed;
+  top: 0;
+  left: -20000px;
+  width: 4200px;
+  pointer-events: none;
+}
+
+.paper-drawing,
+.paper-pages {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.paper-page {
+  --bg-primary: #ffffff;
+  --card-paper: #ffffff;
+  position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #ffffff;
+  color: var(--text-primary);
+}
+
+.spectra-paper *,
+.paper-page * {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Out of sight is not out of the picture: nothing waits to be scrolled to. */
+:is(.spectra-paper, .paper-page) :is(.ProseMirror > *, .work-embed-part) {
+  content-visibility: visible !important;
+}
+
+/* A document's page: the paper alone, without its desk. */
+.paper-document {
+  display: block;
+  width: max-content;
+}
+.paper-document .document-desk {
+  display: block !important;
+  padding: 0 !important;
+  overflow: visible !important;
+}
+.paper-document .document-page {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #ffffff !important;
+  box-shadow: none !important;
+  mask: none !important;
+}
+.paper-document .document-page::before,
+.paper-document .document-page::after {
+  content: none !important;
+}
+.paper-page .document-page {
+  min-height: 0;
+  overflow: visible;
+}
+.paper-document .ProseMirror {
+  min-height: 0 !important;
+}
+.paper-document .ProseMirror :is(.spectra-page-break, .spectra-section-break) {
+  visibility: hidden;
+}
+/* A note reads as its number and its words; the chip round it is for the screen. */
+.paper-document .ProseMirror .spectra-note-preview {
+  padding: 0;
+  background: none;
+}
+
+/* Its number is written in the copy, so it is right on any page (files/paper.tsx). */
+.paper-document .ProseMirror .spectra-note .spectra-note-marker::after {
+  content: none;
+}
+
+/* Paper doesn't scroll: a long line of code goes on under itself. */
+:is(.spectra-paper, .paper-page) :is(pre, pre code) {
+  overflow: visible !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+}
+
+.paper-document .ProseMirror .document-visual {
+  margin: 12px 0;
+}
+
+:is(.spectra-paper, .paper-page) [data-code-head] button {
+  display: none;
+}
+
+.paper-still {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.paper-missing,
+.paper-empty {
+  margin: 8px 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+/* An embed: what it shows, in a quiet frame, without the bar. */
+.paper-embed.work-embed {
+  margin: 10px 0;
+  overflow: visible;
+}
+.paper-embed > .work-embed-face.work-card-face {
+  max-height: none;
+  overflow: visible;
+  padding: 14px 18px !important;
+  background: none !important;
+}
+/* What has an edge of its own needs no second one round it. */
+.paper-embed.work-embed:not([data-work-card="document"], [data-work-card="quiz"]) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.paper-embed.work-embed {
+  background: none !important;
+}
+.paper-embed:not([data-work-card="document"], [data-work-card="quiz"]) > .work-embed-face.work-card-face {
+  padding: 0 !important;
+}
+.paper-embed :is(.work-embed-slide, .board-view) {
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+}
+.paper-embed .paper-question {
+  padding-bottom: 0;
+}
+.paper-fitted {
+  overflow: hidden;
+}
+.paper-fitted > div > .paper-embed.work-embed {
+  margin: 0;
+}
+
+/* Cells and graphs of a sheet, wherever they are drawn on paper. */
+.paper-sheet {
+  position: relative;
+  margin-inline: auto;
+}
+.paper-sheet-page .paper-sheet {
+  margin: 0;
+}
+.paper-sheet-cells {
+  --sheet-ink: var(--type-sheets);
+  --sheet-grid-line: transparent;
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.paper-sheet-cells[data-gridlines] {
+  --sheet-grid-line: color-mix(in oklab, var(--border-default) 74%, #ffffff);
+  box-shadow: -1px -1px 0 0 var(--sheet-grid-line), inset 0 0 0 0 transparent;
+}
+.paper-sheet-chart {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: #ffffff;
+}
+.paper-sheet-chart figcaption {
+  padding: 8px 10px 4px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.paper-embed .paper-sheet-chart {
+  margin-inline: auto;
+}
+.paper-sheet-page > header {
+  font-size: 13px;
+  font-weight: 650;
+}
+.paper-sheet-page > footer {
+  position: absolute;
+  right: 0;
+  left: 0;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-align: center;
+}
+
+.paper-board .board-view {
+  border: 0;
+  border-radius: 0;
+}
+
+/* Cards, questions and code run down the page one after another. */
+.paper-list {
+  font-size: 14px;
+}
+.paper-list > h1 {
+  margin: 0 0 18px;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.paper-list > h2 {
+  margin: 0;
+  padding: 18px 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.paper-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  break-inside: avoid;
+}
+.paper-embed .paper-card {
+  margin: 0;
+  background: #ffffff;
+}
+.paper-card > div {
+  display: flex;
+  min-width: 0;
+  min-height: 118px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 20px;
+  text-align: center;
+}
+.paper-card > div + div {
+  border-left: 1px dashed var(--card-border);
+}
+/* A side with an embed is tall: the words beside it start at the top, and an explanation gives its embed the whole width. */
+.paper-card:has(.paper-embed) > div {
+  justify-content: flex-start;
+}
+.paper-card small:has(.paper-embed) {
+  width: 100%;
+}
+.paper-card .work-embed-card-words {
+  max-width: 100%;
+  font-size: 16px;
+}
+.paper-card small,
+.paper-card small * {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.paper-card-picture {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+.paper-card-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 6px;
+}
+.paper-card-picture > span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  background: var(--text-primary);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.paper-card-picture > span[data-open] {
+  border: 1px solid var(--success);
+  background: color-mix(in oklab, var(--success) 10%, rgb(255 255 255 / 82%));
+  color: var(--text-primary);
+}
+
+.paper-question,
+.paper-answer {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: baseline;
+  padding-bottom: 22px;
+}
+.paper-answer {
+  padding-bottom: 10px;
+}
+.paper-question-number {
+  color: var(--text-secondary);
+  font-weight: 650;
+}
+.paper-question > small {
+  padding-left: 12px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.paper-question-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  margin-top: 10px;
+  border-radius: 6px;
+}
+.paper-options,
+.paper-matching ol {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.paper-options li,
+.paper-matching li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.paper-options b,
+.paper-matching :is(b, i) {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+.paper-options:is([data-kind="select_all"], [data-kind="ordering"]) b,
+.paper-matching i {
+  border-radius: 5px;
+}
+.paper-matching {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.paper-lines {
+  padding-top: 8px;
+}
+.paper-lines i {
+  display: block;
+  height: 30px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.paper-instructions {
+  padding-bottom: 18px;
+  color: var(--text-secondary);
+}
+.paper-answer p {
+  margin: 0;
+}
+.paper-answer small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.paper-slide {
+  overflow: hidden;
+}
+.paper-slide .presentation-canvas {
+  --card-paper: #ffffff;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.paper-code-line {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  margin: 0;
+  font: 11.5px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.paper-code-line code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.paper-code-line i {
+  color: var(--text-tertiary);
+  font-style: normal;
+  user-select: none;
+}
+

@@ -21,6 +21,9 @@
  * confirms them.
  */
 
+/** Which app a line came from is kept beside the note, never in its words: "[ChatGPT passport]" at its end goes. */
+export const withoutSourceTag = (text: string) => text.replace(/[ \t]*[[(](?:from )?(?:ChatGPT|Claude|Gemini|another AI)(?:'s)?(?: passport)?[\])](?=[ \t]*(?:\r?\n|$))/gi, "");
+
 export const MEMORY_CAPS = {
   about: 4_000,
   preferences: 2_400,
@@ -41,6 +44,9 @@ export const MEMORY_ALWAYS_GUIDE_CHARS = 20_000;
 
 /** Past this share of a file's limit, or of the guide, the notes tidy themselves in their next reflection. */
 export const MEMORY_TIDY_FROM = 0.5;
+
+/** The note of finished works: made from their summaries as it is read (convex/finishedWorksShared.ts), so nothing writes to it. */
+export const FINISHED_WORKS_SLUG = "finished-works";
 
 export type MemoryFileName = "about" | "preferences" | "topic";
 export type MemoryLoad = "always" | "place" | "ask";

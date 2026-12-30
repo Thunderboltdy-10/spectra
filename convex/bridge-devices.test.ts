@@ -107,6 +107,24 @@ describe("Bridge device health", () => {
     expect((await t.run((ctx) => ctx.db.get(deviceId)))?.health?.problem).toBeUndefined();
   });
 
+  it("tells every open page when Codex or Claude Code there is another version", async () => {
+    const t = setupTest();
+    const { deviceId } = await seedDevice(t);
+    const report = { credential, paused: false, folders: 1, appVersion: "0.1.0" };
+    const mark = async () => (await t.withIdentity(identity).query(api.identity.session, {}))?.programs;
+    await t.mutation(api.bridge.reportHealth, report);
+    expect(await mark()).toBeUndefined();
+    await t.mutation(api.bridge.reportHealth, { ...report, programs: [{ key: "codex", is: "behind", version: "0.179.0", newest: "0.180.0" }, { key: "claude", is: "current", version: null, newest: null }] });
+    const before = await mark();
+    expect(before).toContain("codex behind 0.179.0 0.180.0");
+    expect((await t.run((ctx) => ctx.db.get(deviceId)))?.programs?.[1]).toEqual({ key: "claude", is: "current" });
+    await t.mutation(api.bridge.reportHealth, { ...report, programs: [{ key: "codex", is: "current", version: "0.180.0", newest: "0.180.0" }] });
+    expect(await mark()).not.toBe(before);
+    // An older report, from before this, leaves them.
+    await t.mutation(api.bridge.reportHealth, report);
+    expect(await mark()).toContain("0.180.0");
+  });
+
   it("skips an unchanged report from a computer seen moments ago", async () => {
     const t = setupTest();
     const { deviceId } = await seedDevice(t);

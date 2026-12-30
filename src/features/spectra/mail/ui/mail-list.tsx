@@ -53,6 +53,7 @@ export function MailRows({
   selected,
   leaving,
   needs,
+  ready,
   canArchive,
   onOpen,
   onSelect,
@@ -68,6 +69,8 @@ export function MailRows({
   selected: ReadonlySet<string>;
   leaving: ReadonlySet<string>;
   needs: ReadonlySet<string>;
+  /** Emails with an answer written and waiting (convex/mailWork.ts). */
+  ready?: ReadonlySet<string>;
   canArchive: boolean;
   onOpen: (item: MailSummary) => void;
   onSelect: (item: MailSummary, range: boolean) => void;
@@ -123,7 +126,7 @@ export function MailRows({
                 </span>
                 <span className="mail-row-subject">{item.subject}</span>
                 <span className="mail-row-snippet">{item.snippet || "No words, only what it carries."}</span>
-                {showAccount || item.attachments || item.flagged || needs.has(item.id) || item.labels?.length ? (
+                {showAccount || item.attachments || item.flagged || needs.has(item.id) || ready?.has(item.id) || item.labels?.length ? (
                   <span className="mail-row-meta">
                     {showAccount && box ? (
                       <span className="mail-row-account" title={box.address}>
@@ -131,7 +134,12 @@ export function MailRows({
                         {boxName(box)}
                       </span>
                     ) : null}
-                    {needs.has(item.id) ? (
+                    {ready?.has(item.id) ? (
+                      <span className="mail-row-tag" data-tone="ready">
+                        <Icon name="reply" size={11} />
+                        Reply ready
+                      </span>
+                    ) : needs.has(item.id) ? (
                       <span className="mail-row-tag" data-tone="needs">
                         <Icon name="needsYou" size={11} />
                         Needs you

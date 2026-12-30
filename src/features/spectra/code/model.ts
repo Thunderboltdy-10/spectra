@@ -173,8 +173,23 @@ const MAX_IMPORTED_ASSET_BYTES = 8_000_000;
 const MAX_EXPANDED_IMPORT_BYTES = MAX_IMPORT_BYTES + MAX_IMPORTED_ASSET_BYTES;
 const MAX_ARCHIVE_CONTAINER_BYTES = 20_000_000;
 const MAX_RECOVERY_ASSET_BYTES = 25_000_000;
-const SENSITIVE_SOURCE_PATH =
-  /(?:^|\/)(?:\.env(?!\.(?:example|sample|template)$)(?:\..*)?|\.envrc|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials?(?!\.(?:[^/]*\.)?(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|cs|php|swift|c|h|cpp|html|css|vue|svelte|sql|md)$)(?:\.[^/]*)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:pem|p12|pfx|key|keystore|jks|ppk))$/i;
+/** An example of one holds nothing, and `credentials.ts` is code about them. */
+const EXAMPLE = "(?:example|sample|template|dist|defaults|schema)";
+const CODE_KIND = "(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|cs|php|swift|c|h|cpp|html|css|vue|svelte|sql|md)";
+/** The same names as `is_key` in the computer's code/backup.rs: `shared/key-files.json` holds both to it. */
+const KEY_FILE = new RegExp(
+  `(?:^|/)(?:${[
+    `\\.(?:env|dev\\.vars)(?!\\.${EXAMPLE}$)(?:\\.[^/]*)?`,
+    "\\.envrc|\\.npmrc|\\.pypirc|[._]netrc|\\.pgpass|\\.my\\.cnf|\\.htpasswd|\\.git-credentials|\\.dockercfg|\\.credentials\\.json|\\.vault-token|kubeconfig|local\\.settings\\.json",
+    `credentials?|(?:credential|secret)s?(?!\\.(?:[^/]*\\.)?${CODE_KIND}$)\\.[^/]*`,
+    "id_(?:rsa|dsa|ecdsa|ed25519)(?![^/]*\\.pub$)[^/]*",
+    `(?!${EXAMPLE}\\.env$)[^/]+\\.env`,
+    "[^/]+\\.(?:pem|p12|pfx|p8|key|keystore|jks|ppk|kdbx|ovpn|tfvars|tfvars\\.json|tfstate|tfstate\\.backup)",
+    "(?:service[-_]?account|client_secret)[^/]*\\.json|[^/]*firebase-adminsdk[^/]*\\.json",
+    "\\.(?:ssh|aws|gnupg)/.+|\\.kube/config|\\.docker/config\\.json|\\.codex/auth\\.json",
+  ].join("|")})$`,
+  "i",
+);
 const BINARY_SOURCE_PATH =
   /\.(?:exe|dll|so|dylib|class|jar|war|wasm|bin|dat|db|sqlite\d*|png|jpe?g|gif|webp|avif|ico|pdf|docx?|xlsx?|pptx?|mp[34]|mov|avi|wav|flac|woff2?|ttf|otf)$/i;
 const ASSET_MEDIA_BY_EXTENSION: Record<string, string> = {
@@ -230,7 +245,7 @@ export function normalizeCodePath(value: string) {
 }
 
 /** Passwords and keys (.env and its like). Spectra never keeps one, whoever asks. */
-export const isKeyFile = (path: string) => SENSITIVE_SOURCE_PATH.test(path);
+export const isKeyFile = (path: string) => KEY_FILE.test(path);
 
 /** A path a file may be given here. */
 export function keptCodePath(value: string) {
@@ -854,7 +869,7 @@ export async function importCodeFiles(selected: readonly File[]) {
       );
       return;
     }
-    if (SENSITIVE_SOURCE_PATH.test(path)) {
+    if (isKeyFile(path)) {
       skipped.push(
         `${sourceLabel}: secret-bearing configuration is quarantined and never enters browser-visible artifact content`,
       );

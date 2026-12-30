@@ -1,3 +1,4 @@
+import { wordsWithoutEmbeds } from "../../../../../shared/text-embeds";
 import { TASK_GROUPS, startOfLocalDay, taskGroup, type TaskGroup } from "../../../../../shared/task-text";
 
 /*
@@ -97,7 +98,7 @@ export function dueLabel(row: Pick<TaskRow, "dueAt" | "allDay">, now = Date.now(
 /** A school task's notes arrive as HTML; the page shows their words. */
 export function plainNotes(html: string | undefined) {
   if (!html) return "";
-  const spaced = html.replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
+  const spaced = wordsWithoutEmbeds(html).replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
   const decoded = spaced
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")

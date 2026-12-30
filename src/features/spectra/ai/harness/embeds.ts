@@ -11,6 +11,8 @@ export type EmbedRow = {
   embedId: string;
   /** The block, node or slide object it occupies in the host. */
   regionId: string;
+  /** In a quiz, a deck or a task: which of its words it stands in, by name. */
+  place?: string;
   sourceArtifactId: string;
   sourceTitle?: string;
   sourceType?: string;
@@ -27,12 +29,25 @@ export type EmbedRow = {
   noun?: string;
   sections?: string[];
   shows?: "one" | "all" | string[];
+  /** Of a spreadsheet: its graphs, and the one graph or the cells it shows instead of its sheets. */
+  graphs?: string[];
+  graph?: string;
+  cells?: string;
+  /** The size it was given on the page. */
+  width?: number;
+  height?: number;
 };
 
 const MOST_NAMED = 24;
 
+function graphs(row: EmbedRow) {
+  return row.graphs?.length ? ` Its graphs: ${row.graphs.slice(0, MOST_NAMED).map(quote).join(", ")}.` : "";
+}
+
 function parts(row: EmbedRow) {
-  if (!row.sections?.length) return "";
+  if (row.graph) return ` It shows only its graph ${quote(row.graph)}.${graphs(row)}`;
+  if (row.cells) return ` It shows only the cells ${quote(row.cells)}.${graphs(row)}`;
+  if (!row.sections?.length) return graphs(row);
   const names = row.sections.slice(0, MOST_NAMED).map(quote).join(", ");
   const more = row.sections.length > MOST_NAMED ? ` and ${row.sections.length - MOST_NAMED} more` : "";
   const shows = Array.isArray(row.shows)
@@ -40,7 +55,7 @@ function parts(row: EmbedRow) {
     : row.shows === "all"
       ? "shows all in order"
       : "shows one at a time";
-  return ` It ${shows}; its ${row.noun ?? "parts"}: ${names}${more}.`;
+  return ` It ${shows}; its ${row.noun ?? "parts"}: ${names}${more}.${graphs(row)}`;
 }
 
 const STATE: Record<EmbedState, string> = {
@@ -68,7 +83,7 @@ function line(row: EmbedRow) {
       ? "follows the live artifact"
       : `pinned to version ${row.pinnedVersionId ?? "unknown"}${row.versionName ? ` named ${quote(row.versionName)}` : ""}${row.versionAt ? ` from ${when(row.versionAt)} UTC` : ""}`;
   const recheck = row.recheckable ? "; recheck can restore it" : "";
-  return `- Embed ${row.embedId} of ${source} at region ${row.regionId}: ${row.mode}, ${follows}, ${row.interaction === "read" ? "read only" : `${row.interaction} allowed`}; ${STATE[row.state]}${recheck}.${parts(row)}`;
+  return `- Embed ${row.embedId} of ${source} ${row.place ? `in ${row.place}` : `at region ${row.regionId}`}: ${row.mode}${row.width || row.height ? `, sized ${row.width ?? "its own width"} × ${row.height ?? "its own height"}` : ""}, ${follows}, ${row.interaction === "read" ? "read only" : `${row.interaction} allowed`}; ${STATE[row.state]}${recheck}.${parts(row)}`;
 }
 
 export function formatEmbeds(rows: readonly EmbedRow[], title: string, canConfigure: boolean) {

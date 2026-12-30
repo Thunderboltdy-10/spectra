@@ -9,7 +9,7 @@ import { RuntimeLogo } from "../ai/runtime-logo";
 import { SubscriptionSetup } from "../ai/provider-setup";
 import { useAgentRuntime } from "../ai/use-agent-runtime";
 import { AssistantSteps, HOSTS, useAssistantGrants } from "../connections/assistant-connection";
-import { PassportImport, useBrought } from "../profile/passport-import";
+import { MemoryGuide, useBrought } from "../profile/passport-import";
 
 /*
  * Setup's one page about the AI someone already uses (08), also on the landing
@@ -80,7 +80,7 @@ export function AiYouUse({
           title: `Bring over what ${name} knows about you`,
           about: "So Spectra already knows you. Copy one message there, and paste its answer here.",
           done: brought === "reading" ? "Reading it now" : brought ? "Brought" : null,
-          body: <PassportImport setup only={mine.app} />,
+          body: <MemoryGuide setup only={mine.app} />,
         },
         ...(plan && mine.logo
           ? [{

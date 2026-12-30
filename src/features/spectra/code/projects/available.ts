@@ -7,5 +7,5 @@ import { BRIDGE_PORT } from "../../../../../shared/bridge-port";
  */
 export const CODE_AVAILABLE = BRIDGE_PORT === 47625;
 
-/** Where a project's code is: by its folder on a computer, or by the artifact it is. */
-export const codeHref = (artifactId: string, projectId?: string) => (projectId ? `/code?project=${encodeURIComponent(projectId)}` : `/code?artifact=${encodeURIComponent(artifactId)}`);
+/** A project's own page: its chat, and beside it its files, its app and what changed. By its item in the Library. */
+export const projectHref = (artifactId: string) => `/code?project=${encodeURIComponent(artifactId)}`;

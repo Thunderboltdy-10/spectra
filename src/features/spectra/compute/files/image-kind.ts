@@ -1,6 +1,12 @@
 export const starts = (bytes: Uint8Array, prefix: number[]) => prefix.every((value, index) => bytes[index] === value);
 export const ascii = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
 
+/** Whether a file is an SVG drawing, from its first words. */
+export function isSvg(bytes: Uint8Array) {
+  const head = new TextDecoder().decode(bytes.subarray(0, 4_096)).replace(/^\uFEFF/, "").trimStart();
+  return head.startsWith("<") && /<svg[\s>]/i.test(head);
+}
+
 /** The picture a file's bytes hold, whatever it is called. */
 export function imageMime(bytes: Uint8Array) {
   if (starts(bytes, [0x89, 0x50, 0x4e, 0x47])) return "image/png";

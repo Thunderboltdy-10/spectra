@@ -65,7 +65,7 @@ describe("describe_app", () => {
       systemPrompt: "test",
       tools,
       callModel: async () => turns[index++]!,
-      policy: () => "allow",
+      decide: () => "allow",
       runId: "run",
       signal: new AbortController().signal,
     });

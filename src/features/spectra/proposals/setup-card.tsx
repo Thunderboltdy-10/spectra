@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
+import { AnswerPair } from "../questions/answer-pair";
 import type { SetUpRead } from "../../../../convex/proposalSetup";
 import type { ProposalRead } from "../../../../convex/proposals";
 import { coverInk, useEngravingFor } from "../organization/workspace-engraving";
@@ -78,12 +78,11 @@ export function SetUpCard({ proposal, setUp, onAnswered }: { proposal: ProposalR
         </p>
       ) : null}
       <div className="proposal-foot">
-        <Button variant="primary" className="proposal-accept" disabled={busy || all.every(({ key }) => out.has(key))} onClick={() => void respond(true)}>
-          Add to Spectra
-        </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => void respond(false)}>
-          Not now
-        </Button>
+        <AnswerPair
+          busy={busy}
+          yes={{ label: "Add to Spectra", className: "proposal-accept", disabled: all.every(({ key }) => out.has(key)), onPress: () => void respond(true) }}
+          no={{ label: "Not now", onPress: () => void respond(false) }}
+        />
       </div>
     </article>
   );
@@ -96,7 +95,7 @@ const timeWords = (at: number, timeZone: string) => new Date(at).toLocaleTimeStr
 function Subject({ seed, name, color, kept, onToggle }: { seed: string; name: string; color?: string; kept: boolean; onToggle: () => void }) {
   const motif = useEngravingFor(name);
   return (
-    <button type="button" role="checkbox" aria-checked={kept} title={kept ? "Leave it out" : "Put it back"} className="space-cover setup-subject" data-proposed style={coverInk(workspaceInk(color))} onClick={onToggle}>
+    <button type="button" role="checkbox" aria-checked={kept} title={kept ? "Leave it out" : "Put it back"} className="workspace-cover setup-subject" data-proposed style={coverInk(workspaceInk(color))} onClick={onToggle}>
       <Engraving key={motif} motif={motif} seed={seed} />
       <span className="workspace-cover-name">{name}</span>
     </button>

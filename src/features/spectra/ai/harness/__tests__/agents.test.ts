@@ -98,6 +98,16 @@ describe("routing by meaning", () => {
     expect(isMarkerId(route.pick?.id)).toBe(true);
   });
 
+  it("takes a class's Marker only when that class is plainly meant", async () => {
+    const near = rankWith({ [marker.examples[0]!]: 0.57, [biology.examples[0]!]: 0.6 });
+    const picked = async (prompt: string, rank = near) => (await routeRequest(candidates, prompt, { rank })).pick?.id;
+    expect(await picked("Mark my answer on what a red light means")).toBe(marker.id);
+    expect(await picked("Mark my biology answer on enzymes")).toBe(biology.id);
+    expect(await picked("Mark my answer on enzymes", rankWith({ [marker.examples[0]!]: 0.57, [biology.examples[0]!]: 0.66 }))).toBe(biology.id);
+    // Asking for practice isn't asking for marks, however much it sounds like one of their classes.
+    expect(await picked("Quiz me on driving theory", rankWith({ [marker.examples[0]!]: 0.5, [marker.negativeExamples[3]!]: 0.53, [biology.examples[0]!]: 0.6 }))).toBeUndefined();
+  });
+
   it("does not route a request too short to mean anything", async () => {
     const route = await routeRequest(candidates, "thanks", { rank: rankWith({}) });
     expect(route.pick).toBeNull();

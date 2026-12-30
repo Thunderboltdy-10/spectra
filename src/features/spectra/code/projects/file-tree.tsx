@@ -39,7 +39,7 @@ function Found({ paths, query, onOpen }: { paths: readonly string[] | null; quer
 }
 
 /** The project's files. A folder is read when it opens, and again when something in it comes or goes. */
-export function FileTree({ place, view, search }: { place: Place; view: PlaceView; search: RefObject<HTMLInputElement | null> }) {
+export function FileTree({ place, view, search, current: opened }: { place: Place; view: PlaceView; search: RefObject<HTMLInputElement | null>; /** The file open beside it. */ current?: string }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<readonly string[] | null>(null);
   const [at, setAt] = useState("");
@@ -110,7 +110,8 @@ export function FileTree({ place, view, search }: { place: Place; view: PlaceVie
                   data-path={row.path}
                   aria-level={row.depth + 1}
                   aria-expanded={row.entry.folder && !row.entry.away ? view.spread.has(row.path) : undefined}
-                  aria-selected={false}
+                  aria-selected={row.path === opened}
+                  data-on={row.path === opened || undefined}
                   tabIndex={row.path === current ? 0 : -1}
                   className="code-tree-row"
                   data-quiet={row.entry.ignored || row.entry.away || undefined}

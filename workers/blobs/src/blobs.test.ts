@@ -119,6 +119,28 @@ describe("the blob Worker", () => {
     // A copy kept from a plain picture must not answer a page that reads it.
     expect(foreign.headers.get("Vary")).toBe("Origin");
   });
+
+  it("lets a page or a drawing somebody uploaded run nothing at its own address", async () => {
+    const { env } = bucket();
+    const policy = async (type: string) => {
+      await env.BLOBS.put(KEY, new TextEncoder().encode("<script>1</script>").buffer as ArrayBuffer, { httpMetadata: { contentType: type } });
+      const got = await handle(new Request(await address("GET")), env, now);
+      expect(got.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      return got.headers.get("Content-Security-Policy");
+    };
+    for (const type of ["text/html; charset=utf-8", "image/svg+xml", "application/xhtml+xml"]) expect(await policy(type)).toContain("sandbox");
+    for (const type of ["image/png", "application/pdf"]) expect(await policy(type)).toBeNull();
+  });
+
+  it("lets Spectra's view inside Claude and ChatGPT upload, and nothing that only looks like it", async () => {
+    const { env } = bucket();
+    const page = { ...env, ALLOWED_ORIGINS: "https://spectra.ink,https://*.claudemcpcontent.com,https://*.web-sandbox.oaiusercontent.com" };
+    const allowed = async (origin: string) =>
+      (await handle(new Request(await address("PUT"), { method: "OPTIONS", headers: { Origin: origin, "Access-Control-Request-Method": "POST" } }), page, now)).headers.get("Access-Control-Allow-Origin");
+    for (const origin of ["https://0a1b2c.claudemcpcontent.com", "https://mcp-endpoint-0a1b2c.web-sandbox.oaiusercontent.com"]) expect(await allowed(origin)).toBe(origin);
+    for (const origin of ["https://claudemcpcontent.com", "http://0a1b.claudemcpcontent.com", "https://a.b.claudemcpcontent.com", "https://a.claudemcpcontent.com.evil.example", "https://evilclaudemcpcontent.com", "https://x.oaiusercontent.com", "null"])
+      expect(await allowed(origin)).toBeNull();
+  });
 });
 
 describe("spelling lists at the edge", () => {

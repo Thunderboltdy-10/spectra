@@ -49,12 +49,12 @@ Up to 8 of our conversations that matter most: the longest, the ones I keep comi
 ### (the conversation's title)
 When: (roughly when)
 About: (one line)
-Where it got to: (a short paragraph: what was decided or written, and what's still left, so I can carry on elsewhere)
+Where it got to: (a short paragraph: what was decided or written, and what's still left, so I can continue elsewhere)
 
 ${PASSPORT_END}`;
 
 /** What the person pastes inside one project or conversation over there. */
-export const PROJECT_PROMPT = `I'm moving this work to a study app called Spectra and want to carry on there exactly where we are. Hand this project or conversation over in full. Be specific and don't make anything up.
+export const PROJECT_PROMPT = `I'm moving this work to a study app called Spectra and want to continue there exactly where we are. Hand this project or conversation over in full. Be specific and don't make anything up.
 
 Reply with a single code block, nothing before or after it, in exactly this shape:
 

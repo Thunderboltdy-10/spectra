@@ -20,12 +20,20 @@ import {
 import { createPortal } from "react-dom";
 import { layerRoot } from "@/components/ui/layer-root";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Pencil, SlidersHorizontal, RotateCcw, ChevronRight, Copy, Download, Ellipsis, FolderPlus, Plus, Link2, Lock, Minus, Palette, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
+import { Pencil, SlidersHorizontal, RotateCcw, ChevronRight, Code2, Copy, Download, Ellipsis, FolderPlus, Layers, Plus, Link2, Lock, Minus, Palette, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
 import { ColorPalette } from "@/components/ui/color-picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { WORKSPACE_INKS, workspaceInk } from "./node-identity";
 import { copyWorkHere } from "./shared-works";
+import { VISUAL } from "../../../../shared/saved-visual";
+import { CODE_AVAILABLE, projectHref } from "../code/projects/available";
+import { projectFromVisual } from "../components/code/turn-into-project";
+import { getSpectraArtifactForDeepLink } from "../data/api";
+import { describeFailure } from "@/components/ui/truthful-state";
 import { SharedWithMe, useSharedWithMeWork } from "../sharing/shared-with-me";
+import { FoldersWithMe, OwnSharedFolder, PutByOthers, SharedFolderPage, WorksWithMe } from "../places/shared-folder";
+import { useFoldersWithMe, usePlaceActions, useSharedFolder, useWorksWithMe } from "../places/use-places";
+import { PlaceHere } from "../places/place-here";
 import { connectionHref } from "../connections/model";
 import { movedWords, placeNameOnPage, undoMove, useWorkspaceTransfer, type Destination } from "./workspace-transfer";
 import { openShare } from "../components/share/share-anywhere";
@@ -70,7 +78,7 @@ import {
   useTreeContainers,
   useTreePath,
   useTreeQuickView,
-  useTreeSearch,
+  useLibrarySearch,
   useTreeTrash,
   treeFailureMessage,
   type TreeNode,
@@ -94,6 +102,7 @@ import {
 } from "./tree-model";
 import { useOrganizerDrag } from "./organizer-drag";
 import { FolderSource } from "./folder-source";
+import { useSearchBox } from "../library-index/use-search-box";
 import { FROM_ANYWHERE, matchesFrom, FromChoices, SurfaceFromFilter, type FromFilter } from "./from-source";
 import type { ConnectedSource } from "./connected-section";
 import { useConnectedSources } from "./connected-section";
@@ -104,6 +113,8 @@ import { OrganizerRow, ROW_HEIGHT, type RowCallbacks } from "./organizer-row";
 import { useRowPeek } from "./row-peek";
 import { usePhone } from "../shell/phone";
 import { useNarrowerThan } from "@/components/ui/use-narrower-than";
+import { dropOnOpenPage } from "./open-page-drop";
+import { embeddable } from "../components/use-add-reference";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { subscribeIdleSurfaceRefresh } from "../data/idle-surface";
@@ -133,14 +144,14 @@ import { ArrivingRows, ArrivingShelf, MovingFilesProvider, useMovingFiles, useMo
 import { useSubPageSlide } from "@/components/ui/sub-page";
 import { artifactOf, putSideAway, useHoldSide, useSideDrive } from "./library-side";
 import { sideNodes, takeLibraryView, toggleSideFolder, useLibrarySide } from "./library-side-store";
-import { LibraryCrumbs, crumbSteps } from "./library-crumbs";
+import { LibraryCrumbs, crumbSteps, type CrumbStep } from "./library-crumbs";
 import { naturalDirection, useCardSize, useLibraryDirection, useLibraryOrder, useLibraryView } from "./library-view";
 import { ViewShelf } from "./view-shelf";
 import { entriesOf, placeSections, topSections, workSections, type ListEntry } from "./list-sections";
 import { ListHeading, TaskRow, WorkRow } from "./list-section-rows";
 import { useFoldedSections } from "./shelf-fold";
-import { inProgress } from "../work-units/work-unit-model";
-import { startWork } from "../work-units/open-work";
+import { useShelvedWorks } from "../work-units/use-shelved-works";
+import { continueWork, startWork } from "../work-units/open-work";
 import type { WorkPicking } from "./library-note";
 import { useClassBook } from "../school/use-class-book";
 import { reach } from "../onboarding/first-run";
@@ -474,9 +485,11 @@ function LibraryOrganizerBody({
   useEffect(() => void (selectionNow.current = selection));
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [syncSettingsFor, setSyncSettingsFor] = useState<string | null>(null);
-  const [term, setTerm] = useState("");
   /** Kinds of work put out of sight, kept on this device; `only` when one is left. */
   const [hidden, setHidden] = useHiddenTypesSetting();
+  /** The search box, and what it understood (library-index/understand.ts). */
+  const box = useSearchBox(now);
+  const { understood } = box;
   const [threadsShown, setThreadsShown] = useShowThreadsChoice();
   /** Narrowed to one source (From), for this visit only. */
   const [fromFilter, setFromFilter] = useState<FromFilter>(FROM_ANYWHERE);
@@ -545,10 +558,12 @@ function LibraryOrganizerBody({
   const seenRef = useRef(new Map<string, TreeNode>(sideNodes));
 
   const searchHelpId = useId();
-  const searching = term.trim().length >= 2;
+  const searching = understood.narrow !== null || box.all.length >= 2;
   const inFolder = location.kind === "folder";
   /** One kind alone, picked in the side: every work, or every workspace. */
   const onlyWhat = location.kind === "only" ? location.what : null;
+  /** A folder somebody else shared, on its own page. */
+  const sharedPlace = location.kind === "shared" ? location : null;
   const atTop = inFolder && location.nodeId === null;
   const bySections = !searching && sortKey === "sections" && location.kind !== "trash";
   const currentParentId = inFolder ? location.nodeId : null;
@@ -580,7 +595,7 @@ function LibraryOrganizerBody({
      Each is done once, then dropped from the address so Back and a reload
      land on the Library itself. */
   const searchParams = useSearchParams();
-  const asked = scope ? null : (["view", "new", "add", "source", "folder"] as const).find((key) => searchParams.get(key));
+  const asked = scope ? null : (["view", "new", "add", "source", "folder", "shared"] as const).find((key) => searchParams.get(key));
   const askedValue = asked ? searchParams.get(asked) : null;
   const askRef = useRef({ createWorkHere: (_kind: BlueprintChoiceKey) => {}, createFolderHere: () => {}, moveTo: (_next: OrganizerLocation) => {} });
   useEffect(() => {
@@ -596,6 +611,9 @@ function LibraryOrganizerBody({
     } else if (asked === "folder") {
       // A folder named by Connections ("Show in Library" on a synced folder).
       askRef.current.moveTo({ kind: "folder", nodeId: askedValue });
+    } else if (asked === "shared") {
+      // A folder somebody shared, from its invitation or a link.
+      askRef.current.moveTo({ kind: "shared", folderId: askedValue, name: "" });
     } else if (asked === "view") {
       if (askedValue === "trash") askRef.current.moveTo({ kind: "trash" });
       else if (askedValue === "works" || askedValue === "workspaces") askRef.current.moveTo({ kind: "only", what: askedValue });
@@ -628,10 +646,11 @@ function LibraryOrganizerBody({
   const folders = useShelfFolders(currentParentId ?? "", bySections && inFolder && currentParentId !== null && listed);
   const recent = useTreeQuickView(bySections && atTop && listed ? "recent" : null, ["work"]);
   const units = useWorkUnits();
+  const { going, completed } = useShelvedWorks(units, false);
   const comingUp = useComingUp(now, bySections && atTop && listed);
   const folded = useFoldedSections();
   /* Threads are kept out of the list until the reader ticks "Show threads"; search reaches them either way. */
-  const search = useTreeSearch(term, undefined, floorId, only ?? undefined);
+  const search = useLibrarySearch(understood, floorId, only ?? undefined);
   const quick = useTreeQuickView(
     !searching && location.kind === "quick" ? location.view : null,
     PLACES_AND_WORK,
@@ -654,11 +673,11 @@ function LibraryOrganizerBody({
     : location.kind === "quick"
       ? quick.nodes
       : location.kind === "trash"
-        ? trash
+        ? trash.nodes
         : children.nodes;
   const topPage = bySections && atTop && listed;
-  const page = searching ? search : location.kind === "quick" ? quick : topPage ? recent : children;
-  const paginated = (location.kind !== "trash" && onlyWhat !== "works") || searching;
+  const page = searching ? search : location.kind === "quick" ? quick : location.kind === "trash" ? trash : topPage ? recent : children;
+  const paginated = onlyWhat !== "works" || searching;
   const loading =
     !searching && onlyWhat === "works"
       ? units === undefined
@@ -674,14 +693,22 @@ function LibraryOrganizerBody({
   const hasMore = paginated && (page.status === "CanLoadMore" || page.status === "LoadingMore");
 
   const sharedWithMe = useSharedWithMeWork(location.kind === "quick" && location.view === "shared" && !searching);
+  const onShared = location.kind === "quick" && location.view === "shared" && !searching;
+  const foldersWithMe = useFoldersWithMe(onShared);
+  const worksWithMe = useWorksWithMe(onShared);
+  // A search that was understood already left out what is hidden, but for the kinds it asked for by name.
+  const narrowedSearch = searching && understood.narrow !== null;
+  // A work isn't a thing in the list, so the one that was named stands above what is in it.
+  const namedWork = understood.parts.find((part) => part.kind === "work");
+  const foundWork = namedWork?.kind === "work" && namedWork.workIds.length === 1 ? { id: namedWork.workIds[0]!, label: namedWork.label } : null;
   const plainRows = useMemo(() => {
-    const typed = filterRows(source ?? [], hidden, flat && location.kind !== "trash" ? (only ?? "all") : "all");
+    const typed = narrowedSearch ? (source ?? []) : filterRows(source ?? [], location.kind === "trash" ? [] : hidden, flat && location.kind !== "trash" ? (only ?? "all") : "all");
     const from = fromFilter === FROM_ANYWHERE ? typed : typed.filter((node) => matchesFrom(node, fromFilter));
     // What others shared stands above the list in Shared, so the list keeps what the person shares.
     const base = sharedWithMe.size ? from.filter((node) => !(node.target?.sourceId ?? node.sourceId) || !sharedWithMe.has(String(node.target?.sourceId ?? node.sourceId))) : from;
     if (!flat || sortKey === "manual" || sortKey === "sections") return base;
     return sortRows(base, sortKey, sortDirection);
-  }, [source, hidden, only, sortKey, sortDirection, flat, location.kind, fromFilter, sharedWithMe]);
+  }, [source, hidden, only, sortKey, sortDirection, flat, location.kind, fromFilter, sharedWithMe, narrowedSearch]);
   // Workspaces keep one order, whichever way the Library is drawn.
   const workspaceOrder = useSpectraPreferences().preferences.appearance.workspaceOrder;
   const workspaceRows = useMemo(() => orderedPlaces(plainRows, book, workspaceOrder).map((place) => place.node), [book, plainRows, workspaceOrder]);
@@ -690,21 +717,22 @@ function LibraryOrganizerBody({
     if (!bySections || loading) return null;
     const narrowed = fromFilter !== FROM_ANYWHERE;
     const keep = (nodes: readonly TreeNode[]) => filterRows(nodes, hidden).filter((node) => !narrowed || matchesFrom(node, fromFilter));
-    const works = narrowed || only ? [] : (units ?? []);
-    if (onlyWhat === "works") return workSections(inProgress(units ?? []), (units ?? []).filter((unit) => unit.status === "completed"));
+    const works = !narrowed && !only;
+    if (onlyWhat === "works") return workSections(going, completed);
     if (atTop)
       return topSections({
         top: plainRows,
         workspaces: workspaceRows,
         recent: keep(recent.nodes).filter((node) => node.source?.blueprintKey !== "planner_task"),
-        units: inProgress(works),
+        units: works ? going : [],
+        completed: works ? completed : [],
         tasks: narrowed || hidden.includes("planner_task") ? [] : comingUp,
         now,
       });
-    if (inFolder) return placeSections({ folders: keep(folders.nodes), contents: plainRows, units: scope ? inProgress(works) : [], now });
+    if (inFolder) return placeSections({ folders: keep(folders.nodes), contents: plainRows, units: scope && works ? going : [], now });
     if (location.kind === "quick" && location.view === "recent") return placeSections({ folders: [], contents: plainRows, units: [], now });
     return null;
-  }, [atTop, workspaceRows, bySections, comingUp, folders.nodes, fromFilter, hidden, only, inFolder, loading, location, now, onlyWhat, plainRows, recent.nodes, scope, units]);
+  }, [atTop, workspaceRows, bySections, comingUp, completed, folders.nodes, fromFilter, going, hidden, only, inFolder, loading, location, now, onlyWhat, plainRows, recent.nodes, scope]);
   const entries = useMemo<ListEntry[]>(() => (sections ? entriesOf(sections, folded) : onlyWhat === "works" ? [] : (onlyWhat === "workspaces" ? (sortKey === "sections" ? workspaceRows : plainRows.filter((node) => node.kind === "workspace" && node.workspace?.status !== "archived")) : plainRows).map((node) => ({ kind: "node", key: node.nodeId, node }))), [folded, onlyWhat, plainRows, sections, sortKey, workspaceRows]);
   // What can be picked, moved and stepped through: the artifacts and places in sight, in the order they stand.
   const rows = useMemo(() => entries.flatMap((entry) => (entry.kind === "node" ? [entry.node] : [])), [entries]);
@@ -723,11 +751,11 @@ function LibraryOrganizerBody({
   const hereRoot = inFolder && currentParentId ? connected?.syncedRoots.find((root) => root.nodeId === currentParentId) : undefined;
   const disconnectedHere = hereRoot?.state === "no-access" && path?.node.nodeId === currentParentId ? sourcesByKey.get(hereRoot.sourceKey) : undefined;
 
-  /* A quick view filters as it reads (Shared keeps only shared things), so a
+  /* A quick view filters as it reads (Shared keeps only shared things; the Trash by where from), so a
      page can come back short. Keep reading until the view has enough to show
      or the Library has nothing more, instead of asking for Load more. */
   const autoLoads = useRef(0);
-  const quickKey = location.kind === "quick" ? location.view : null;
+  const quickKey = location.kind === "quick" ? location.view : location.kind === "trash" ? "trash" : null;
   useEffect(() => {
     autoLoads.current = 0;
   }, [quickKey]);
@@ -747,7 +775,7 @@ function LibraryOrganizerBody({
     inFolder && currentParentId !== null && isClassWorkspace(path?.node)
       ? path!.node
       : null;
-  const shelfable = !inTrash && !searching;
+  const shelfable = !inTrash && !searching && !sharedPlace;
   // Shelf cards have no name field. Use the existing row editor during a
   // rename, then return to the reader's chosen view without changing it.
   const shelf = shelfable && view === "shelf" && renamingId === null;
@@ -789,10 +817,11 @@ function LibraryOrganizerBody({
   // What was picked elsewhere can be dragged and moved from here too.
   useEffect(() => noteNodes(trayRows.flatMap(({ node }) => (node ? [node] : []))), [noteNodes, trayRows]);
 
-  /* Ordinary scrolling loads the next page as the reader approaches the end. */
+  /* Ordinary scrolling loads the next page as the reader approaches the end, also
+     where rows are drawn while Cards is chosen (the Trash, a search). */
   const { status: pageStatus, loadMore: loadMorePage } = page;
   useEffect(() => {
-    if (!paginated || !listed || entries.length === 0) return;
+    if (!paginated || shelf || entries.length === 0) return;
     if (pageStatus !== "CanLoadMore") return;
     const remaining = headHeight + entries.length * ROW_HEIGHT - scrollTop - viewportHeight;
     if (remaining >= ROW_HEIGHT * 12) return;
@@ -803,7 +832,7 @@ function LibraryOrganizerBody({
     paginated,
     pageStatus,
     loadMorePage,
-    listed,
+    shelf,
     headHeight,
     entries.length,
     scrollTop,
@@ -1071,13 +1100,12 @@ function LibraryOrganizerBody({
     onMove: moveNodes,
     onReference: referenceNodes,
     onRejected: (reason) => toast.message(reason),
-    // Works dropped on the work open beside the Library open side by side with it.
-    onBeside: (nodeIds, besideId, side) => {
-      const works = nodeIds
-        .map((id) => nodesById.get(id))
-        .filter((node): node is TreeNode => Boolean(node?.sourceId) && node!.sourceId !== besideId)
-        .map((node) => ({ id: node.sourceId!, title: node.name, ...(node.typeKey ? { type: node.typeKey } : {}) }));
-      if (works.length) spectraBus.emit("work.tileBeside", { besideId, side, works });
+    onOpenPage: (nodeIds, drop, at) => {
+      const works = nodeIds.flatMap((id) => {
+        const node = nodesById.get(id);
+        return node?.sourceId ? [{ id: node.sourceId as string, title: node.name, ...(node.typeKey ? { type: node.typeKey } : {}) }] : [];
+      });
+      dropOnOpenPage(drop, works, at);
     },
     onWork: (nodeIds, unit) => {
       const works = nodeIds.flatMap((id) => {
@@ -1128,8 +1156,8 @@ function LibraryOrganizerBody({
   const confirmPurge = useCallback(() => {
     if (!purgeConfirm) return;
     const { nodeIds, emptying } = purgeConfirm;
-    void run("Those items stayed in the Trash.", async () => {
-      await actions.purge(nodeIds);
+    void run(emptying ? "Some items stayed in the Trash." : "Those items stayed in the Trash.", async () => {
+      await (emptying ? actions.emptyTrash() : actions.purge(nodeIds));
       setPurgeConfirm(null);
       toast.success(
         emptying
@@ -1167,7 +1195,9 @@ function LibraryOrganizerBody({
     (blueprintKey: BlueprintChoiceKey, parentId: string | null, title?: string) =>
       run("The artifact was not created.", async () => {
         // Its editor's skeleton stands where it opens until it does.
-        const creation = beginCreation({ type: blueprintKey });
+        // A code project is worked on in its chat, on the Code page.
+        const inCode = CODE_AVAILABLE && blueprintKey === "code";
+        const creation = inCode ? null : beginCreation({ type: blueprintKey });
         const created = await newArtifactPayload(blueprintKey)
           .then((payload) =>
             actions.createWorkHere({
@@ -1179,14 +1209,15 @@ function LibraryOrganizerBody({
             }),
           )
           .catch((error: unknown) => {
-            creation.cancel();
+            creation?.cancel();
             throw error;
           });
-        creation.land();
+        creation?.land();
         reach("first_new");
-        onOpenWork(created.artifactId);
+        if (inCode) router.push(projectHref(String(created.artifactId)));
+        else onOpenWork(created.artifactId);
       }),
-    [actions, onOpenWork, run],
+    [actions, onOpenWork, router, run],
   );
 
   /* New opens the composer on the kind picked; the place stays where the
@@ -1500,7 +1531,7 @@ function LibraryOrganizerBody({
     crumbsNow.current = crumbs;
   }, [crumbs]);
   // Into a folder the list slides in from the right; back out, from the left (01, "Moving around").
-  useSubPageSlide(scrollRef, "library", location.kind === "folder" ? location.nodeId ?? "top" : location.kind, crumbs.length);
+  useSubPageSlide(scrollRef, "library", location.kind === "folder" ? location.nodeId ?? "top" : sharedPlace?.folderId ?? location.kind, crumbs.length);
 
   /* Somewhere picked in the quick access pane, with the way down to it. A
      place in another workspace is that workspace's; one outside every
@@ -1518,8 +1549,15 @@ function LibraryOrganizerBody({
     [floorId, navigate, onLeaveScope, onOpenWorkspace, scope],
   );
 
+  const sharedFolder = useSharedFolder(sharedPlace && !searching ? sharedPlace.folderId : null);
+  const goToShared = useCallback((folderId: string, name: string) => navigate({ kind: "shared", folderId, name }), [navigate]);
+  const seeShared = useCallback(() => navigate({ kind: "quick", view: "shared" }), [navigate]);
+  /* The way back up from a shared folder: Shared, then the folders over it as far as the one that was shared. */
+  const sharedSteps: CrumbStep[] = sharedPlace
+    ? [{ label: "Shared", nodeId: "shared", away: true, onSelect: seeShared }, ...(sharedFolder?.crumbs ?? []).slice(0, -1).map((step): CrumbStep => ({ label: step.name, nodeId: String(step.folderId), away: true, onSelect: () => goToShared(String(step.folderId), step.name) }))]
+    : [];
   /* The path in the bar says where this is; nothing over the contents repeats it. */
-  const viewName = location.kind === "quick" ? QUICK_LABELS[location.view] : onlyWhat ? ONLY_LABELS[onlyWhat] : inTrash ? "Trash" : null;
+  const viewName = sharedPlace ? (sharedFolder?.name ?? (sharedPlace.name || "Shared folder")) : location.kind === "quick" ? QUICK_LABELS[location.view] : onlyWhat ? ONLY_LABELS[onlyWhat] : inTrash ? "Trash" : null;
   const heading = (
     <>
       <h1 className="sr-only">{viewName ?? (path?.node.nodeId === currentParentId ? path?.node.name : null) ?? floorLabel}</h1>
@@ -1537,11 +1575,13 @@ function LibraryOrganizerBody({
         onRemove={() => trashNodes([path.node.nodeId])}
       />
     ) : null;
-  const emptyState = sharedWithMe.size || (location.kind === "trash" && removedWorks.length) ? null : (
+  const emptyState = sharedWithMe.size || foldersWithMe.length || worksWithMe.length || (location.kind === "trash" && removedWorks.length) ? null : (
     <EmptyState
       location={location}
       searching={searching}
-      term={term}
+      understood={narrowedSearch}
+      onlyWork={foundWork !== null && box.understood.parts.length === 1 && !box.understood.words}
+      term={box.all}
       scopeLabel={floorLabel}
       firstRun={firstRun && location.kind === "folder" && location.nodeId === floorId}
       filtered={hidden.length > 0 && location.kind !== "trash" && (only !== null || Boolean(source?.length))}
@@ -1563,6 +1603,17 @@ function LibraryOrganizerBody({
       {contents}
     </section>
   );
+  /** The visual stays as it is; the project begins with its file (components/code/turn-into-project.tsx). */
+  const intoProject = async (node: TreeNode) => {
+    try {
+      const { artifact } = await getSpectraArtifactForDeepLink(node.sourceId as string);
+      if (!artifact) throw new Error("This visual isn’t there any more.");
+      const made = await actions.createWorkHere({ blueprintKey: "code", title: artifact.title, summary: `Begun from the visual ${artifact.title}`.slice(0, 200), content: projectFromVisual(artifact.content), parentId: null });
+      router.push(projectHref(String(made.artifactId)));
+    } catch (error) {
+      toast.error("The project wasn’t made", { description: describeFailure(error, { fallback: "Try again in a moment." }).message });
+    }
+  };
   const onCardMenu = (event: React.MouseEvent, node: TreeNode) => {
     event.preventDefault();
     // Cards show work from across the Library, not only this listing's rows.
@@ -1633,7 +1684,7 @@ function LibraryOrganizerBody({
           {toolbarLead}
           <nav aria-label="Location" className="flex min-w-0 items-center gap-0.5 overflow-hidden text-ui">
             {showBreadcrumbs ? (
-              <LibraryCrumbs steps={inFolder && !searching ? crumbs : crumbs.slice(0, 1)} tail={searching ? `Results for “${term.trim()}”` : (viewName ?? undefined)} dropNodeId={drag?.target?.type === "into" ? drag.target.parentId : undefined} onNavigate={goTo} />
+              <LibraryCrumbs steps={inFolder && !searching ? crumbs : [...crumbs.slice(0, 1), ...(searching ? [] : sharedSteps)]} tail={searching ? `Results for “${box.all}”` : (viewName ?? undefined)} dropNodeId={drag?.target?.type === "into" ? drag.target.parentId : undefined} onNavigate={goTo} />
             ) : null}
           </nav>
           {searching || !(atTop || onlyWhat) ? null : <HelpButton />}
@@ -1642,12 +1693,17 @@ function LibraryOrganizerBody({
         </div>
 
         <div className="surface-bar-tools">
-          {inTrash ? null : <SurfaceHiddenTypes hidden={hidden} onClear={() => setHidden([])} />}
-          {inTrash || fromFilter === FROM_ANYWHERE ? null : <SurfaceFromFilter value={fromFilter} onChange={setFromFilter} sources={[...sourcesByKey.values()]} />}
+          {inTrash || sharedPlace ? null : <SurfaceHiddenTypes hidden={hidden} onChange={setHidden} />}
+          {inTrash || sharedPlace ? null : <SurfaceFromFilter value={fromFilter} onChange={setFromFilter} sources={[...sourcesByKey.values()]} />}
           <SurfaceSearch
-            value={term}
+            value={box.text}
+            labels={box.labels}
+            onRemoveLabel={box.remove}
+            onTakeBackLabel={box.takeBack}
+            onRest={box.rest}
+            onClear={box.clear}
             descriptionId={searching ? searchHelpId : undefined}
-            onChange={setTerm}
+            onChange={box.type}
             scopeLabel={floorLabel}
             className="surface-bar-search"
             onMoveToResults={() => {
@@ -1660,7 +1716,7 @@ function LibraryOrganizerBody({
             }}
           />
           {shelfable && !slimBar ? <SurfaceViewSwitch compact view={shelf ? "shelf" : "list"} onChange={setView} views={VIEW_CHOICES} /> : null}
-          {inTrash ? null : phone ? (
+          {inTrash || sharedPlace ? null : phone ? (
             <SurfaceMakeMenu disabled={busy || hostBusy} importing={importing} onNew={makeHere} onAdd={onImportFile ? addHere : undefined} />
           ) : (
             <>
@@ -1727,7 +1783,7 @@ function LibraryOrganizerBody({
             : "sr-only"}
         >
           {loading || rows.length === 0 ? (
-            <span>{loading ? "Searching titles…" : "No title matches in the loaded results."}</span>
+            <span>{loading ? "Searching…" : "Nothing found."}</span>
           ) : null}
           {firstResult ? (
             <span>Enter in search opens “{firstResult.name}”.</span>
@@ -1736,6 +1792,14 @@ function LibraryOrganizerBody({
             <span>Enter in results opens “{selectedSearchResult.name}”.</span>
           ) : null}
         </div>
+      ) : null}
+
+      {foundWork ? (
+        <button type="button" className="library-found-work" onClick={() => continueWork(foundWork.id, "overview")}>
+          <Icon name="work" size={18} />
+          <span className="min-w-0 flex-1 truncate">{foundWork.label}</span>
+          <span className="library-found-work-open">Open the work</span>
+        </button>
       ) : null}
 
       <SyncQuestions onOpenSettings={setSyncSettingsFor} />
@@ -1763,11 +1827,15 @@ function LibraryOrganizerBody({
 
       <div ref={bodyRef} className="library-body relative flex min-h-0 flex-1">
 
-        {shelf && onlyWhat ? (
+        {sharedPlace && !searching ? (
+          cards(<SharedFolderPage key={sharedPlace.folderId} folderId={sharedPlace.folderId} now={now} onGo={goToShared} onLeave={seeShared} onOpen={openNode} picking={picking} />)
+        ) : shelf && onlyWhat ? (
           cards(<LibraryShelf only={onlyWhat} nodes={children.nodes} loading={loading} now={now} onOpen={openNode} onMenu={onCardMenu} onNewWorkspace={onNewWorkspace ? () => onNewWorkspace(null) : undefined} picking={picking} />)
         ) : shelf && location.kind === "quick" ? (
           cards(
             <>
+              {location.view === "shared" ? <WorksWithMe works={worksWithMe} /> : null}
+              {location.view === "shared" ? <FoldersWithMe now={now} onGo={goToShared} /> : null}
               {location.view === "shared" ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
               {loading ? <LibraryShelfSkeleton /> : <ViewShelf nodes={plainRows} dated={location.view === "recent"} status={quick.status} loadMore={quick.loadMore} now={now} onOpen={openNode} onMenu={onCardMenu} picking={picking} empty={emptyState} label={location.view === "shared" ? "Shared by me" : undefined} />}
             </>,
@@ -1849,7 +1917,10 @@ function LibraryOrganizerBody({
               <div ref={headRef}>
                 {heading}
                 {/* What others shared with the person leads the Shared view; their own shared artifacts list below. */}
-                {location.kind === "quick" && location.view === "shared" && !searching ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
+                {onShared ? <WorksWithMe works={worksWithMe} /> : null}
+                {onShared ? <FoldersWithMe now={now} onGo={goToShared} /> : null}
+                {onShared ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
+                {inFolder && currentParentId && !searching ? <PeopleOverList folderId={currentParentId} spaceId={path?.node.nodeId === currentParentId ? path.node.workspace?.workspaceId : undefined} now={now} onOpen={openNode} picking={picking} /> : null}
                 {location.kind === "trash" && !searching ? <RemovedWorks works={removedWorks} /> : null}
                 {location.kind === "trash" && !searching && rows.length > 0 ? (
                   <div className="library-trash-head">
@@ -1861,10 +1932,9 @@ function LibraryOrganizerBody({
                       variant="secondary"
                       disabled={busy}
                       onClick={() => {
-                        const nodeIds = rows.slice(0, 200).map((node) => node.nodeId);
-                        void run("Those items stayed in the Trash.", async () => {
-                          await actions.restore(nodeIds);
-                          toast.success(nodeIds.length === 1 ? "Restored." : `Restored ${nodeIds.length} items.`);
+                        void run("Some items stayed in the Trash.", async () => {
+                          const restored = await actions.restoreAll();
+                          toast.success(restored === 1 ? "Restored." : `Restored ${restored} items.`);
                         });
                       }}
                     >
@@ -1987,7 +2057,7 @@ function LibraryOrganizerBody({
                       }
                       showLocation={showLocation}
                       sources={inTrash || onlyWhat ? undefined : sourcesByKey}
-                      searchMatch={searching ? titleSearchMatch(node.name, term) : undefined}
+                      searchMatch={searching ? titleSearchMatch(node.name, understood.words) : undefined}
                       picking={selectionMode}
                       now={now}
                       callbacks={rowCallbacks}
@@ -2036,6 +2106,7 @@ function LibraryOrganizerBody({
           menu={menu}
           nodes={menuNodes}
           location={location}
+          inShared={inFolder && !searching && Boolean(path && [...path.ancestors, path.node].some((node) => node.sharedOut))}
           syncedRoots={syncedRoots}
           onClose={() => setMenu(null)}
           onOpen={openNode}
@@ -2075,6 +2146,7 @@ function LibraryOrganizerBody({
                 if (node.sourceId) await copyWorkHere(node.sourceId, { workspaceId: node.workspaceContextId, parentNodeId: node.parentId ?? "root" });
             })()
           }
+          onIntoProject={(node) => void intoProject(node)}
           destinations={destinations}
           onAddToTray={(nodes) => void addToTray(nodes.map(trayItemOf))}
           onMoveAsk={(nodes) => setMovingTo({ x: menu.x, y: menu.y, nodes })}
@@ -2095,7 +2167,7 @@ function LibraryOrganizerBody({
           onEditWorkspace={onEditWorkspace}
           onMakeWorkspace={(nodes) => void workspaceFrom(nodes.map((node) => node.nodeId))}
           onReveal={(node) => {
-            setTerm("");
+            box.clear();
             navigate({ kind: "folder", nodeId: node.parentId });
             setSelection({ ids: new Set(), anchorId: node.nodeId, cursorId: node.nodeId });
             setFoundId(node.nodeId);
@@ -2238,10 +2310,29 @@ function dropTarget(parentId: string | null) {
   return document.querySelector(`[data-drop-node="${CSS.escape(parentId ?? "root")}"]`);
 }
 
+/** Over the list of a folder shared with people: who is in it, and what they put there. */
+function PeopleOverList({ folderId, spaceId, now, onOpen, picking }: { folderId: string; /** When the list is a space. */ spaceId?: string; now: number; onOpen: (node: TreeNode) => void; picking?: WorkPicking }) {
+  const folder = useSharedFolder(spaceId ? null : folderId);
+  if (spaceId)
+    return (
+      <div className="place-head px-4">
+        <PlaceHere type="space" id={spaceId} />
+      </div>
+    );
+  if (!folder?.mine) return null;
+  return (
+    <div className="px-4">
+      <OwnSharedFolder folder={folder} />
+      <PutByOthers folder={folder} now={now} onOpen={onOpen} picking={picking} />
+    </div>
+  );
+}
+
 function NodeMenu({
   menu,
   nodes,
   location,
+  inShared,
   syncedRoots,
   onClose,
   onOpen,
@@ -2258,6 +2349,7 @@ function NodeMenu({
   onMoveAsk,
   onShowIn,
   onDuplicateTo,
+  onIntoProject,
   onColour,
   onNewFolder,
   onNewWork,
@@ -2272,6 +2364,8 @@ function NodeMenu({
   menu: MenuState;
   nodes: TreeNode[];
   location: OrganizerLocation;
+  /** These are in a folder shared with people. */
+  inShared: boolean;
   /** Library folders that are a computer's synced folder. */
   syncedRoots: ReadonlyMap<string, unknown>;
   onClose: () => void;
@@ -2292,6 +2386,8 @@ function NodeMenu({
   onMoveAsk: (nodes: TreeNode[]) => void;
   onShowIn: (nodes: TreeNode[], to: Destination) => void;
   onDuplicateTo: (nodes: TreeNode[], to: Destination) => void;
+  /** A visual: a code project that begins with it. */
+  onIntoProject: (node: TreeNode) => void;
   onColour: (nodes: TreeNode[]) => void;
   onNewFolder: () => void;
   onNewWork: (key: BlueprintChoiceKey) => void;
@@ -2305,7 +2401,8 @@ function NodeMenu({
 }) {
   const single = nodes.length === 1 ? nodes[0] : null;
   const count = nodes.length;
-  const inTrash = location.kind === "trash";
+  // The panel beside the Trash still lists what is in the Library.
+  const inTrash = location.kind === "trash" && nodes.every((node) => node.trashedAt !== undefined);
   const flat = location.kind !== "folder";
   const work = single?.kind === "work" ? single : null;
   // Works of yours inside a workspace: private to you until shared with its people.
@@ -2335,6 +2432,7 @@ function NodeMenu({
         ? single && syncedRoots.has(single.nodeId) ? "synced-folder" : "folder"
         : "artifact";
   const tray = useTray((state) => state.items);
+  const places = usePlaceActions();
   const linkable = nodes.flatMap((node) => (node.kind === "work" && node.sourceId ? [{ id: node.sourceId as string, title: node.name, ...(node.typeKey ? { type: node.typeKey } : {}) }] : []));
   const several = (one: string, many: string) => (count === 1 ? one : many.replace("#", String(count)));
   const blocks = menuBlocks<MenuBound>(type, (item) => {
@@ -2345,9 +2443,16 @@ function NodeMenu({
         return single && flat ? { glyph: Link2, label: item.label, run: () => onReveal(single) } : null;
       case "share":
         if (single?.workspace) return { glyph: Share2, label: item.label, run: () => openShare({ resourceType: "workspace", resourceId: single.workspace!.workspaceId, title: single.name }) };
+        if (single?.kind === "folder") return { glyph: Share2, label: item.label, run: () => openShare({ resourceType: "folder", resourceId: single.nodeId, title: single.name }) };
         return work?.source?.owned && work.sourceId
           ? { glyph: Share2, label: item.label, run: () => openShare({ resourceType: work.source?.blueprintKey === "agent" ? "agent" : "artifact", resourceId: work.sourceId!, title: work.name, storageHome: work.source?.storageHome }) }
           : null;
+      case "keep-private": {
+        // Only where others would see it: in a folder shared with them.
+        if (!count || !inShared || nodes.some((node) => node.kind !== "work" && node.kind !== "folder")) return null;
+        const kept = nodes.every((node) => node.keptPrivate);
+        return { glyph: kept ? Users : Lock, label: kept ? "Let the others see it" : item.label, run: () => void places.keepPrivate(nodes, !kept) };
+      }
       case "rename":
         return single ? { glyph: Pencil, label: item.label, run: () => onRename(single.nodeId) } : null;
       case "add":
@@ -2374,8 +2479,12 @@ function NodeMenu({
         return sendable && elsewhere ? { glyph: Link2, label: item.label, send: (to) => onShowIn(nodes, to) } : null;
       case "duplicate":
         return duplicable && elsewhere ? { glyph: Copy, label: item.label, send: (to) => onDuplicateTo(nodes, to) } : null;
+      case "embed":
+        return work?.sourceId && work.source?.blueprintKey && embeddable(work.source.blueprintKey) ? { glyph: Layers, label: item.label, run: () => void spectraBus.command("reference.showElsewhere", { artifactId: work.sourceId! }) } : null;
       case "copy":
         return copyable ? { glyph: Copy, label: several("Make a copy", "Make # copies"), run: () => onCopy(nodes) } : null;
+      case "into-project":
+        return CODE_AVAILABLE && work?.sourceId && work.source?.nativeFormat === VISUAL ? { glyph: Code2, label: item.label, run: () => onIntoProject(work) } : null;
       case "export":
         return exportWorksOf(nodes).some((work) => exportable(work.kind)) ? { glyph: Download, label: count > 1 ? "Export…" : item.label, run: () => onExport(nodes) } : null;
       case "edit":
@@ -2579,13 +2688,15 @@ function DragProxy({
         opacity: allowed ? 1 : 0.72,
       }}
     >
-      {drag.mode === "reference" && drag.target?.type !== "beside" ? (
+      {drag.mode === "reference" && drag.target?.type !== "beside" && drag.target?.type !== "embed" ? (
         <Link2 className="size-3.5 text-[var(--brand-primary)]" />
       ) : null}
       <span className="max-w-[220px] truncate font-medium">{drag.label}</span>
       <span className="text-[var(--text-tertiary)]">
         {drag.target?.type === "beside"
           ? "side by side"
+          : drag.target?.type === "embed"
+          ? "show it here"
           : drag.target?.type === "workspace"
           ? "make it a space"
           : drag.mode === "reference"
@@ -2618,6 +2729,8 @@ function RowSkeleton() {
 function EmptyState({
   location,
   searching,
+  understood,
+  onlyWork,
   term,
   scopeLabel,
   firstRun,
@@ -2627,6 +2740,10 @@ function EmptyState({
 }: {
   location: OrganizerLocation;
   searching: boolean;
+  /** The search says more than words: a kind, days, a space or a work. */
+  understood: boolean;
+  /** Just a work's name, and the work is offered above. */
+  onlyWork: boolean;
   term: string;
   scopeLabel: string;
   firstRun: boolean;
@@ -2634,10 +2751,12 @@ function EmptyState({
   onNewFolder: () => void;
   onClearFilter: () => void;
 }) {
-  const copy = searching
+  const copy = searching && onlyWork
+    ? { title: "Nothing is in this work yet", body: "What you make in it, or add to it, shows here." }
+    : searching
     ? {
         title: `Nothing matches “${term.trim()}”`,
-        body: `Search looks at names inside ${scopeLabel}.`,
+        body: understood ? "Take a label out of the search box to look for more." : `Search looks at names inside ${scopeLabel}.`,
       }
     : filtered
       ? {

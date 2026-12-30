@@ -14,7 +14,7 @@ import { ViewportReadinessMount } from "@/features/spectra/components/viewport-r
 import { cn } from "@/lib/utils";
 import { KeyboardShortcutsHelp, KeyboardShortcutsRegistrar } from "@/components/keyboard-shortcuts";
 import { RouteSidePanelHost } from "@/features/spectra/components/route-side-panel-host";
-import { ViewportReferencePicker } from "@/features/spectra/components/viewport-reference-picker";
+import { EmbedElsewhereMount } from "@/features/spectra/components/embed-elsewhere";
 import { IslandHost } from "@/features/spectra/island/island-host";
 import { spectraObjectKey, useSpectraContextStore } from "@/stores/spectra-context-store";
 import { AroundThePage } from "@/components/global-error-boundary";
@@ -22,6 +22,7 @@ import { artifactIdFromSpectraLocation } from "@/features/spectra/pages/shell-lo
 import { ProductOfflineBanner } from "@/features/spectra/bridge/product-offline-banner";
 import { BridgeConnection, BridgeDiscoveryMount } from "@/features/spectra/bridge/bridge-discovery-mount";
 import { LivePulseMount } from "@/features/spectra/threads/live-pulse-mount";
+import { DeviceJobsMount } from "@/features/spectra/device-jobs/at-work";
 import { SchoolSetupMount } from "@/features/spectra/school/school-setup-mount";
 import { TaskMoveMount } from "@/features/spectra/school/task-move";
 import { SchoolTaskCardHost } from "@/features/spectra/school/school-task-host";
@@ -45,6 +46,7 @@ import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
 import { TileDropLayer } from "@/features/spectra/panes/tile-drop";
 import { Tray } from "@/features/spectra/tray/tray-mount";
 import { WorkUnitsMount } from "@/features/spectra/work-units/work-units-mount";
+import { SchedulesMount } from "@/features/spectra/schedules/schedules-mount";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { useHoldForMenu, usePhone } from "@/features/spectra/shell/phone";
 import { pageAhead } from "./page-ahead";
@@ -161,6 +163,7 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
             <AroundThePage><ProductOfflineBanner /></AroundThePage>
             <AroundThePage><BridgeDiscoveryMount /></AroundThePage>
             <AroundThePage><BridgeConnection /></AroundThePage>
+            <AroundThePage><DeviceJobsMount /></AroundThePage>
           </>
         ) : null}
         <AroundThePage><LivePulseMount /></AroundThePage>
@@ -177,13 +180,14 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
           </div>
           <TileDropLayer />
           <SideDropZone />
-          <ViewportReferencePicker />
         </div>
         {/* Code has a composer of its own: what is written there goes to an agent on this computer, never to Spectra. */}
-        {island && (!settingUp || scene.island) && !under(pathname, ["/code"]) ? <AroundThePage><IslandHost /></AroundThePage> : null}
+        {island && (!settingUp || scene.island) ? <AroundThePage><IslandHost /></AroundThePage> : null}
         <AroundThePage><Tray /></AroundThePage>
         <AroundThePage><WorkUnitsMount /></AroundThePage>
+        <AroundThePage><SchedulesMount /></AroundThePage>
         <AroundThePage><ShareHost /></AroundThePage>
+        <AroundThePage><EmbedElsewhereMount /></AroundThePage>
         {ownWindow ? <AroundThePage><SchoolSetupMount /></AroundThePage> : null}
         <AroundThePage><TaskMoveMount /></AroundThePage>
         <AroundThePage><SchoolTaskCardHost /></AroundThePage>

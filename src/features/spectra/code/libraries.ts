@@ -52,7 +52,7 @@ export function librarySpecifier(specifier: string) {
 /** A stylesheet of a library: what ours need is already there. */
 export const isLibraryStylesheet = (specifier: string) => /\.css(?:[?#].*)?$/i.test(specifier);
 
-const IMPORT = /(?:\bimport\s*(?:[\w$*{}\s,]+?\sfrom\s*)?|\bexport\s+[\w$*{}\s,]+?\sfrom\s*|\bimport\s*\()\s*["']([^"']+)["']/g;
+const IMPORT = /(?:\bimport\s*(?:[\w$*{}\s,]{1,2000}?\sfrom\s*)?|\bexport\s+[\w$*{}\s,]{1,2000}?\sfrom\s*|\bimport\s*\()\s*["']([^"']+)["']/g;
 
 /** The libraries a project's files import. */
 export function librariesUsed(files: readonly { path: string; source: string }[]): Set<string> {

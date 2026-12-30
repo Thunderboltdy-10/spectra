@@ -27,6 +27,10 @@ import {
 } from "./studio-context-menu";
 import { AboutArtifact, ArtifactThreads, type AboutPart } from "./about-artifact";
 import { WorkOrigin } from "./work-origin";
+import { CodeInItsPlace } from "./code/in-its-place";
+import { TurnIntoProject } from "./code/turn-into-project";
+import { CODE_AVAILABLE } from "../code/projects/available";
+import { isSavedVisual } from "../../../../shared/saved-visual";
 import { useWorkAvailability } from "./use-work-availability";
 
 import { Tooltip } from "@/components/ui/tooltip";
@@ -39,6 +43,7 @@ import { useSideQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { toast } from "@/components/ui/toast";
 import { DeviceWorkAway, useDeviceWorkAway } from "../bridge/device-work-away";
+import { useDeviceBody } from "../bridge/use-device-body";
 import { AwayCopyBanner, AwayCopyProvider, useAwayCopy } from "../bridge/away-copy";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -47,7 +52,7 @@ import { useCloudLinks } from "../connectors/cloud-link-menu";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { uniqueToken } from "@/lib/unique-token";
 import type { Editor as TiptapEditor, JSONContent } from "@tiptap/core";
-import { useDeckReading } from "../lenses/use-deck-reading";
+import { useOfficeReading } from "../lenses/use-office-reading";
 import {
   documentBlocksFromJson,
   docxRichBlockToJson,
@@ -152,6 +157,7 @@ import {
   normalizeCodeContent,
   type CodeFile,
 } from "../code/model";
+import { buildCodePreview } from "../code/build-on-device";
 import { pythonChartToHtml } from "../code/python-chart";
 import {
   runPythonInIsolatedWorker,
@@ -169,6 +175,7 @@ import {
   useFollow,
 } from "../collaboration/follow";
 import { stableAiActorId } from "../collaboration/ai-actor-id";
+import { handLook } from "./presence/hands";
 import {
   clearAiLocation,
   noteAiLocation,
@@ -192,7 +199,6 @@ import {
   describeAct,
   describeState,
   pathSegments,
-  presenceColor,
   stateIsVisible,
   type ActorIdentity,
   type InteractionState,
@@ -203,7 +209,8 @@ import { useJoinLateArrival } from "../collaboration/presentation-lane";
 import { targetAttrs } from "../collaboration/target-attributes";
 import type { AdmittedUpdateDescriptor, CollaborationPresence } from "../collaboration/types";
 import { useArtifactLiveModel } from "../collaboration/use-artifact-live-model";
-import { useLocalOnlyCollaboration, useShowcaseWatch } from "../collaboration/local-only";
+import { useBeingWritten, useLocalOnlyCollaboration, useShowcaseWatch } from "../collaboration/local-only";
+import { WritingStudio } from "./writing-studio";
 import { usePresencePreview } from "../collaboration/scoped-hooks";
 import type { SpeculativeBlockText } from "../editor/ai-speculation-decoration";
 import { committedPerformancesFor } from "../collaboration/committed-performances";
@@ -225,7 +232,7 @@ import { openShare } from "./share/share-anywhere";
 import { SharedPeopleButton } from "./share/shared-people";
 import { AssignDialog } from "../sharing/assign-dialog";
 import { HandInBar } from "../sharing/hand-in-bar";
-import type { SpectraCommandOutcome } from "../events/contracts";
+import type { SpectraCommandOutcome, SpectraCommands } from "../events/contracts";
 import { StudioViewportContext, withStudioViewportReady } from "./studio-viewport-ready";
 import { isDocxExtension, isOfficeExtension, isOneNoteFormat, isSyncableNativeFormat, ownerAppFor } from "../../../../shared/native-formats";
 import {
@@ -274,6 +281,10 @@ import {
   type ArtifactCommentRegion,
 } from "./artifact-comments-panel";
 import { InlineReferencePicker } from "./inline-reference-picker";
+import { EmbedHostContext, useEmbedHostOf, useTextEmbedRecords } from "./embed-host";
+import { useEmbedsIntoPage } from "./use-embeds-into-page";
+import { embeddable, HOLDS_EMBEDS } from "./use-add-reference";
+import { openableHref } from "../editor/link-opener";
 import { GoesWith } from "./goes-with";
 import { ArtifactDraftRecovery, describeLocalRecoveryFailure } from "./artifact-draft-recovery";
 import {
@@ -305,16 +316,17 @@ import {
 } from "./artifact-studio-value-utils";
 import {
   arrayOfRecords,
+  deckCards,
   record,
-  type DeckCard,
   type QuizQuestion,
 } from "./artifact-content-model";
 export { tagsFromDraft } from "./artifact-studio-value-utils";
 import {
   StudioInteractionLayer,
-  StudioLegacyCursorLayer,
   StudioPresenceIndicator,
 } from "./studio-presence-layer";
+import { personFrame } from "./presence/person-frame";
+import { usePressPresence } from "./presence/use-press-presence";
 import { ContextSourceBoundary } from "./context-source-boundary";
 import { ThreadConversation } from "./conversation-surface";
 import { SandboxedArtifactRuntime } from "./sandboxed-artifact-runtime";
@@ -324,6 +336,7 @@ import { requestSpectra } from "../data/request";
 import { threadHref } from "../chat/home-routes";
 import { ExportDialog } from "../organization/export-dialog";
 import { exportable } from "../files/export-plan";
+import { offerOpenWork } from "../files/open-works";
 import { FavoriteAction } from "./artifact-favorite-action";
 
 /** Kinds that can be given to a class as an assignment (11-sharing.md). */
@@ -586,26 +599,9 @@ function ReadonlyCodeSnapshot({
     }
     if (code.runtime === "browser") {
       try {
-        const response = await requestSpectra("/api/spectra/runtime/build", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            runtime: "browser",
-            entryFileId: code.entryFileId,
-            files: code.files,
-          }),
-        });
-        const payload = (await response.json().catch(() => null)) as {
-          build?: { files: CodeFile[] };
-          errors?: Array<{ message?: string }>;
-        } | null;
+        const files = await buildCodePreview(code);
         if (sequence !== sequenceRef.current) return;
-        if (!response.ok || !payload?.build)
-          throw new Error(
-            payload?.errors?.[0]?.message ||
-              "This historical browser source could not be prepared safely.",
-          );
-        setPreviewFiles(payload.build.files);
+        setPreviewFiles(files);
         setState("ready");
         setMessage(
           "Historical browser source rebuilt with synchronous-loop guards.",
@@ -640,47 +636,9 @@ function ReadonlyCodeSnapshot({
       return;
     }
     try {
-      const response = await requestSpectra("/api/spectra/runtime/build", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          runtime: "react",
-          entryFileId: code.entryFileId,
-          files: code.files,
-          dependencies: code.dependencies ?? {},
-        }),
-      });
-      const payload = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        build?: { js: string; css: string };
-        errors?: Array<{ message?: string }>;
-      } | null;
-      if (!response.ok || !payload?.ok || !payload.build)
-        throw new Error(
-          payload?.errors?.[0]?.message ||
-            "This checkpoint can no longer be rebuilt with its recorded dependencies.",
-        );
+      const files = await buildCodePreview(code);
       if (sequence !== sequenceRef.current) return;
-      setPreviewFiles([
-        {
-          id: "historical-react-root",
-          path: "index.html",
-          language: "html",
-          source: '<main id="root"></main>',
-        },
-        {
-          id: "historical-react-css",
-          path: "styles.css",
-          language: "css",
-          source: payload.build.css,
-        },
-        {
-          id: "historical-react-js",
-          path: "bundle.js",
-          language: "javascript",
-          source: payload.build.js,
-        },
-      ]);
+      setPreviewFiles(files);
       setState("ready");
       setMessage(
         "Historical React source rebuilt with the recorded allowlist.",
@@ -1773,106 +1731,7 @@ export const blocksFromJson = documentBlocksFromJson;
 
 export { documentContentFromJson } from "./document-content";
 
-export function deckCards(content: unknown): DeckCard[] {
-  const cards = arrayOfRecords(record(content).cards).map(
-    (card, index): DeckCard => ({
-      id: typeof card.id === "string" ? card.id : `card-${index + 1}`,
-      variant:
-        card.variant === "cloze" || card.variant === "image_occlusion"
-          ? card.variant
-          : "basic",
-      front: typeof card.front === "string" ? card.front : "",
-      back: typeof card.back === "string" ? card.back : "",
-      hint: typeof card.hint === "string" ? card.hint : "",
-      explanation: typeof card.explanation === "string" ? card.explanation : "",
-      acceptedAlternatives: Array.isArray(card.acceptedAlternatives)
-        ? card.acceptedAlternatives.filter(
-            (item): item is string => typeof item === "string",
-          )
-        : [],
-      section: typeof card.section === "string" ? card.section : "Section 1",
-      confidence: (card.confidence === "weak" ||
-      card.confidence === "medium" ||
-      card.confidence === "strong"
-        ? card.confidence
-        : "unknown") as DeckCard["confidence"],
-      difficulty:
-        card.difficulty === "easy" || card.difficulty === "hard"
-          ? card.difficulty
-          : "medium",
-      learningObjective:
-        typeof card.learningObjective === "string"
-          ? card.learningObjective
-          : "",
-      language: typeof card.language === "string" ? card.language : "",
-      bidirectional: card.bidirectional === true,
-      media:
-        typeof record(card.media).assetId === "string" &&
-        typeof record(card.media).name === "string" &&
-        typeof record(card.media).mediaType === "string"
-          ? {
-              assetId: String(record(card.media).assetId),
-              name: String(record(card.media).name),
-              mediaType: String(record(card.media).mediaType),
-              altText:
-                typeof record(card.media).altText === "string"
-                  ? String(record(card.media).altText)
-                  : "",
-              placement:
-                record(card.media).placement === "back" ? "back" : "front",
-            }
-          : undefined,
-      occlusions: arrayOfRecords(card.occlusions).flatMap((mask, maskIndex) => {
-        const x = Number(mask.x);
-        const y = Number(mask.y);
-        const width = Number(mask.width);
-        const height = Number(mask.height);
-        if (
-          ![x, y, width, height].every(Number.isFinite) ||
-          width <= 0 ||
-          height <= 0
-        )
-          return [];
-        const normalizedX = Math.max(0, Math.min(0.99, x));
-        const normalizedY = Math.max(0, Math.min(0.99, y));
-        return [
-          {
-            id:
-              typeof mask.id === "string"
-                ? mask.id
-                : `mask-${index + 1}-${maskIndex + 1}`,
-            x: normalizedX,
-            y: normalizedY,
-            width: Math.max(0.01, Math.min(1 - normalizedX, width)),
-            height: Math.max(0.01, Math.min(1 - normalizedY, height)),
-            label: typeof mask.label === "string" ? mask.label : "",
-          },
-        ];
-      }),
-      sourceRefs: Array.isArray(card.sourceRefs)
-        ? card.sourceRefs.filter(
-            (item): item is string => typeof item === "string",
-          )
-        : [],
-      tags: Array.isArray(card.tags)
-        ? card.tags.filter((item): item is string => typeof item === "string")
-        : [],
-      review: record(card.review) as DeckCard["review"],
-    }),
-  );
-  return cards.length > 0
-    ? cards
-    : [
-        {
-          id: "card-1",
-          front: "",
-          back: "",
-          hint: "",
-          section: "Section 1",
-          confidence: "unknown",
-        },
-      ];
-}
+export { deckCards } from "./artifact-content-model";
 
 export function quizQuestions(content: unknown): QuizQuestion[] {
   const questions = arrayOfRecords(record(content).questions).map(
@@ -2108,7 +1967,7 @@ export function ArtifactStudio({
   panelReserve?: number;
   /** The room the page and this panel share, where the page deals it out. */
   panelRoom?: number;
-  onPanelWidthChange?: (width: number) => void;
+  onPanelWidthChange?: (width: number, fitted?: boolean) => void;
   /** The extra width the work's own pane (comments, history…) needs beside the page; 0 when shut. */
   onPaneRoomChange?: (room: number) => void;
   onClose: () => void;
@@ -2130,6 +1989,7 @@ export function ArtifactStudio({
   const deviceWorkAway = useDeviceWorkAway(artifact, true);
   // Its computer away, the copy in its backups opens here instead.
   const awayCopy = useAwayCopy(artifact, deviceWorkAway);
+  const ownBody = useDeviceBody(artifact, !deviceWorkAway);
   const router = useRouter();
   const width = panelWidth ?? 720;
   // The same subscription the editor holds; Convex shares it. It says when this work went to Trash elsewhere.
@@ -2296,15 +2156,21 @@ export function ArtifactStudio({
           )}
         </div>
       </div>
-    ) : deviceWorkAway && awayCopy.state !== "ready" ? (
-      <DeviceWorkAway
-        title={artifact.title}
-        reason={awayCopy.state === "loading" ? "checking" : deviceWorkAway}
-        noBackup={awayCopy.state === "none"}
-      />
     ) : (
       <AwayCopyProvider copy={awayCopy}>
       <div className="flex h-full min-h-0 flex-col bg-transparent">
+        <WritingStudio
+          artifact={ownBody ?? artifact}
+          away={(deviceWorkAway || !ownBody) && awayCopy.state !== "ready" ? (
+            <DeviceWorkAway
+              title={artifact.title}
+              reason={!deviceWorkAway || awayCopy.state === "loading" ? "checking" : deviceWorkAway}
+              noBackup={awayCopy.state === "none"}
+              owner={artifact.ownership === "shared" ? artifact.owner?.name || "its owner" : undefined}
+            />
+          ) : null}
+        >
+        {(artifact) => (
         <ArtifactStudioEditor
           // Editor identity must remain stable while its clean/dirty state
           // changes. A key derived from `dirtyIds` remounted this tree on the
@@ -2348,6 +2214,8 @@ export function ArtifactStudio({
           instanceKey={instanceKey}
           executeApplicationCommand={executeApplicationCommand}
         />
+        )}
+        </WritingStudio>
       </div>
       </AwayCopyProvider>
     );
@@ -2519,6 +2387,7 @@ function ArtifactStudioEditor({
   // hands, which reordered and dropped characters. Hold typing for the short
   // bind; a socket that never arrives still leaves the draft editable.
   const localOnlyCollaboration = useLocalOnlyCollaboration();
+  const beingWritten = useBeingWritten();
   const [roomBindTimedOut, setRoomBindTimedOut] = useState<string | null>(null);
   useEffect(() => {
     if (localOnlyCollaboration || live.modelSnapshot.initialized) return;
@@ -2692,7 +2561,8 @@ function ArtifactStudioEditor({
     // "/ Embed" and Insert › Embed an artifact: find the work to add by name or meaning.
     const removeReference = spectraBus.handle("reference.add", (input) => {
       if (input.hostWorkId !== artifact._id) return;
-      setReferencePicker({ at: input.at ?? { x: window.innerWidth / 2 - 190, y: window.innerHeight / 3 }, stackOnto: input.stackOnto });
+      const { hostWorkId: _host, at, ...asked } = input;
+      setReferencePicker({ ...asked, at: at ?? { x: window.innerWidth / 2 - 190, y: window.innerHeight / 3 } });
       return { status: "completed", message: "Pick the artifact to show here." } satisfies SpectraCommandOutcome;
     });
     return () => {
@@ -2704,7 +2574,7 @@ function ArtifactStudioEditor({
   /** The tags your other works already carry, for filing this one with them. */
   const knownTags = useMemo(() => ({ "work tag": distinctWords(artifacts.flatMap((work) => work.tags ?? [])) }), [artifacts]);
   /** "/ Embed" asks for the work in a small search at the caret. */
-  const [referencePicker, setReferencePicker] = useState<{ at: { x: number; y: number }; stackOnto?: string } | null>(null);
+  const [referencePicker, setReferencePicker] = useState<(Omit<SpectraCommands["reference.add"], "hostWorkId"> & { at: { x: number; y: number } }) | null>(null);
   const detailsEligible =
     artifact.blueprintKey !== "planner_task" &&
     artifact.blueprintKey !== "thread_reference";
@@ -2876,8 +2746,10 @@ function ArtifactStudioEditor({
   /** What an unbound editor held when someone first typed in it. */
   const nativeFallbackSeedRef = useRef<unknown>(null);
   const reconciliationFrameRef = useRef<number | null>(null);
+  // A page still being written has no room: its words come from what it is given.
   const nativeBodyBinding =
-    artifact.blueprintKey === "document" || artifact.blueprintKey === "code";
+    !beingWritten &&
+    (artifact.blueprintKey === "document" || artifact.blueprintKey === "code");
   const titleNativeFormat = artifact.title
     .match(/\.([a-z0-9]+)$/i)?.[1]
     ?.toLowerCase();
@@ -4103,15 +3975,10 @@ function ArtifactStudioEditor({
       : null;
 
   /** The followed person's own frame, when they are in this artifact. */
-  const followedInteractionState = useMemo(
-    () =>
-      followedClientId
-        ? (remoteInteractionStates.find(
-            (state) => state.actor.clientId === followedClientId,
-          ) ?? null)
-        : null,
-    [followedClientId, remoteInteractionStates],
-  );
+  const followedInteractionState = useMemo(() => {
+    const person = followedClientId ? displayPresence.find((entry) => entry.clientId === followedClientId) : undefined;
+    return person ? personFrame(person, artifact._id) : null;
+  }, [artifact._id, displayPresence, followedClientId]);
 
   // Publish the followed actor's location and keep their working target on
   // screen — without touching focus.
@@ -4132,15 +3999,9 @@ function ArtifactStudioEditor({
     });
     if (lastFollowRevealRef.current === followTarget.path) return;
     lastFollowRevealRef.current = followTarget.path;
-    return scheduleRevealTarget(
-      () => presenceSurfaceRef.current,
-      followTarget,
-      { reducedMotion: getSpectraMotionSnapshot().reduced },
-    );
+    // The slide, card or file they are in; their cursor scrolls the rest of the way, as an AI's does.
+    void spectraBus.command("work.reveal", { workId: artifact._id, path: followTarget.path });
   }, [followedClientId, followedInteractionState, artifact._id]);
-
-  // Following someone survives pressing, scrolling and selecting; only editing is held (app-choreography-host.ts),
-  // and the header cluster's Stop ends it.
 
   useInteractionPresence({
     artifactId: artifact._id,
@@ -4235,8 +4096,12 @@ function ArtifactStudioEditor({
     return () => window.clearTimeout(timer);
   }, [artifact._id, presencePreview, opening]);
   const openingHeld = opening.length > 0 && !presencePreview && !openingSeenRef.current;
+  // A document is read-only while it is held. Anything else shows what is really there
+  // from the first press or key, so nothing is ever written over the AI's edits.
+  const heldAsBefore = openingHeld && artifact.blueprintKey !== "document";
+  const endOpening = heldAsBefore ? () => setOpening([]) : undefined;
   const editorContent = useMemo(() => {
-    if (openingHeld && artifact.blueprintKey !== "document") {
+    if (heldAsBefore) {
       const before = [...opening].reverse().flatMap((performance) => performance.before);
       return setAtPointers(durableEditorContent, before.flatMap((patch) => {
         const pointer = livePreviewContentPointer(patch.path);
@@ -4276,7 +4141,7 @@ function ArtifactStudioEditor({
       return blockProjection;
     }
     return next;
-  }, [artifact.blueprintKey, durableEditorContent, opening, openingHeld, remoteSpeculation]);
+  }, [artifact.blueprintKey, durableEditorContent, heldAsBefore, opening, remoteSpeculation]);
 
   /** How far the AI's hand has got through the blocks it is adding or rewriting here. */
   const aiDocumentStage = artifact.blueprintKey === "document" ? activeAiCollaborator?.documentStage : undefined;
@@ -4301,7 +4166,10 @@ function ArtifactStudioEditor({
       );
     }
     const blocks = (durableEditorContent as { blocks?: Array<{ id?: unknown }> } | null)?.blocks;
+    // Its own list goes by the numbers blocks have for it, which may be others here.
+    const told = new Set(aiDocumentStage ? activeAiCollaborator?.interactionState?.speculation?.patches.map((patch) => patch.path) : []);
     for (const [pointer, value] of remoteSpeculation) {
+      if (told.has(pointer)) continue;
       const match = livePreviewContentPointer(pointer)?.match(/^\/blocks\/(\d+)\/text$/);
       if (!match || typeof value !== "string") continue;
       const index = Number(match[1]);
@@ -4310,7 +4178,7 @@ function ArtifactStudioEditor({
       texts.push({ index, text: value, ...(typeof id === "string" ? { blockId: id } : {}) });
     }
     return texts.length ? texts : NO_SPECULATIVE_BLOCKS;
-  }, [aiDocumentStage, artifact.blueprintKey, durableEditorContent, remoteSpeculation]);
+  }, [activeAiCollaborator, aiDocumentStage, artifact.blueprintKey, durableEditorContent, remoteSpeculation]);
 
   /*
    * Spectra's words are saved as they arrive; this only paces how fast they
@@ -4401,12 +4269,12 @@ function ArtifactStudioEditor({
       target,
       flightMs: current.flightMs,
       page,
-      ...(actor ? { hand: { name: actorLabel(actor), color: presenceColor(actor) } } : {}),
+      ...(actor ? { hand: { actorId: stableAiActorId(actor) ?? actor.clientId, look: handLook({ actor }, live.accountId) } } : {}),
       reduced: getSpectraMotionSnapshot().reduced,
     });
-  }, [carryKey]);
+  }, [carryKey, live.accountId]);
 
-  const editorChange =
+  const changeEditor =
     aiPreviewActive && artifact.aiPreview?.content !== undefined
       ? (next: unknown) =>
           changeContent(
@@ -4419,10 +4287,13 @@ function ArtifactStudioEditor({
                 ),
           )
       : changeContent;
+  const { change: editorChange, leaving: embedsLeaving } = useTextEmbedRecords({ artifactId: artifact._id, type: artifact.blueprintKey, readOnly, content: editorContent, onChange: changeEditor });
 
   useEffect(() => {
     currentSnapshotRef.current = currentSnapshot;
   }, [currentSnapshot]);
+  // An export of this work takes it as it stands here.
+  useEffect(() => offerOpenWork(artifact._id, () => currentSnapshotRef.current.content), [artifact._id]);
   useEffect(() => {
     setPreviewClock(Date.now());
   }, []);
@@ -4543,12 +4414,14 @@ function ArtifactStudioEditor({
     anchor?: NonNullable<CollaborationPresence["cursor"]>["anchor"];
   } | null>(null);
   const studioSurfaceRef = useRef<HTMLDivElement>(null);
+  usePressPresence(studioSurfaceRef, { actor: localActor, artifactId: artifact._id, publish: publishInteraction, enabled: isCollaborativeArtifact });
   // Back at the reader's place when this work is shown again (a tab, the panel).
   useKeptScroll(studioSurfaceRef, instanceKey ? `${artifact._id}:${instanceKey}` : artifact._id);
   /* The last words of every right-click: what any place in any work can do. */
   const studioMenu = useStudioContextMenu(({ target, x, y, selection }) => {
     const link = target.closest("a[href]");
-    const href = link?.getAttribute("href") ?? "";
+    // Only what may be opened from a page is offered: nothing that runs.
+    const href = openableHref(link?.getAttribute("href") ?? null);
     const editor = target.closest('[contenteditable="true"], .cm-content');
     const canWriteHere = Boolean(editor) && !readOnly;
     const region = target.closest("[data-anchor-region]")?.getAttribute("data-anchor-region")
@@ -4598,7 +4471,7 @@ function ArtifactStudioEditor({
           setPaneKind("comments");
         },
       },
-      ...(!readOnly
+      ...(!readOnly && HOLDS_EMBEDS.has(artifact.blueprintKey) && studioContract.compatibilityProfile !== "strict-native"
         ? [{
             key: "insert",
             label: "Insert",
@@ -4698,7 +4571,7 @@ function ArtifactStudioEditor({
   // typing elsewhere. Cyan ink and the AI caret are the only locators.
   const handlePresencePointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!live.transport || live.state !== "synchronized") return;
+      if (!live.transport) return;
       const bounds = event.currentTarget.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return;
       const active = document.activeElement;
@@ -4744,14 +4617,17 @@ function ArtifactStudioEditor({
         });
       });
     },
-    [live.state, live.transport],
+    [live.transport],
   );
   const clearPresenceCursor = useCallback(() => {
     pendingCursorRef.current = null;
-    live.transport?.setPresence({ cursor: null, selection: null });
+    // The pointer has left; whoever is writing is still at their caret.
+    const writing = studioSurfaceRef.current?.contains(document.activeElement) && (document.activeElement as HTMLElement | null)?.isContentEditable;
+    live.transport?.setPresence({ cursor: null, ...(writing ? {} : { selection: null }) });
   }, [live.transport]);
   useEffect(() => {
-    if (!live.transport || live.state !== "synchronized") return;
+    // While it saves too: that is all the time someone is typing.
+    if (!live.transport) return;
     const onPresenceSelection = (event: Event) => {
       const root = studioSurfaceRef.current;
       if (
@@ -4931,7 +4807,8 @@ function ArtifactStudioEditor({
       return;
     }
     lastReconciledIncomingKeyRef.current = reconciliationKey;
-    const decision = switchedArtifacts || adoptedRecovery ? "accept-bootstrap" : decideRemoteStudioIncoming({
+    // A page Spectra is still writing holds nothing of its own: what comes next is always taken.
+    const decision = switchedArtifacts || adoptedRecovery || beingWritten ? "accept-bootstrap" : decideRemoteStudioIncoming({
         dirty: dirtyRef.current,
         userHasEdited: userHasEditedRef.current,
         incomingKey,
@@ -5055,6 +4932,7 @@ function ArtifactStudioEditor({
     artifact.blueprintKey,
     artifact.updatedAt,
     baseline,
+    beingWritten,
     dismissedRemoteKey,
     incomingSnapshot,
     isCollaborativeArtifact,
@@ -5138,10 +5016,11 @@ function ArtifactStudioEditor({
   const changeContentRef = useRef(changeContent);
   changeContentRef.current = changeContent;
   useShowcaseWatch(artifact._id, content);
-  useDeckReading({
+  useOfficeReading({
     artifactId: artifact._id,
+    type: artifact.blueprintKey,
     content,
-    ready: artifact.blueprintKey === "presentation" && !readOnly && live.state === "synchronized" && live.modelSnapshot.initialized,
+    ready: !readOnly && live.state === "synchronized" && live.modelSnapshot.initialized,
     leads: () => {
       const mine = live.transport?.clientId;
       return Boolean(mine) && (live.transport?.getPresenceSnapshot() ?? []).every((person) => person.actorKind === "ai" || person.clientId >= mine!);
@@ -5157,10 +5036,11 @@ function ArtifactStudioEditor({
       );
       publishContentHistory();
       if (next === null) return false;
+      embedsLeaving(next);
       changeContentRef.current(next, false);
       return true;
     },
-    [publishContentHistory],
+    [embedsLeaving, publishContentHistory],
   );
   const contentHistory = useMemo(
     () =>
@@ -5250,10 +5130,11 @@ function ArtifactStudioEditor({
       setActivePresence("metadata:title");
       setTitle(next.title);
       if (artifact.blueprintKey === "planner_task") {
-        setContent((current: unknown) => ({
-          ...record(current),
-          taskTitle: next.title,
-        }));
+        // Named from its own title line, the task already says it, with the space just typed at its end.
+        setContent((current: unknown) =>
+          String(record(current).taskTitle ?? "").trim().slice(0, 200).trim() === next.title!.trim()
+            ? current
+            : { ...record(current), taskTitle: next.title });
       }
     }
     if (next.summary !== undefined) {
@@ -5267,7 +5148,8 @@ function ArtifactStudioEditor({
   }
 
   function changeContent(next: unknown, recordHistory = true) {
-    if (readOnly) return;
+    // What is drawn while held is from before the AI's edits: a change made of it would undo them.
+    if (readOnly || heldAsBefore) return;
     if (recordHistory && SHELL_HISTORY_TYPES.has(artifact.blueprintKey)) {
       contentHistoryRef.current.record(latestContentRef.current, next);
       publishContentHistory();
@@ -6016,9 +5898,19 @@ function ArtifactStudioEditor({
     executeApplicationCommand,
     history: contentHistory,
   });
+  const embedHost = useEmbedHostOf(artifact._id, artifact.blueprintKey, !readOnly && studioContract.compatibilityProfile !== "strict-native", () => latestContentRef.current);
+  useEmbedsIntoPage({
+    artifact,
+    workType: isArtifactTypeKey(artifact.blueprintKey) ? artifact.blueprintKey : undefined,
+    compatibilityProfile: studioContract.compatibilityProfile,
+    readOnly,
+    artifacts,
+    surface: studioSurfaceRef,
+  });
   /* A task heads its own page with its title and what the school asked, so
      the header does not say them twice. */
   const headedByTask = artifact.blueprintKey === "planner_task";
+  const isVisual = isSavedVisual(artifact);
   const fileTitle = useFileTitle(artifact);
   const openTitle = openTitleOf(title, artifact.title, artifact.nativeFormat);
   const identityBlock = (
@@ -6063,6 +5955,7 @@ function ArtifactStudioEditor({
   );
 
   return (
+    <EmbedHostContext.Provider value={embedHost}>
     <OpenAnchorScope enabled={!instanceKey} root={presenceSurfaceRef}>
     <StudioNoteSlot slot={noteSlot}>
     <div
@@ -6083,6 +5976,8 @@ function ArtifactStudioEditor({
       data-studio-mode={mode}
       // Open beside the Library: a work dragged here from the Library snaps beside this one (organizer-drag.ts).
       data-snap-host={mode === "split" && !compact && !instanceKey ? artifact._id : undefined}
+      // Or, over its middle, goes into the page.
+      data-embed-host={HOLDS_EMBEDS.has(artifact.blueprintKey) && !readOnly && !compact && !instanceKey && studioContract.compatibilityProfile !== "strict-native" ? artifact._id : undefined}
       data-studio-density={studioDensity}
       data-ai-state={
         artifact.aiState === "creating" && visibleAiWorking
@@ -6141,14 +6036,6 @@ function ArtifactStudioEditor({
       <PhoneWorkbarSlot.Provider value={fillsPhone ? workbarSlot : null}>
       <PhoneContents.Provider value={fillsPhone ? phoneContents : null}>
       <StudioPaneToolProvider value={pane.toolHost}>
-      {/* Legacy coarse cursors are only for peers on the pre-v2 protocol.
-          Anyone publishing a semantic frame is rendered by InteractionLayer,
-          which is what keeps a peer from appearing twice. */}
-      <StudioLegacyCursorLayer
-        transport={live.transport}
-        currentAccountId={live.accountId}
-        currentDisplayName={live.displayName}
-      />
       {aiEffectTitles.length ? (
         <div className="sr-only" role="status" aria-live="polite">
           {aiEffectTitles.map((title) => (
@@ -6192,6 +6079,7 @@ function ArtifactStudioEditor({
               {fillsPhone ? null : <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />}
               <StudioPresenceIndicator
                 transport={live.transport}
+                artifactId={artifact._id}
                 currentAccountId={live.accountId}
                 currentDisplayName={live.displayName}
                 regions={commentRegions}
@@ -6268,9 +6156,15 @@ function ArtifactStudioEditor({
               <>
                 {/* What a card's menu offers in the Library, the artifact's own menu offers too. */}
                 {artifact.storageHome !== "device" ? <FavoriteAction workId={artifact._id} /> : null}
+                {embeddable(artifact.blueprintKey) ? (
+                  <WorkbarMenuAction onSelect={() => void spectraBus.command("reference.showElsewhere", { artifactId: artifact._id })}>
+                    <Layers className="h-4 w-4" /> Show in another artifact…
+                  </WorkbarMenuAction>
+                ) : null}
                 <WorkbarMenuAction onSelect={() => void makeCopy()}>
                   <Copy className="h-4 w-4" /> Make a copy
                 </WorkbarMenuAction>
+                {isVisual && CODE_AVAILABLE ? <TurnIntoProject artifact={artifact} /> : null}
                 {onShare && artifact.storageHome !== "device" && ASSIGNABLE(artifact.blueprintKey) ? (
                   <WorkbarMenuAction onSelect={() => setAssigning(true)}>
                     <ClipboardCheck className="h-4 w-4" /> Assign to a class
@@ -6419,10 +6313,13 @@ function ArtifactStudioEditor({
         className={`spectra-artifact-main ${mainClass}`}
         data-spectra-studio={artifact._id}
         data-spectra-editor-ready={editorReady ? "true" : "false"}
+        data-spectra-room={live.modelSnapshot.initialized || live.initializationError ? "joined" : undefined}
         data-spectra-type={artifact.blueprintKey}
         data-spectra-surface="artifact"
         data-ai-preview={visibleAiWorking || undefined}
         data-ai-opening={(openingHeld && artifact.blueprintKey === "document") || undefined}
+        onPointerDownCapture={endOpening}
+        onKeyDownCapture={endOpening}
         data-ai-effect-count={activeAiEffects.length || undefined}
         data-ai-activity={
           activeAiEffects.at(-1)?.activity ??
@@ -6436,7 +6333,7 @@ function ArtifactStudioEditor({
         {/* The presence layer is a sticky zero-height node, so it pins to the
             scroll viewport instead of scrolling away with the content. It must
             stay the first child of the scroll container. */}
-        <StudioInteractionLayer transport={live.transport} currentAccountId={live.accountId} />
+        <StudioInteractionLayer transport={live.transport} artifactId={artifact._id} currentAccountId={live.accountId} />
         <div className={`spectra-editor-layout ${editorLayoutClass}`}>
           <section className="min-w-0">
             <StudioViewportContext.Provider value={viewportContext}>
@@ -6522,24 +6419,27 @@ function ArtifactStudioEditor({
                 />
               ) : null}
               {artifact.blueprintKey === "code" ? (
-                <CodeStudio
-                  key={`${artifact._id}:code`}
-                  artifactId={artifact._id}
-                  artifacts={artifacts}
-                  title={title}
-                  content={editorContent}
-                  onChange={editorChange}
-                  aiChangedPaths={highlightPaths}
-                  readOnly={readOnly}
-                  collaborationDocument={
-                    live.modelSnapshot.initialized
-                      ? live.transport?.document
-                      : undefined
-                  }
-                  binding={bodyRoomBinding}
-                  synchronizationReady={presentation.ready}
-                  onActiveRegionChange={handleActiveRegionChange}
-                />
+                <CodeInItsPlace artifactId={artifact._id} title={title} content={editorContent} visual={isVisual}>
+                  <CodeStudio
+                    key={`${artifact._id}:code`}
+                    artifactId={artifact._id}
+                    artifacts={artifacts}
+                    title={title}
+                    content={editorContent}
+                    onChange={editorChange}
+                    aiChangedPaths={highlightPaths}
+                    readOnly={readOnly}
+                    collaborationDocument={
+                      live.modelSnapshot.initialized
+                        ? live.transport?.document
+                        : undefined
+                    }
+                    binding={bodyRoomBinding}
+                    synchronizationReady={presentation.ready}
+                    visual={isVisual}
+                    onActiveRegionChange={handleActiveRegionChange}
+                  />
+                </CodeInItsPlace>
               ) : null}
               {artifact.blueprintKey === "presentation" ? (
                 <PresentationStudio
@@ -6635,6 +6535,9 @@ function ArtifactStudioEditor({
         <InlineReferencePicker
           at={referencePicker.at}
           stackOnto={referencePicker.stackOnto}
+          initialId={referencePicker.artifactId}
+          place={referencePicker.place}
+          onDismiss={referencePicker.onDismiss}
           containerId={artifact._id}
           containerWorkType={isArtifactTypeKey(artifact.blueprintKey) ? artifact.blueprintKey : undefined}
           compatibilityProfile={studioContract.compatibilityProfile}
@@ -6849,6 +6752,7 @@ function ArtifactStudioEditor({
     </div>
     </StudioNoteSlot>
     </OpenAnchorScope>
+    </EmbedHostContext.Provider>
   );
 }
 

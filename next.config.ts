@@ -13,13 +13,8 @@ const yjsEsmAbsolute = resolve(projectRoot, "node_modules/yjs/dist/yjs.mjs");
 
 // What the checker of code artifacts opens by itself, so no import tells of it.
 const OPENED_BY_PATH = [
-  "./node_modules/typescript/lib/lib*.d.ts",
-  "./node_modules/@types/react/**/*.d.ts",
-  "./node_modules/@types/react/package.json",
-  "./node_modules/@types/react-dom/**/*.d.ts",
-  "./node_modules/@types/react-dom/package.json",
-  "./node_modules/csstype/index.d.ts",
-  "./node_modules/csstype/package.json",
+  "./node_modules/typescript/lib/typescript.js",
+  "./node_modules/typescript/package.json",
   // Python for the assistant loads Pyodide from its folder, by path.
   "./node_modules/pyodide/**",
   // Board pictures for the assistant, and figures drawn into Word files, letter in these.
@@ -27,6 +22,27 @@ const OPENED_BY_PATH = [
   "./node_modules/katex/dist/fonts/KaTeX_{Main,AMS,Math}-*.ttf",
   "./node_modules/katex/package.json",
 ];
+
+/*
+ * What a page of Spectra may hold. A visual or program somebody (or the AI)
+ * made runs in a frame of its own with no network; without frame-src it could
+ * still lead that frame to an address with words in it. The frames named here
+ * are the apps of a code project, on this computer or at the addresses the
+ * gateway gives one on another (scripts/agent-hub-apps.mjs), Google's file
+ * picker and Clerk's check that a person signs in.
+ */
+const appsAt = /^https:\/\/([a-z0-9.-]+(?::\d+)?)\/?$/.exec(process.env.SPECTRA_APPS_ORIGIN?.trim() ?? "")?.[1];
+const pagePolicy = (framedBy: "'none'" | "'self'") =>
+  [
+    `frame-ancestors ${framedBy}`,
+    [
+      `frame-src 'self' blob: http://localhost:* http://127.0.0.1:* ${appsAt ? `https://*.${appsAt}` : process.env.NODE_ENV === "production" ? "" : "http://*.localhost:*"}`,
+      "https://docs.google.com https://drive.google.com https://content.googleapis.com https://accounts.google.com",
+      "https://challenges.cloudflare.com https://*.clerk.accounts.dev",
+    ].join(" "),
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join("; ");
 
 const nextConfig: NextConfig = {
   // Local instances have different Convex URLs and must never share generated
@@ -44,6 +60,9 @@ const nextConfig: NextConfig = {
     // the old globals.css, and the site went out without its sign-in styles.
     turbopackFileSystemCacheForBuild: false,
   },
+  // A build checks the types of what it ships. With the tests too, the check ran
+  // out of memory; `tsc --noEmit` still reads them all.
+  ...(process.env.NODE_ENV === "production" ? { typescript: { tsconfigPath: "tsconfig.build.json" } } : {}),
   // Browser evidence is taken against the development server, but framework
   // diagnostics are not part of Spectra's product chrome.
   devIndicators: false,
@@ -102,13 +121,14 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: pagePolicy("'none'") },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=()" },
         ],
       },
       // The Home beside the sign-in form is a page of its own, shown in it (src/components/auth/auth-home.tsx).
-      { source: "/landing/home", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      { source: "/landing/home", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }, { key: "Content-Security-Policy", value: pagePolicy("'self'") }] },
     ];
   },
 };

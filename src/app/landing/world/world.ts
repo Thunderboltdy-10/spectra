@@ -628,12 +628,6 @@ export class StoryWorld {
         return { account: { name: "Henry", accountId: "henry" }, membership: { role: "student", schoolName: "Your school" } };
       case "/api/spectra/brief":
         return { ok: true };
-      case "/api/spectra/runtime/build": {
-        // The story's simulations are one self-contained page; they run as written.
-        const files = (body?.files ?? []) as Array<{ source?: string }>;
-        const bytes = files.reduce((sum, file) => sum + (file.source?.length ?? 0), 0);
-        return { build: { files, sourceBytes: bytes, outputBytes: bytes } };
-      }
       case "/api/spectra/runtime/publish":
         // Nothing in the story has been published; the simulation runs from its source.
         return method === "GET" ? { ok: true, build: null, sourceMatchesCurrent: false } : json(400, { error: "Publishing is not part of the story." });

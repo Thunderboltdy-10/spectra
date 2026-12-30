@@ -1,4 +1,4 @@
-import { embedShowProperties, parseEmbedShow } from "./embed-show";
+import { embedShowProperties, embedSizeProperties, parseEmbedShow, parseEmbedSize } from "./embed-show";
 import { COMMAND_CATALOG, catalogCommand, type CatalogCommand } from "../../../commands/ai-reach";
 import { foldForSearch } from "../../../../../../shared/semantic-chunks";
 import { ToolInputError, type AnyHarnessTool, type HarnessTool, type ToolEffect } from "../types";
@@ -23,6 +23,8 @@ const SYNC_PATCH_KEYS = {
   cloudContent: ["full", "metadata-only", "none"],
   timing: ["continuous", "on-save-open", "manual"],
 } as const;
+
+const CALENDAR_COLOURS = ["blue", "green", "violet", "orange", "red", "yellow"] as const;
 
 function ids(raw: Record<string, unknown>, key: string) {
   const value = raw[key];
@@ -79,10 +81,10 @@ export function runOnlyTools(session: HarnessSession): AnyHarnessTool[] {
     }),
     commandTool(session, {
       name: "insert_reference",
-      description: "Embed one artifact, live, (targetWorkId) inside another (hostWorkId), with an optional label. In a document place it beside the words it belongs to: after a heading puts it at the end of that section, after a few words of a passage puts it right below that paragraph, before a heading or passage puts it just above, at start opens the document. With none it goes at the end. One artifact can be embedded in several places, each showing its own part of it (sections): one page of a notebook here, another slide there.",
+      description: "Embed one artifact, live, (targetWorkId) inside another (hostWorkId), with an optional label. In a document place it beside the words it belongs to: after a heading puts it at the end of that section, after a few words of a passage puts it right below that paragraph, before a heading or passage puts it just above, at start opens the document. With none it goes at the end. On slides, slide says which one (its number, title or id; the last when left out), and x and y where on it (1000 wide); left out, it takes a free spot. On a board x and y place it. In a quiz or a flashcard deck, item says which question or card (its number) and field which of its words: a question's prompt or explanation, a card's front, back or explanation; in a task it goes in the description; after, before and at place it inside those words. A spreadsheet can show one graph or some cells, so data stands there as a graph or a table that follows the numbers. One artifact can be embedded in several places, each showing its own part of it (sections): one page of a notebook here, another slide there.",
       parameters: {
         type: "object",
-        properties: { hostWorkId: { type: "string" }, targetWorkId: { type: "string" }, label: { type: "string" }, after: { type: "string", description: "A document heading (end of its section) or a few words quoted from a paragraph (right below it)." }, before: { type: "string", description: "A document heading or a few quoted words; it goes just above." }, at: { type: "string", enum: ["start", "end"] }, ...embedShowProperties },
+        properties: { hostWorkId: { type: "string" }, targetWorkId: { type: "string" }, label: { type: "string", description: "Only words the user gave for it. Everyone who opens the host reads them, also people who can't open the embedded artifact, so never its title by yourself." }, after: { type: "string", description: "A document heading (end of its section) or a few words quoted from a paragraph (right below it)." }, before: { type: "string", description: "A document heading or a few quoted words; it goes just above." }, at: { type: "string", enum: ["start", "end"] }, item: { type: "string", description: "Which question of a quiz or card of a deck: its number (\"3\"), id or words." }, field: { type: "string", enum: ["prompt", "front", "back", "explanation", "description"] }, slide: { type: "string", description: "Which slide of a presentation: its number (\"3\"), title or id." }, x: { type: "number" }, y: { type: "number" }, ...embedSizeProperties, ...embedShowProperties },
         required: ["hostWorkId", "targetWorkId"],
         additionalProperties: false,
       },
@@ -95,9 +97,67 @@ export function runOnlyTools(session: HarnessSession): AnyHarnessTool[] {
         const before = optionalString(raw, "before", 200);
         const at = raw.at === "start" || raw.at === "end" ? raw.at : undefined;
         if (after && before) throw new ToolInputError("Give after or before, not both.");
-        return { hostWorkId: requireString(raw, "hostWorkId", 200), targetWorkId: requireString(raw, "targetWorkId", 200), ...(label ? { label } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}), ...(at ? { at } : {}), ...parseEmbedShow(raw) };
+        const slide = typeof raw.slide === "number" ? String(raw.slide) : optionalString(raw, "slide", 200);
+        const item = typeof raw.item === "number" ? String(raw.item) : optionalString(raw, "item", 200);
+        const field = raw.field === undefined ? undefined : oneOf(raw, "field", ["prompt", "front", "back", "explanation", "description"] as const);
+        const point = (name: "x" | "y") => (typeof raw[name] === "number" && Number.isFinite(raw[name]) ? { [name]: Math.round(raw[name] as number) } : {});
+        const spot = { ...point("x"), ...point("y") };
+        if (Object.keys(spot).length === 1) throw new ToolInputError("Give both x and y, or neither.");
+        return { hostWorkId: requireString(raw, "hostWorkId", 200), targetWorkId: requireString(raw, "targetWorkId", 200), ...(label ? { label } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}), ...(at ? { at } : {}), ...(item ? { item } : {}), ...(field ? { field } : {}), ...(slide ? { slide } : {}), ...spot, ...parseEmbedSize(raw), ...parseEmbedShow(raw) };
       },
       command: (args) => ({ command: "insert_reference", args }),
+    }),
+    commandTool(session, {
+      name: "show_calendars",
+      description:
+        "Choose which of the user's outside calendars and task lists show in their Calendar: calendar (its name) with show yes, no or only (only that one), or show all alone; colour (blue, green, violet, orange, red or yellow) changes how one looks. Nothing changes in the calendar itself.",
+      parameters: {
+        type: "object",
+        properties: { calendar: { type: "string" }, show: { type: "string", enum: ["yes", "no", "only", "all"] }, colour: { type: "string", enum: [...CALENDAR_COLOURS] } },
+        additionalProperties: false,
+      },
+      effect: "write",
+      label: () => "Choosing which calendars show",
+      doneLabel: () => "Chose which calendars show",
+      parse: (raw) => {
+        const calendar = optionalString(raw, "calendar", 200)?.trim();
+        const show = raw.show === undefined ? undefined : oneOf(raw, "show", ["yes", "no", "only", "all"] as const);
+        const colour = raw.colour === undefined ? undefined : oneOf(raw, "colour", CALENDAR_COLOURS);
+        if (!calendar && (show !== "all" || colour)) throw new ToolInputError("calendar is the name of the one to change. Only show all goes without it.");
+        if (!show && !colour) throw new ToolInputError("Give show or colour.");
+        return { ...(calendar ? { calendar } : {}), ...(show ? { show } : {}), ...(colour ? { colour } : {}) };
+      },
+      command: (args) => ({ command: "show_calendars", args }),
+    }),
+    commandTool(session, {
+      name: "sync_linked_artifact",
+      description: "Sync an artifact with the Notion page or the Google or Microsoft file it is linked to, now: artifactId. Linked artifacts sync by themselves; this is for when the user says one isn't up to date.",
+      parameters: { type: "object", properties: { artifactId: { type: "string" } }, required: ["artifactId"], additionalProperties: false },
+      effect: "write",
+      label: () => "Asking for a sync",
+      doneLabel: () => "Asked for a sync",
+      parse: (raw) => ({ artifactId: requireString(raw, "artifactId", 200) }),
+      command: (args) => ({ command: "sync_linked_artifact", args }),
+    }),
+    commandTool(session, {
+      name: "read_shared_with_me",
+      description: "What others shared with the user or sent them a copy of, newest first: who from, whether it was opened, sentCopyId for a copy, artifactId for something shared or a copy already kept.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      effect: "read",
+      label: () => "Looking at what was shared with you",
+      doneLabel: () => "Looked at what was shared with you",
+      parse: () => ({}),
+      command: (args) => ({ command: "read_shared_with_me", args }),
+    }),
+    commandTool(session, {
+      name: "answer_sent_copy",
+      description: "A copy somebody sent the user (sentCopyId from read_shared_with_me): action keep makes it theirs, in their Library, to read and edit; remove takes it out of Shared with me. The sender and everyone else keep theirs. Only when the user asks.",
+      parameters: { type: "object", properties: { action: { type: "string", enum: ["keep", "remove"] }, sentCopyId: { type: "string" } }, required: ["action", "sentCopyId"], additionalProperties: false },
+      effect: "write",
+      label: (args: { action: string }) => (args.action === "keep" ? "Keeping a copy sent to you" : "Taking a copy out of Shared with me"),
+      doneLabel: (args: { action: string }) => (args.action === "keep" ? "Kept a copy sent to you" : "Took a copy out of Shared with me"),
+      parse: (raw) => ({ action: oneOf(raw, "action", ["keep", "remove"] as const), sentCopyId: requireString(raw, "sentCopyId", 200) }),
+      command: (args) => ({ command: "answer_sent_copy", args }),
     }),
     ...workTools(session),
   ] as unknown as AnyHarnessTool[];

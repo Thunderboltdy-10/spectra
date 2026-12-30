@@ -48,6 +48,17 @@ export function useCalendarLayers() {
   };
 }
 
+/** An all-day event is kept from UTC midnight to UTC midnight; on the page it is that same day where the person is. */
+function dayHere(at: number) {
+  const day = new Date(at);
+  return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()).getTime();
+}
+/** And back, for the calendar it lives in. */
+export function dayThere(at: number) {
+  const day = new Date(at);
+  return Date.UTC(day.getFullYear(), day.getMonth(), day.getDate());
+}
+
 function asEvent(row: OutsideItemWire): OutsideEvent | null {
   if (row.startAt === undefined) return null;
   return {
@@ -124,8 +135,8 @@ export function useOutsideItems(from: number, to: number, layers: readonly Calen
         kind: "personal_event",
         title: occurrence.title || "Busy",
         notes: undefined,
-        startAt: occurrence.startAt,
-        endAt: occurrence.allDay ? occurrence.endAt : Math.max(occurrence.endAt, occurrence.startAt),
+        startAt: occurrence.allDay ? dayHere(occurrence.startAt) : occurrence.startAt,
+        endAt: occurrence.allDay ? dayHere(occurrence.endAt) : Math.max(occurrence.endAt, occurrence.startAt),
         allDay: occurrence.allDay,
         timezone: occurrence.timezone ?? "UTC",
         timePrecision: occurrence.allDay ? "date_only" : "exact",
@@ -142,6 +153,10 @@ export function useOutsideItems(from: number, to: number, layers: readonly Calen
           accountName: layer.connection?.nickname ?? (layer.school ? "School" : layer.host),
           webUrl: kept.row?.webUrl,
           description: occurrence.description,
+          ...(kept.row?.guests ? { guests: true } : {}),
+          ...(layer.writable && layer.connection && !kept.row?.guests
+            ? { event: { providerId: occurrence.providerId, date: occurrence.startAt, repeats: Boolean(occurrence.rule || occurrence.seriesId || kept.row?.masterId) } }
+            : {}),
           also: others.map((member) => ({ layerName: member.layer.name, ink: layerInk(member.layer.colour) })),
           linkKey: `outside:${layer.id}:${occurrence.icalUid ?? occurrence.providerId}:${occurrence.startAt}`,
         },

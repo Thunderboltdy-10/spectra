@@ -42,6 +42,12 @@ These commands fail if required corpus inputs are missing. Restore the local
 `fixtures/office/` directory before running them. They do not download or replace
 Office-authored fixtures with synthetic files.
 
+## Who may do what
+
+`scripts/access-decisions.test.mjs` lists every public Convex function and every Next route and fails when one never
+reaches a check of the person, a signature or a key. One that is open on purpose goes in `OPEN_FUNCTIONS` or
+`OPEN_ROUTES` in `scripts/access-decisions.mjs` with its reason. It shows that a check is reached, not that it is the right one.
+
 ## Collaboration gateway
 
 The supported gateway is Hocuspocus/Yjs, hosted on Fly.io in production. Run

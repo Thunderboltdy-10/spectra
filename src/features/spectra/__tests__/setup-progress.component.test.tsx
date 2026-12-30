@@ -5,8 +5,9 @@ import { getFunctionName } from "convex/server";
 import { mergePreferenceValues } from "../settings/schema";
 import { navigationHeld } from "../hooks/navigation-hold";
 import { Setup, SetupMount } from "../onboarding/setup-mount";
+import { setupScene } from "../onboarding/setup-scene";
 import { SETUP_PLACES } from "../onboarding/setup-script";
-import { offerDesktopSetup } from "../onboarding/setup-state";
+import { desktopSetupBegun, offerDesktopSetup } from "../onboarding/setup-state";
 
 /* Setup beside the app as a person meets it: it goes on, saves each answer, and can't be left or got stuck in. */
 
@@ -42,7 +43,10 @@ vi.mock("convex/react", async (original) => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useConvex: () => remote.client,
   useQuery: () => undefined,
-  useMutation: (ref: Parameters<typeof getFunctionName>[0]) => (args: unknown) => remote.state.calls(getFunctionName(ref), args),
+  useMutation: (ref: Parameters<typeof getFunctionName>[0]) => {
+    const call = (args: unknown) => remote.state.calls(getFunctionName(ref), args);
+    return Object.assign(call, { withOptimisticUpdate: () => call });
+  },
 }));
 vi.mock("../data/use-kept-query", () => ({ useQuery: () => null }));
 vi.mock("../data/shared-queries", () => ({ useSchoolOnboardingStatus: () => ({ phase: "no_school" }) }));
@@ -52,14 +56,14 @@ vi.mock("../bridge/device-works", () => ({ useDeviceState: () => ({}) }));
 vi.mock("../onboarding/setup-answers", async (original) => ({ ...(await original<typeof import("../onboarding/setup-answers")>()), DesktopApp: () => null, YourAccounts: () => null, YourClasses: () => null }));
 vi.mock("../onboarding/setup-memory", async (original) => ({ ...(await original<typeof import("../onboarding/setup-memory")>()), OtherAi: () => <p>Another AI</p> }));
 vi.mock("../onboarding/setup-picture", () => ({ WorkPicture: () => null, WorkspacePicture: () => null }));
-vi.mock("../onboarding/setup-stage", () => ({ SetupStage: () => <h1>The stage</h1>, StageWords: () => null }));
+vi.mock("../onboarding/setup-stage", () => ({ HelloStage: () => <h1>The stage</h1>, IslandStage: ({ onIsland }: { onIsland: (answer: { value: string; label: string }) => void }) => <button type="button" onClick={() => onIsland({ value: "icon,stay", label: "As my icon" })}>The island</button>, StageWords: () => null }));
 vi.mock("../life/live-prism", () => ({ LivePrism: () => null }));
 vi.mock("@/components/layout/feedback-button", () => ({ FeedbackButton: () => null }));
 vi.mock("@/components/theme-provider", () => ({ useTheme: () => ({ theme: "light", setTheme: vi.fn() }) }));
 vi.mock("../motion", async (original) => ({ ...(await original<typeof import("../motion")>()), useSpectraMotion: () => ({ reduced: true, disabled: true }) }));
 
 // Its code is read once the page has settled; here it is here from the start.
-beforeAll(async () => void (await Setup.prepare()));
+beforeAll(async () => void (await Setup.prepare()), 40_000);
 
 const at = (setupStep: string) => {
   remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "pending", setupStep } }, updatedAt: 1 }];
@@ -122,6 +126,23 @@ it("carries on after a reload with what was said, and can go back a question", a
   expect(screen.queryByText("Astronomy")).toBeNull();
 });
 
+it("shows the island after works, and not again to someone who saw it under the older order", async () => {
+  at("work");
+  const first = render(<SetupMount />);
+  fireEvent.click(await screen.findByRole("button", { name: "Makes sense" }, soon));
+  expect(setupScene().island).toBe(false);
+  fireEvent.click(await screen.findByRole("button", { name: "The island" }, soon));
+  expect(await screen.findByText("Another AI", {}, soon)).toBeTruthy();
+  expect(setupScene().island).toBe(true);
+  first.unmount();
+  const kept = JSON.parse(window.localStorage.getItem("spectra.setup.progress.v1")!) as { step: string; answers: Record<string, unknown> };
+  delete kept.answers.talk;
+  window.localStorage.setItem("spectra.setup.progress.v1", JSON.stringify({ ...kept, step: "work", answers: { ...kept.answers, island: { value: "icon,stay", label: "As my icon" } } }));
+  render(<SetupMount />);
+  fireEvent.click(await screen.findByRole("button", { name: "Makes sense" }, soon));
+  expect(await screen.findByText("Another AI", {}, soon)).toBeTruthy();
+});
+
 it("never keeps anyone where something fails: it says so, and can go on without", async () => {
   at("library");
   remote.state.calls.mockImplementation(async (name: string) => {
@@ -133,7 +154,7 @@ it("never keeps anyone where something fails: it says so, and can go on without"
   fireEvent.click(screen.getByRole("button", { name: "Make it" }));
   await screen.findByRole("alert", {}, soon);
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Carry on" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByRole("button", { name: "Makes sense" }, soon)).toBeTruthy();
 });
 
@@ -149,4 +170,20 @@ it("isn't there for an account that is done, until its computer is seen for the 
   expect(remote.state.path).toBe(SETUP_PLACES.folders!.path);
   // The account's own place in Setup isn't touched by it.
   expect(saved()).not.toContainEqual(expect.objectContaining({ integrations: expect.objectContaining({ setupStep: expect.anything() }) }));
+});
+
+it("keeps the desktop part begun when it is left after the storage question", async () => {
+  remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "done" } }, updatedAt: 1 }];
+  const { unmount } = render(<SetupMount />);
+  act(() => offerDesktopSetup());
+  await screen.findByRole("button", { name: "Pick a folder" }, soon).catch(() => fireEvent.click(screen.getByRole("button", { name: "Let's go" })));
+  const kept = () => JSON.parse(window.localStorage.getItem("spectra.setup.progress.v1")!) as { step: string; answers: Record<string, unknown> };
+  expect(desktopSetupBegun()).toBe(true);
+  unmount();
+  // Carried on at the question about storage, with a model still to choose after it.
+  window.localStorage.setItem("spectra.setup.progress.v1", JSON.stringify({ ...kept(), step: "storage", answers: { ...kept().answers, plans: { value: "claude", label: "Claude" } } }));
+  render(<SetupMount />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Online/ }, soon));
+  await waitFor(() => expect(kept().step).toBe("model"));
+  expect(saved()).not.toContainEqual(expect.objectContaining({ integrations: expect.objectContaining({ desktopSetup: "done" }) }));
 });

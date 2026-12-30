@@ -10,11 +10,12 @@ import type { ModelOperation } from "../src/features/spectra/operations/schema";
 import { normalizeCalendarTimeInput } from "../shared/calendar-time";
 import { aiRefreshRequest } from "../shared/school-sync";
 import { replyEmbedRegion } from "../shared/artifact-embed";
-import { withEmbedShown, type EmbedShow } from "../shared/embed-sections";
-import { applicationCommandCategory, LOCAL_FILE_COMMANDS } from "../shared/ai-application-approval";
+import { embedSize, withEmbedShown, type EmbedShow } from "../shared/embed-sections";
+import { applicationCommandCategory, LOCAL_FILE_COMMANDS, SCHEDULE_COMMANDS, SCHEDULE_REFUSED } from "../shared/ai-application-approval";
 import { vUiObservationFence } from "./spectraUiObservationSchema";
 import { assertUiObservationFence } from "./spectraUiObservation";
 import { undoStateFor } from "./spectraRunUndo";
+import { createDraft, rewriteDraft } from "./mail";
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row => value && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
@@ -27,6 +28,12 @@ const emailPeople = (value: unknown) => Array.isArray(value)
   })
   : [];
 
+const emailFields = (args: Row) => ({
+  to: emailPeople(args.to), cc: emailPeople(args.cc), bcc: emailPeople(args.bcc),
+  subject: String(args.subject ?? ""), bodyHtml: String(args.bodyHtml ?? ""),
+  attachments: Array.isArray(args.attachments) ? args.attachments.map((entry: Row) => ({ workId: String(entry.workId), title: String(entry.title ?? "") })) : [],
+});
+
 function semanticInput(input: Row) {
   const args = { ...row(input.args) };
   delete args.localFileCount;
@@ -36,7 +43,9 @@ function semanticInput(input: Row) {
 }
 
 /** Which of a work's parts an embed shows, as asked: named parts win over a way of showing all. */
-function shownOf(args: Row): { show: EmbedShow; sections?: string[] } | undefined {
+function shownOf(args: Row): { show: EmbedShow; sections?: string[]; chart?: string; range?: string } | undefined {
+  if (typeof args.graph === "string") return { show: "one", chart: args.graph };
+  if (typeof args.cells === "string") return { show: "one", range: args.cells };
   const sections = strings(args.sections);
   if (sections.length) return { show: "section", sections };
   return args.show === "one" || args.show === "all" ? { show: args.show } : undefined;
@@ -72,11 +81,11 @@ function workChange(args: Row, operationId: string, threadId?: string) {
     } };
     case "delete": return { name: "workUnits:remove", args: { workUnitId } };
     case "finish":
-    case "reopen": return { name: "workUnits:update", args: { workUnitId, edits: [{ kind: "set_status", status: args.action === "finish" ? "completed" : "active" }] } };
+    case "reopen": return { name: "workUnits:update", args: { workUnitId, byAi: true, edits: [{ kind: "set_status", status: args.action === "finish" ? "completed" : "active" }] } };
     case "update": {
       const next = row(args.next);
       const decision = row(args.decision);
-      return { name: "workUnits:update", args: { workUnitId, edits: [
+      return { name: "workUnits:update", args: { workUnitId, byAi: true, edits: [
         ...(typeof args.title === "string" ? [{ kind: "set_title", text: args.title }] : []),
         ...(typeof args.goal === "string" ? [{ kind: "set_goal", text: args.goal }] : []),
         ...(typeof args.message === "string" ? [{ kind: "set_card_message", text: args.message }] : []),
@@ -147,7 +156,11 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
     case "manage_embed": {
       const embedId = String(args.embedId ?? "");
       switch (args.action) {
-        case "resize": return { name: "artifactEmbeds:update", args: { embedId, mode: args.mode === "expanded" ? "expanded" : "compact" } };
+        case "resize": return { name: "artifactEmbeds:update", args: {
+          embedId,
+          ...(args.mode === "expanded" || args.mode === "compact" ? { mode: args.mode } : {}),
+          ...(args.width || args.height ? { size: embedSize(args) } : {}),
+        } };
         case "show": return { name: "artifactEmbeds:update", args: { embedId, shown: shownOf(args) ?? { show: "one" } } };
         case "follow_live": return { name: "artifactEmbeds:update", args: { embedId, versionPolicy: "live" } };
         case "pin": return { name: "artifactEmbeds:update", args: { embedId, versionPolicy: "pinned", pinnedVersionId: String(args.versionId ?? "") } };
@@ -168,7 +181,9 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
         interaction: "interact",
         versionPolicy: "live",
         contextPolicy: "summary",
-        ...(shownOf(args) ? { displayPreferences: withEmbedShown({}, shownOf(args)!) } : {}),
+        ...(shownOf(args) || typeof args.textAt === "number"
+          ? { displayPreferences: { ...(shownOf(args) ? withEmbedShown({}, shownOf(args)!) : {}), ...(typeof args.textAt === "number" ? { textAt: args.textAt } : {}) } }
+          : {}),
       } };
     case "change_spectra_settings": return { name: "accountPreferences:writeLayer", args: { scope: "account", scopeKey: "account", values: normalizeAiPreferencePatch(args.patch) } };
     case "organize_library": {
@@ -176,7 +191,7 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
         case "create_folder": return { name: "orgTree:createFolder", args: { name: String(args.name ?? "").trim(), ...(destination ? { parentId: destination } : {}) } };
         case "create_workspace": return { name: "spectraWorkspaces:create", args: { title: String(args.name ?? "").trim(), ...(destination ? { parentNodeId: destination } : {}) } };
         case "rename": return { name: "orgTree:rename", args: { nodeId: targetIds[0], name: String(args.name ?? "") } };
-        case "move": return { name: "orgTree:move", args: { nodeIds: targetIds, ...(destination ? { parentId: destination } : {}) } };
+        case "move": return { name: "orgTree:move", args: { nodeIds: targetIds, ...(destination ? { parentId: destination } : {}), byAi: true } };
         case "link": return { name: "orgTree:createReference", args: { targetNodeId: targetIds[0], ...(destination ? { parentId: destination } : {}) } };
       }
       break;
@@ -309,22 +324,59 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
       const time = normalizeCalendarTimeInput(args);
       return { name: "calendar:resizeWorkBlock", args: { itemId: args.itemId, endAt: time.endAt, expectedRevision: args.expectedRevision } };
     }
-    case "complete_calendar_block": return { name: "calendar:completeWorkBlock", args: { itemId: args.itemId, expectedRevision: args.expectedRevision } };
+    case "complete_calendar_block": return { name: "aiCalendar:markDone", args: { itemId: args.itemId, done: args.done !== false } };
+    case "edit_calendar_item": return { name: "aiCalendar:edit", args: {
+      itemId: args.itemId, ...(typeof args.title === "string" ? { title: args.title } : {}), ...(typeof args.notes === "string" ? { notes: args.notes } : {}), ...(Array.isArray(args.link) ? { link: strings(args.link) } : {}),
+    } };
+    case "plan_calendar_item": return { name: "aiCalendar:makePlan", args: { itemId: args.itemId } };
+    case "show_calendars": return { name: "aiCalendar:showCalendars", args: {
+      ...(typeof args.calendar === "string" ? { calendar: args.calendar } : {}), ...(args.show ? { show: args.show } : {}), ...(args.colour ? { colour: args.colour } : {}),
+    } };
+    case "sync_linked_artifact": return { name: "cloudConnections:syncNow", args: { workId: args.artifactId } };
+    case "answer_sent_copy": return { name: args.action === "keep" ? "sentCopies:keep" : "sentCopies:removeFromShared", args: { sentCopyId: args.sentCopyId } };
     case "draft_email":
     case "send_email": {
-      const fields = {
-        to: emailPeople(args.to), cc: emailPeople(args.cc), bcc: emailPeople(args.bcc),
-        subject: String(args.subject ?? ""), bodyHtml: String(args.bodyHtml ?? ""),
-        attachments: Array.isArray(args.attachments) ? args.attachments.map((entry: Row) => ({ workId: String(entry.workId), title: String(entry.title ?? "") })) : [],
-      };
+      const fields = emailFields(args);
       return command === "send_email"
         ? { name: "mail:sendNew", args: { ...fields, ...(typeof args.sendAt === "number" ? { sendAt: args.sendAt } : {}) } }
         : { name: "mail:createEmail", args: { ...fields, origin: "ai" } };
+    }
+    case "manage_schedule": {
+      const scheduleId = String(args.id ?? "");
+      const given = { ...(typeof args.words === "string" ? { words: args.words } : {}), ...(args.when ? { when: args.when } : {}), ...(typeof args.name === "string" ? { name: args.name } : {}) };
+      if (args.action === "make") return { name: "schedules:make", args: { ...given, timeZone: args.timezone ?? "UTC", key: `ai:${operationId}` } };
+      if (args.action === "delete") return { name: "schedules:remove", args: { scheduleId } };
+      if (args.action === "run") return { name: "schedules:runNow", args: { scheduleId } };
+      return { name: "schedules:change", args: { scheduleId, ...(args.action === "change" ? given : { paused: args.action === "pause" }) } };
     }
     case "remove_calendar_event": return { name: "calendar:removePersonalItem", args: { itemId: args.itemId, ...(args.andFollowing === true ? { andFollowing: true } : {}) } };
   }
   throw new Error("AI_APPLICATION_WRITE_NOT_REGISTERED");
 }
+
+/**
+ * An email the AI wants to send is a draft in Mail while it waits for the
+ * person's Send, and stays one when they don't press it. One written again in
+ * the same run takes the place of the one before.
+ */
+export const holdEmail = mutation({
+  args: { runId: v.id("spectraAiRuns"), executionId: v.string(), operationId: v.id("spectraOperations") },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    const [run, operation] = await Promise.all([ctx.db.get(args.runId), ctx.db.get(args.operationId)]);
+    if (!actor || !run || run.ownerAccountId !== actor._id || run.executionId !== args.executionId || operation?.runId !== run._id || operation.executionId !== args.executionId)
+      throw new Error("AI_APPLICATION_OPERATION_NOT_OWNED");
+    if (operation.type !== "app.command" || row(operation.input).command !== "send_email" || operation.status !== "proposed" || row(operation.output).heldDraftId) return;
+    const fields = emailFields(row(row(operation.input).args)) as Parameters<typeof createDraft>[2];
+    const before = (await ctx.db.query("spectraOperations").withIndex("by_run", (q) => q.eq("runId", run._id)).order("desc").take(50))
+      .find((each) => each._id !== operation._id && each.status === "cancelled" && row(each.output).heldDraftId);
+    const beforeId = before ? ctx.db.normalizeId("emailEnvelopes", String(row(before.output).heldDraftId)) : null;
+    const draft = beforeId ? await ctx.db.get(beforeId) : null;
+    const again = draft?.accountId === actor._id && (await rewriteDraft(ctx, draft, fields));
+    const heldDraftId = again ? draft._id : await createDraft(ctx, actor._id, { ...fields, origin: "ai" });
+    await ctx.db.patch(operation._id, { output: { ...row(operation.output), heldDraftId } });
+  },
+});
 
 export const execute = mutation({
   args: { runId: v.id("spectraAiRuns"), executionId: v.string(), operationId: v.id("spectraOperations"), expectedCommand: v.string(), expectedArgs: v.any(), uiObservation: v.optional(vUiObservationFence), derived: v.optional(v.object({ publicLinkTokenHash: v.string() })) },
@@ -367,6 +419,8 @@ export const execute = mutation({
     }
     if (run.status !== "running" || operation.status !== "executing")
       throw new Error("AI_APPLICATION_OPERATION_NOT_ACTIVE");
+    // A schedule runs with nobody there: whatever was asked, read or approved, it does no more than this.
+    if (run.threadId && (await ctx.db.get(run.threadId))?.scheduleRunId && !SCHEDULE_COMMANDS.has(String(input.command))) throw new Error(SCHEDULE_REFUSED);
     // The AI never changes its own permissions, whatever the approval says.
     if (input.command === "change_spectra_settings" && patchTouchesAiPermissions(row(input.args).patch))
       throw new Error("AI_PERMISSION_SELF_GRANT: Spectra cannot change its own permissions. Only you can, in Settings.");
@@ -390,6 +444,9 @@ export const execute = mutation({
     await assertUiObservationFence(operation, args.uiObservation, Date.now());
     const snapshot = row(run.contextSnapshot);
     const spec = mutationFor(String(input.command), row(input.args), String(run._id), args.executionId, String(operation._id), typeof snapshot.scopeNodeId === "string" ? snapshot.scopeNodeId : undefined, args.derived, run.threadId ? String(run.threadId) : undefined);
+    // The draft that waited is the one that goes.
+    const heldDraftId = row(operation.output).heldDraftId;
+    if (spec.name === "mail:sendNew" && typeof heldDraftId === "string") Object.assign(spec.args, { draft: heldDraftId });
     // MutationCtx.runMutation executes inside this transaction. Its permission
     // checks, the effect, this run/operation read set and receipt commit together.
     // A concurrent Stop/steer conflicts with these reads and retries the guard.

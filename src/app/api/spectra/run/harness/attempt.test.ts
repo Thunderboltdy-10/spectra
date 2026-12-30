@@ -49,11 +49,13 @@ vi.mock("@/features/spectra/ai/harness/model", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/features/spectra/ai/harness/model")>();
   return {
     ...original,
-    createOpenRouterCaller: () => async () => {
+    createOpenRouterCaller: () => async (input: { onText?: (delta: string) => void }) => {
       modelCalls.push(1);
       recordProviderUsage({ prompt_tokens: 100, completion_tokens: 10 }, { model: "m" });
       onModelCall();
-      return replies.shift() ?? { text: "Hi", toolCalls: [] };
+      const reply = replies.shift();
+      if (reply) input.onText?.(reply.text);
+      return reply ?? { text: "Hi", toolCalls: [] };
     },
     callSpectraModel: async (request: { title: string }) => {
       smallCalls.push(request.title);
@@ -188,6 +190,34 @@ describe("the notes after a reply", () => {
     smallCalls.length = 0;
     await runHarnessAttempt({ ...said, origin: "schedule" }, () => undefined);
     expect(smallCalls).not.toContain("Spectra memory");
+  });
+});
+
+describe("a schedule's run", () => {
+  it("says how it ended to its schedule, asks nobody, and is handed to no agent", async () => {
+    const { runHarnessAttempt } = await import("./attempt");
+    await runHarnessAttempt({ ...params, mode: "start", scheduled: true, origin: "schedule" }, () => undefined);
+    const names = calls.map((call) => call.name);
+    // After the reply is saved, because that is what is kept.
+    expect(names.indexOf("schedules:report")).toBeGreaterThan(names.indexOf("spectraThreads:appendMessage"));
+    expect(calls.find((call) => call.name === "schedules:report")?.args).toMatchObject({ threadId: "thread-1" });
+    expect(names.some((name) => name.startsWith("agents:"))).toBe(false);
+    calls.length = 0;
+    await runHarnessAttempt({ ...params, mode: "start", scheduled: true }, () => undefined);
+    expect(calls.some((call) => call.name.startsWith("schedules:"))).toBe(false);
+  });
+
+  it("answers with what it closed with, not with what it said on the way", async () => {
+    const { runHarnessAttempt } = await import("./attempt");
+    const onTheWay = () => [{ text: "I'm checking your calendar.", toolCalls: [{ id: "c1", name: "no_such_tool", arguments: "{}" }] }, { text: "Two things are due.", toolCalls: [] }];
+    const saved = () => calls.find((call) => call.name === "spectraThreads:appendMessage" && call.args.role === "assistant")?.args.content;
+    replies = onTheWay();
+    await runHarnessAttempt({ ...params, mode: "start", scheduled: true, origin: "schedule" }, () => undefined);
+    expect(saved()).toBe("Two things are due.");
+    calls.length = 0;
+    replies = onTheWay();
+    await runHarnessAttempt({ ...params, mode: "start" }, () => undefined);
+    expect(saved()).toBe("I'm checking your calendar.\n\nTwo things are due.");
   });
 });
 

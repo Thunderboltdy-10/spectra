@@ -194,6 +194,7 @@ export async function answerOnBench(
       messages: prepared.messages,
       signal: options.signal,
       title: "Spectra agent bench",
+      job: "answer",
       ...(prepared.runtime ? { runtime: prepared.runtime } : {}),
       onText: (delta) => {
         streamed += delta;

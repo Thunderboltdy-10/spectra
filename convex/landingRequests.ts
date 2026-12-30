@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./functions";
 import { getAuthenticatedActor, getAuthenticatedIdentity, isPlatformOperatorEmail, resolveActorContext } from "./identityShared";
 import { writeAuditEvent } from "./auditShared";
+import { landingKey } from "../shared/landing-key";
 import type { QueryCtx } from "./_generated/server";
 
 /**
@@ -30,11 +31,11 @@ function sameKey(given: string, expected: string) {
   return difference === 0;
 }
 
-function requireSite(key: string) {
-  const expected = process.env.SPECTRA_SECRET_BRIDGE_KEY;
-  if (!expected || expected.length < 32)
+async function requireSite(key: string) {
+  const serverKey = process.env.SPECTRA_SECRET_BRIDGE_KEY;
+  if (!serverKey || serverKey.length < 32)
     throw new Error("LANDING_REQUESTS_CONFIG_MISSING: The site's server key is not configured.");
-  if (!sameKey(key, expected))
+  if (!sameKey(key, await landingKey(serverKey)))
     throw new Error("AUTH_SERVER_REQUIRED: Only the site's server can send requests.");
 }
 
@@ -49,7 +50,7 @@ export const INVITES_PER_DAY = 200;
 export const takeInvite = mutation({
   args: { key: v.string(), address: v.string() },
   handler: async (ctx, args) => {
-    requireSite(args.key);
+    await requireSite(args.key);
     const now = Date.now();
     const earlier = await ctx.db.query("landingInvites").withIndex("by_address", (q) => q.eq("address", args.address)).first();
     if (earlier) return { status: "already" as const };
@@ -63,7 +64,7 @@ export const takeInvite = mutation({
 export const giveBackInvite = mutation({
   args: { key: v.string(), address: v.string() },
   handler: async (ctx, args) => {
-    requireSite(args.key);
+    await requireSite(args.key);
     const row = await ctx.db.query("landingInvites").withIndex("by_address", (q) => q.eq("address", args.address)).first();
     if (row) await ctx.db.delete(row._id);
     return null;
@@ -81,7 +82,7 @@ export const submit = mutation({
     usesManageBac: v.boolean(),
   },
   handler: async (ctx, args) => {
-    requireSite(args.key);
+    await requireSite(args.key);
     const email = args.email.trim().toLowerCase().slice(0, 320);
     const earlier = await ctx.db
       .query("landingRequests")

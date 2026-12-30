@@ -53,6 +53,7 @@ import {
   pptxProjectionUpdateFromContent,
   pptxProjectionFromContent,
   xlsxArtifactContent,
+  xlsxContentReadAgain,
   xlsxProjectionUpdateFromContent,
   xlsxProjectionFromContent,
 } from "@/features/spectra/lenses/office-content";
@@ -676,9 +677,10 @@ async function handlePost(request: Request) {
       : await pptxLens.open(cloud.payload);
 
     if (input.action === "read-again") {
-      if (isSheet) return NextResponse.json({ state: "current" });
+      const held = await hydrateContentForWrite(input.artifactId, input.content);
+      if (isSheet) return NextResponse.json({ state: "read", content: xlsxContentReadAgain(held, baseOpened.projection as XlsxProjection) });
       const content = pptxContentReadAgain(
-        await hydrateContentForWrite(input.artifactId, input.content),
+        held,
         baseOpened.projection as PptxProjection,
         (projection) => bindPptxProjectionSource(projection, String(workId), cloud.truth.hash),
       );

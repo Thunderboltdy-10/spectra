@@ -3,6 +3,7 @@ import { callSpectraModel } from "../ai/harness/model";
 import { ProviderUnavailableError } from "../ai/harness/types";
 import { countedSideWork } from "../ai/side-usage";
 import { calendarItemFromWire, type CalendarItem } from "../calendar/domain/model";
+import { outsideItemsBetween } from "../calendar/data/outside-server";
 import { plainTextFromStored } from "../rich-content/adapters";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import type { MemoryHead } from "../../../../shared/memory-files";
@@ -58,7 +59,7 @@ export async function gatherBriefContext(day: string, timeZone: string, review =
   const weekStart = week ? zonedInstant(week, "00:00", timeZone) : 0;
   // Sunday's own hours count in the week it closes; Monday's do not.
   const weekEnd = week ? zonedInstant(nextDay(week, 7), "00:00", timeZone) : 0;
-  const [threadPage, artifacts, calendar, school, workspaces, memory, mail, held] = await Promise.all([
+  const [threadPage, artifacts, calendar, school, workspaces, memory, mail, held, outside, units] = await Promise.all([
     optional(convexQuery<object, unknown>("spectraThreads:list", { limit: week ? 60 : 30 }), null),
     optional(convexQuery<object, unknown>("spectraArtifacts:list", { placement: "all", limit: 40 }), null),
     optional(convexQuery<object, unknown>("calendar:overview", { from: todayStart, to: farHorizon }), null),
@@ -67,8 +68,12 @@ export async function gatherBriefContext(day: string, timeZone: string, review =
     optional(readMemory(), ""),
     optional(readMail(yesterdayStart - MAIL_DAYS * 86_400_000), [] as KeptMail[]),
     week ? optional(readWeek(weekStart, weekEnd), null) : Promise.resolve(null),
+    // Their Google and Outlook calendars, for what today holds and how full the days ahead are.
+    optional(outsideItemsBetween(todayStart, horizon, (day) => zonedInstant(day, "00:00", timeZone)), [] as CalendarItem[]),
+    readUnits(),
   ]);
 
+  const going = units.filter((unit) => text(unit.status) === "active").map(unitItem);
   const threads = rows(threadPage, "threads").filter((thread) => text(thread.status) === "active");
   const works = rows(artifacts, "artifacts")
     .filter(
@@ -86,7 +91,7 @@ export async function gatherBriefContext(day: string, timeZone: string, review =
     type: text(work.blueprintKey),
   });
 
-  const items = rows(calendar, "items").map(calendarItemFromWire);
+  const items = [...rows(calendar, "items").map(calendarItemFromWire), ...outside];
   const live = items.filter((item) => item.status === "active" && item.startAt !== undefined);
   const agendaItem = (item: CalendarItem): BriefContextItem => ({
     id: item.id,
@@ -137,6 +142,7 @@ export async function gatherBriefContext(day: string, timeZone: string, review =
       .map(calendarItemFromWire)
       .filter((item) => item.status === "active")
       .map(agendaItem),
+    ...(going.length ? { going } : {}),
     ...(memory ? { memory } : {}),
     ...(mail.length
       ? {
@@ -149,6 +155,8 @@ export async function gatherBriefContext(day: string, timeZone: string, review =
       ? {
           week: {
             ...held,
+            finished: units.filter((unit) => text(unit.status) === "completed" && (num(unit.updatedAt) ?? 0) >= weekStart && (num(unit.updatedAt) ?? 0) < weekEnd).map(unitItem),
+            going,
             threads: threads
               .filter((thread) => {
                 const at = num(thread.lastMessageAt) ?? num(thread.updatedAt) ?? 0;
@@ -171,27 +179,30 @@ async function readMail(since: number) {
   return convexQuery<object, KeptMail[]>("mailStore:recent", { since, limit: MAIL_READ });
 }
 
-/** What the week held that is not in the lists the brief already reads: what was due, the works in it, and email. */
-async function readWeek(from: number, to: number): Promise<Omit<BriefWeek, "threads" | "works">> {
-  const [calendar, received, sent, units] = await Promise.all([
+/** Their works, as the brief reads them. */
+async function readUnits() {
+  const units = await optional(convexQuery<object, unknown>("workUnits:list", {}), null);
+  return (Array.isArray(units) ? (units as Row[]) : []).filter((unit) => unit.fixture !== true);
+}
+
+const unitItem = (unit: Row): BriefContextItem => ({
+  id: `unit:${text(unit.workUnitId)}`,
+  title: text(unit.title),
+  note: [text(unit.goal), text(unit.cardMessage), text(unit.dueDay) ? `due ${text(unit.dueDay)}${text(unit.dueTime) ? ` ${text(unit.dueTime)}` : ""}` : ""].filter(Boolean).join(". "),
+});
+
+/** What the week held that is not in the lists the brief already reads: what was due, and email. */
+async function readWeek(from: number, to: number): Promise<Omit<BriefWeek, "threads" | "works" | "finished" | "going">> {
+  const [calendar, received, sent] = await Promise.all([
     optional(convexQuery<object, unknown>("calendar:overview", { from, to }), null),
     optional(convexQuery<object, KeptMail[]>("mailStore:recent", { since: from, limit: 60 }), [] as KeptMail[]),
     optional(convexQuery<object, number>("mail:sentBetween", { from, to }), 0),
-    optional(convexQuery<object, unknown>("workUnits:list", {}), null),
   ]);
   const due = rows(calendar, "items")
     .map(calendarItemFromWire)
     .filter((item) => DUE_KINDS.has(item.kind) && item.startAt !== undefined && item.startAt >= from && item.startAt < to)
     .map((item) => ({ id: item.id, title: item.title, at: item.startAt, ...(item.status !== "active" ? { note: item.status } : {}) }));
-  const unitItem = (unit: Row): BriefContextItem => ({
-    id: `unit:${text(unit.workUnitId)}`,
-    title: text(unit.title),
-    note: [text(unit.goal), text(unit.cardMessage), text(unit.dueDay) ? `due ${text(unit.dueDay)}${text(unit.dueTime) ? ` ${text(unit.dueTime)}` : ""}` : ""].filter(Boolean).join(". "),
-  });
-  const works = (Array.isArray(units) ? (units as Row[]) : []).filter((unit) => unit.fixture !== true);
-  const finished = works.filter((unit) => text(unit.status) === "completed" && (num(unit.updatedAt) ?? 0) >= from && (num(unit.updatedAt) ?? 0) < to).map(unitItem);
-  const going = works.filter((unit) => text(unit.status) === "active").map(unitItem);
-  return { due, finished, going, emailsReceived: received.filter((mail) => mail.receivedAt < to).length, emailsSent: sent };
+  return { due, emailsReceived: received.filter((mail) => mail.receivedAt < to).length, emailsSent: sent };
 }
 
 /** Topics read in full: the ones touched most lately, where "that task is done" lands. */

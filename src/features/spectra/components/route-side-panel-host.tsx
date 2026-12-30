@@ -30,6 +30,7 @@ import { artifactSeed, closePaneTab, leaveBeside, setSideHostReady, threadSeed }
 import { frontBeside, tabsBeside } from "../panes/pane-model";
 import { BesideRail } from "../panes/beside-rail";
 import { SidePagePanel, SideToggle, SideTabRow } from "../panes/side-tab-row";
+import { sideWidthNow, useSideWidth } from "../panes/side-width";
 import { presentArtifact } from "../artifacts/presentation";
 import { launchFrom, useLifeLanding } from "../life/use-life";
 import { threadName } from "../threads/threads-model";
@@ -116,9 +117,8 @@ export function RouteSidePanelHost() {
   const threadTabs = useMemo(() => sideTabs.filter((tab) => tab.kind === "thread"), [sideTabs]);
   const pageTabs = useMemo(() => sideTabs.filter((tab) => tab.kind === "page"), [sideTabs]);
   const thread = activeTab?.kind === "thread" ? activeTab : null;
-  // How wide the work and the thread sit beside the page is kept across pages and reloads.
-  const [workWidth, setWorkWidth] = useKeptWidth("work", 620);
-  const [threadWidth, setThreadWidth] = useKeptWidth("thread", 480);
+  const sideWidth = useSideWidth(sideWidthNow);
+  const widen = useCallback((width: number, fitted?: boolean) => (fitted ? useSideWidth.getState().fit(width) : useSideWidth.getState().pull(width)), []);
   const [workLoad] = useState(() => createLatestStudioLoad(
     (workId, signal) => getSpectraArtifact(workId, { signal }),
   ));
@@ -414,9 +414,9 @@ export function RouteSidePanelHost() {
           artifacts={artifacts}
           tabs={studio.tabs}
           dirtyIds={studio.dirtyIds}
-          panelWidth={workWidth}
+          panelWidth={sideWidth}
           sourceLabel="Route preview"
-          onPanelWidthChange={setWorkWidth}
+          onPanelWidthChange={widen}
           onClose={closeWork}
           onExpand={() => {
             // The Side panel grows into the full view.
@@ -441,8 +441,8 @@ export function RouteSidePanelHost() {
               tabbed
               threadId={tab.ref}
               title={tab.title}
-              width={threadWidth}
-              onWidthChange={setThreadWidth}
+              width={sideWidth}
+              onWidthChange={widen}
               onClose={() => closeThread(tab.id)}
               onOpenArtifact={(workId) => threadsOnly
                 ? void spectraBus.command("work.open", { workId, surface: "panel" })
@@ -456,7 +456,7 @@ export function RouteSidePanelHost() {
       })}
       {threadsOnly ? null : pageTabs.map((tab) => (
         <div key={tab.ref} data-side-slot="page" hidden={showsPage?.id !== tab.id} className="flex h-full min-w-0 max-w-full shrink-0 [&[hidden]]:hidden">
-          <SidePagePanel tab={tab} width={threadWidth} onWidthChange={setThreadWidth} />
+          <SidePagePanel tab={tab} width={sideWidth} onWidthChange={widen} />
         </div>
       ))}
       </div>
@@ -467,32 +467,3 @@ export function RouteSidePanelHost() {
 
 /** The row is drawn over the whole Side here, not by the panel. */
 const BARE_RAIL = { row: null };
-
-const SIDE_WIDTH_KEY = "spectra.side.width";
-
-function readKeptWidth(slot: "work" | "thread", fallback: number) {
-  try {
-    const value = JSON.parse(window.localStorage.getItem(SIDE_WIDTH_KEY) ?? "null")?.[slot];
-    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function useKeptWidth(slot: "work" | "thread", fallback: number) {
-  const [width, setWidth] = useState(fallback);
-  useEffect(() => setWidth(readKeptWidth(slot, fallback)), [fallback, slot]);
-  const keep = useCallback(
-    (next: number) => {
-      setWidth(next);
-      try {
-        const kept = JSON.parse(window.localStorage.getItem(SIDE_WIDTH_KEY) ?? "null") ?? {};
-        window.localStorage.setItem(SIDE_WIDTH_KEY, JSON.stringify({ ...kept, [slot]: Math.round(next) }));
-      } catch {
-        // A full or blocked store only means the width isn't remembered.
-      }
-    },
-    [slot],
-  );
-  return [width, keep] as const;
-}

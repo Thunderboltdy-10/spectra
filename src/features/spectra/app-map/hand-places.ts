@@ -23,6 +23,12 @@ export type HandStep = {
   /** Settings: the row, and the choice pressed in it. */
   setting?: string;
   choice?: string;
+  /** What is made: its name, as it is typed, and which kind of thing it is ("document", "folder"). */
+  name?: string;
+  kind?: string;
+  /** When: an event's start and end, in the person's own time ("2026-10-06T09:00"). */
+  at?: string;
+  until?: string;
 };
 
 /** Something to press. Tried in order; one that is not on screen is passed over. */
@@ -56,6 +62,7 @@ const at = (page: string, ...press: HandPress[]): HandPlace => ({ page, press })
 const behind = (reason: string): Behind => ({ behind: reason });
 
 const READS = "It only reads; nothing on a page changes.";
+const IN_THE_RAIL = "It shows at the foot of the sidebar, on every page, as soon as it is done.";
 const IN_REPLY = "It shows in the conversation, where the person already is.";
 const AGENT_WORKSHOP = (...words: string[]) => at("agents", control(undefined, ...words), object);
 
@@ -79,17 +86,19 @@ const WAYS: Record<string, Record<string, HandPlace>> = {
     start: at("library", control(undefined, "New work"), section("in-progress")),
     delete: at("library", object),
   },
-  "sharing.change": { workspace: at("library", menu("share")) },
+  "sharing.change": { workspace: at("library", menu("share")), folder: at("library", menu("share")), work: at("library", menu("share")) },
 };
 
 export const HAND_PLACES: Record<string, HandPlace | Behind> = {
   "conversation.find_thread": behind(READS),
   "conversation.manage": at("thread", object),
+  "conversation.model": behind("The chat says it itself: a line where the new one takes over."),
   "conversation.continuation": at("settings", { on: "setting" }),
   "conversation.undo_previous_run": behind("What it puts back shows where it was; there is no one control for it."),
 
   "work.create": at("library", control("work.create")),
   "work.edit": behind("The open editor plays the edit itself, on the real words, cells and shapes."),
+  "work.add_picture": behind("The open editor shows the picture arrive where it goes."),
   "work.read": behind(READS),
   "work.search": behind(READS),
   "work.insert_reference": at("artifact", control(undefined, "Insert", "Embed an artifact")),
@@ -105,6 +114,7 @@ export const HAND_PLACES: Record<string, HandPlace | Behind> = {
   "library.pin": at("library", menu("favorite")),
   "library.workspaces": at("library", control("work.create")),
   "library.propose": behind("It is a suggestion the person answers on its own card; nothing moves until then."),
+  "library.export": at("library", menu("export")),
   "library.trash": at("library", menu("delete")),
   "library.restore": at("library", menu("restore")),
   "library.sync_policy": at("library", menu("sync-settings")),
@@ -117,9 +127,11 @@ export const HAND_PLACES: Record<string, HandPlace | Behind> = {
   "comments.manage": at("artifact", control(undefined, "Comments")),
 
   "settings.change": at("settings", { on: "setting" }),
+  "settings.models": at("settings", { on: "setting" }),
 
   "mail.write": at("mail", control("mail.write", "New email")),
   "mail.send": at("mail", control(undefined, "Send")),
+  "mail.organize": at("mail", object),
 
   "calendar.add_event": at("calendar", control("calendar.add_event", "Add")),
   "calendar.schedule_task": at("calendar", object, section("grid")),
@@ -127,7 +139,18 @@ export const HAND_PLACES: Record<string, HandPlace | Behind> = {
   "calendar.resize_block": at("calendar", object),
   "calendar.complete_block": at("calendar", object),
   "calendar.remove_event": at("calendar", menu("delete")),
+  "calendar.change_outside": at("calendar", object),
+  "calendar.remove_outside": at("calendar", object),
   "calendar.add_task": at("tasks", control("calendar.add_task", "Add a task")),
+  "calendar.complete_task": at("tasks", object),
+  "calendar.edit_item": at("calendar", object),
+  "calendar.make_plan": at("calendar", object),
+  "calendar.show_calendars": at("calendar", control(undefined, "Calendars")),
+
+  "schedules.make": behind(IN_THE_RAIL),
+  "schedules.change": behind(IN_THE_RAIL),
+  "schedules.run": behind(IN_THE_RAIL),
+  "schedules.delete": behind(IN_THE_RAIL),
 
   "devices.status": behind(READS),
   "devices.list_names": behind(READS),
@@ -145,16 +168,22 @@ export const HAND_PLACES: Record<string, HandPlace | Behind> = {
   "devices.update": at("devices", control(undefined, "Update", "Update now")),
   "devices.remove": at("devices", object),
   "devices.sync_now": at("devices", control("devices.sync_now", "Sync now")),
+  "connections.cloud_sync_now": at("artifact", control(undefined, "Sync now")),
 
   "sharing.change": at("artifact", control("sharing.change", "Share")),
   "sharing.invitations": behind(READS),
   "sharing.respond": at("library", object, section("shared")),
   "sharing.read": behind(READS),
+  "sharing.shared_with_me": at("library", object, section("shared")),
+  "sharing.read_shared_with_me": behind(READS),
+  "sharing.places": at("library", object),
   "sharing.withdraw_invitation": at("artifact", control("sharing.change", "Share")),
   "sharing.exceptions": at("artifact", control("sharing.change", "Share")),
   "sharing.public_link": at("artifact", control("sharing.change", "Share")),
 
   "managebac.sync": at("school", control("managebac.sync_now", "Sync now")),
+  "managebac.sync_now": at("school", control("managebac.sync_now", "Sync now")),
+  "managebac.school_task": at("school", object),
   "managebac.select_classes": at("school", object, control(undefined, "Classes")),
   "managebac.import_resource": at("school", object),
   "managebac.class_workspaces": at("library", object, section("contents")),
@@ -213,13 +242,17 @@ export const SETTING_PLACES: Record<string, SettingPlace> = {
   "notifications.dailyBriefTime": { row: "Wake-up time" },
   "ai.continueCurrentConversation": { row: "Continue the current conversation" },
   "ai.openConversationAfterSend": { row: "Open the thread when I send" },
-  "ai.expandRequiredInput": { row: "Open requests for input" },
-  "ai.retainCompletedRunTabs": { row: "Keep completed runs nearby" },
+  "ai.signature": { row: "Your colour", choices: { auto: "Given by your account", violet: "Violet", blue: "Blue", teal: "Teal", green: "Green", olive: "Olive", amber: "Amber", coral: "Coral", pink: "Pink" } },
+  "ai.islandFinished": { row: "When a chat finishes", choices: { 5: "For 5 seconds", 10: "For 10 seconds", 15: "For 15 seconds", 30: "For 30 seconds", 60: "For a minute", stay: "Until I put it away", never: "Never" } },
+  "ai.islandQuestions": { row: "When Spectra asks something", choices: { 5: "For 5 seconds", 10: "For 10 seconds", 15: "For 15 seconds", 30: "For 30 seconds", 60: "For a minute", stay: "Until I put it away", never: "Never" } },
+  "ai.retainCompletedRunTabs": { row: "Keep finished threads in view" },
   "ai.completedRunRetentionMinutes": { row: "Keep completed runs for", choices: { 15: "15 minutes", 30: "30 minutes", 60: "1 hour", 240: "4 hours" } },
   "ai.suggestEdits": { row: "When you ask for a change", choices: { true: "Suggest it first", false: "Make the edit" } },
   "ai.prepareWork": { row: "Look ahead at your work" },
-  "ai.runtime": { row: "Default AI", choices: { codex: "Codex", claude: "Claude Code", spectra: "Spectra AI" } },
-  "ai.runtimeThen": { row: "If it can't answer" },
+  "ai.models.main": { row: "Main model" },
+  "ai.models.helpers": { row: "Helpers" },
+  "ai.models.simple": { row: "Simple helpers" },
+  "ai.models.atLimit": { row: "When a limit is reached" },
   "ai.thinking": { row: "Thinking", choices: { low: "Low", medium: "Medium", high: "High" } },
   "ai.islandTabOpens": { row: "Pressing a thread tab", choices: { side: "Opens it beside the page", card: "Keeps it over the island" } },
   "ai.islandWake": { row: "The island when you aren't using it", choices: { prism: "Stays up", icon: "Folds into Spectra's icon", edge: "Hides until I reach for it" } },
@@ -240,7 +273,9 @@ export function settingOf(patch: unknown): { setting: string; choice?: string } 
   for (const [group, values] of Object.entries(patch as Record<string, unknown>)) {
     if (!values || typeof values !== "object") continue;
     for (const [key, value] of Object.entries(values as Record<string, unknown>)) {
-      const place = SETTING_PLACES[`${group}.${key}`];
+      // The models are one setting with a row for each of its parts.
+      const part = value && typeof value === "object" ? Object.keys(value)[0] : undefined;
+      const place = SETTING_PLACES[`${group}.${key}${key === "models" && part ? `.${part}` : ""}`];
       if (!place) continue;
       const choice = place.choices?.[String(value)];
       return { setting: place.row, ...(choice ? { choice } : {}) };

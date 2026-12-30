@@ -33,6 +33,9 @@ export const HEADER_IDENTITY_MIN = 168;
 /** A long name never asks for more than this, nor for more than its share of a narrow row: past it the name fades out, and what can be done stays in sight. */
 const HEADER_IDENTITY_MAX = 420;
 const HEADER_IDENTITY_SHARE = 0.46;
+/** On a phone or in a narrow panel the name comes first: two buttons and a readable name beat four buttons and half a word. */
+const NARROW_ROW = 480;
+const NARROW_IDENTITY_SHARE = 0.6;
 const COMMAND_WIDTH = 36;
 const GAP = 4;
 
@@ -50,9 +53,11 @@ function identityWant(row: HTMLElement) {
   if (!context) return HEADER_IDENTITY_MIN;
   const style = getComputedStyle(title);
   context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  // The kind mark and the gap before the name: 24 + 10, and a little air.
-  const want = context.measureText(text).width + 44;
-  return Math.round(Math.max(HEADER_IDENTITY_MIN, Math.min(HEADER_IDENTITY_MAX, row.clientWidth * HEADER_IDENTITY_SHARE, want)));
+  // What stands before the name (the way back on a phone, the kind mark), and a little air.
+  const lead = Math.max(34, title.getBoundingClientRect().left - row.getBoundingClientRect().left);
+  const want = context.measureText(text).width + lead + 10;
+  const share = row.clientWidth < NARROW_ROW ? NARROW_IDENTITY_SHARE : HEADER_IDENTITY_SHARE;
+  return Math.round(Math.max(HEADER_IDENTITY_MIN, Math.min(HEADER_IDENTITY_MAX, row.clientWidth * share, want)));
 }
 
 let canvas: HTMLCanvasElement | null = null;
@@ -84,6 +89,7 @@ export function shedHeaderCommands({
   rowWidth,
   fixedWidth,
   identityWidth = HEADER_IDENTITY_MIN,
+  commandWidth = COMMAND_WIDTH,
 }: {
   commands: readonly HeaderCommand[];
   /** The whole header row. */
@@ -92,6 +98,8 @@ export function shedHeaderCommands({
   fixedWidth: number;
   /** What the name in front wants: its whole width, within bounds. */
   identityWidth?: number;
+  /** One button in the row: larger under a thumb. */
+  commandWidth?: number;
 }): Set<string> {
   const bar: BarCommand[] = commands.map((command) => ({
     id: command.id,
@@ -99,7 +107,7 @@ export function shedHeaderCommands({
     label: command.label,
     labelPolicy: "never",
   }));
-  const widths = Object.fromEntries(commands.map((command) => [command.id, { full: COMMAND_WIDTH, icon: COMMAND_WIDTH }]));
+  const widths = Object.fromEntries(commands.map((command) => [command.id, { full: commandWidth, icon: commandWidth }]));
   const available = rowWidth - identityWidth - fixedWidth - GAP;
   // The header's More is always there (it is in `fixedWidth`), so shedding
   // never adds a button: cancel the gap the engine keeps for one.
@@ -151,7 +159,8 @@ export function ArtifactHeaderActions({
         shown +
         GAP * 2;
       const identityWidth = identityWant(row);
-      const next = shedHeaderCommands({ commands, rowWidth, fixedWidth: fixedWidth + shown, identityWidth });
+      const commandWidth = Math.max(COMMAND_WIDTH, host.querySelector<HTMLElement>(".header-command")?.offsetWidth ?? 0);
+      const next = shedHeaderCommands({ commands, rowWidth, fixedWidth: fixedWidth + shown, identityWidth, commandWidth });
       setShed((current) => (sameSet(current, next) ? current : next));
       const spare = rowWidth - identityWidth - fixedWidth - GAP;
       setTight(next.size === commands.length && spare < (shown || wordsWidth.current));

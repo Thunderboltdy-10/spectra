@@ -14,7 +14,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY scripts/collaboration-gateway.mjs \
      scripts/agent-hub.mjs \
+     scripts/agent-hub-apps.mjs \
      scripts/run-relay.mjs \
+     scripts/place-rooms.mjs \
+     scripts/socket-guard.mjs \
      scripts/collaboration-artifact-projection.mjs \
      scripts/collaboration-canonical-room.mjs \
      scripts/serve-collaboration-gateway.mjs \
@@ -41,6 +44,7 @@ COPY shared/collaboration-framing.mjs \
      shared/durable-dependencies.mjs \
      shared/convex-error.mjs \
      shared/agent-hub-ticket.mjs \
+     shared/place-ticket.mjs \
      shared/convex-nesting.mjs \
      shared/planner-source.mjs \
      shared/yjs-collections.mjs \

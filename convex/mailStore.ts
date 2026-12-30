@@ -5,6 +5,8 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalQuery, query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount } from "./identityShared";
+import { dropReplies, dropReply, noteMail } from "./mailRepliesShared";
+import { accountAway } from "./awayShared";
 import { AWAY_AFTER_MS } from "../shared/away";
 
 /*
@@ -43,6 +45,13 @@ const RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000, 3 * 60 * 60_000] as con
 /** Reads in a row when much arrived at once, each picking up where the last stopped. */
 export const KEEP_ROUNDS = 3;
 const BATCH = 60;
+/** An inbox whose provider tells Spectra nothing is looked at this often. */
+const QUIET_CHECK_MS = 30 * 60_000;
+/** One that is told about, this often: for the push that never came. */
+const TOLD_CHECK_MS = 6 * 60 * 60_000;
+const CHECKED_AT_ONCE = 100;
+/** Opening Spectra reads an inbox not read for this long. */
+export const CAME_BACK_MS = 5 * 60_000;
 const DROP_PAGE = 200;
 
 type Ctx = QueryCtx | MutationCtx;
@@ -134,6 +143,7 @@ export const keepBatch = internalMutation({
     if (!box || !keeping(box)) return { kept: 0 };
     const at = Date.now();
     let count = 0;
+    let unread = 0;
     for (const message of args.messages.slice(0, BATCH)) {
       const row = {
         accountId: box.accountId,
@@ -155,7 +165,10 @@ export const keepBatch = internalMutation({
       const existing = await ctx.db.query("mailMessages")
         .withIndex("by_mailbox_message", (q) => q.eq("mailboxId", box._id).eq("messageId", row.messageId))
         .first();
-      if (!existing) await ctx.db.insert("mailMessages", row);
+      if (!existing) {
+        await ctx.db.insert("mailMessages", row);
+        if (row.unread && !args.older) unread += 1;
+      }
       // A read flag or a moved word: write only what changed.
       else if (existing.unread !== row.unread || existing.subject !== row.subject || existing.text !== row.text) await ctx.db.patch(existing._id, row);
       count += 1;
@@ -165,10 +178,12 @@ export const keepBatch = internalMutation({
         .withIndex("by_mailbox_message", (q) => q.eq("mailboxId", box._id).eq("messageId", messageId))
         .first();
       if (existing) await ctx.db.delete(existing._id);
+      await dropReply(ctx, box._id, messageId);
     }
+    await noteMail(ctx, box, unread);
     await ctx.db.patch(box._id, {
       ...(args.cursor && !args.older ? { keepCursor: args.cursor.slice(0, 4_000) } : {}),
-      ...(args.older ? {} : { keptAt: at }),
+      ...(args.older ? {} : { keptAt: at, checkAt: at + ((await toldOf(ctx, box, at)) ? TOLD_CHECK_MS : QUIET_CHECK_MS) }),
       keepFailures: undefined,
       keepFailedWhy: undefined,
       keepQueuedAt: undefined,
@@ -179,6 +194,45 @@ export const keepBatch = internalMutation({
         job: { kind: "mailStore", connectionId: box.connectionId, provider: box.provider, round },
       });
     return { kept: count };
+  },
+});
+
+/** Whether the provider says when this inbox moves (Outlook's subscription). */
+async function toldOf(ctx: Ctx, box: Doc<"mailboxes">, at: number) {
+  const channels = await ctx.db.query("providerChannels").withIndex("by_connection", (q) => q.eq("connectionId", box.connectionId)).take(20);
+  return channels.some((row) => row.ability === "mail" && row.state === "active" && row.expiresAt > at);
+}
+
+/** Whether an inbox is to be looked at (heartbeat.ts); never narrower than what `checkInboxes` reads. */
+export async function inboxesDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("mailboxes").withIndex("by_check", (q) => q.gt("checkAt", 0).lte("checkAt", now)).first());
+}
+
+/** The heartbeat job: reads the inboxes nobody told Spectra about for a while. Someone who is away waits until they are back. */
+export const checkInboxes = internalMutation({
+  args: {},
+  handler: async (ctx): Promise<number> => {
+    const at = Date.now();
+    const due = await ctx.db.query("mailboxes").withIndex("by_check", (q) => q.gt("checkAt", 0).lte("checkAt", at)).take(CHECKED_AT_ONCE);
+    let asked = 0;
+    for (const box of due) {
+      const away = await accountAway(ctx, box.accountId, at);
+      await ctx.db.patch(box._id, { checkAt: away || !keeping(box) ? undefined : at + QUIET_CHECK_MS });
+      const fresh = away ? null : await ctx.db.get(box._id);
+      if (fresh && (await queueKeep(ctx, fresh, at, asked * 200))) asked += 1;
+    }
+    return asked;
+  },
+});
+
+/** They opened Spectra: what came in since is brought in at once, whether or not Mail is opened. */
+export const cameBack = internalMutation({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, { accountId }): Promise<null> => {
+    const at = Date.now();
+    for (const box of await ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(20))
+      if (at - (box.keptAt ?? 0) > CAME_BACK_MS) await queueKeep(ctx, box, at, 0);
+    return null;
   },
 });
 
@@ -224,18 +278,21 @@ export const keepOlder = mutation({
   },
 });
 
-/** "Keep my email in Spectra", for every mailbox of the account. Off deletes every kept copy. */
+/** "Keep my email in Spectra", for one mailbox or for every one of the account. Off deletes the kept copies. */
 export const setKeep = mutation({
-  args: { on: v.boolean() },
-  handler: async (ctx, { on }) => {
+  args: { on: v.boolean(), /** One inbox, or every one. */ mailboxId: v.optional(v.id("mailboxes")) },
+  handler: async (ctx, { on, mailboxId }) => {
     const accountId = await me(ctx);
     const boxes = await ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(20);
     const at = Date.now();
     for (const box of boxes) {
-      if ((box.keep !== false) === on) continue;
+      if ((mailboxId && box._id !== mailboxId) || (box.keep !== false) === on) continue;
       await ctx.db.patch(box._id, { keep: on, keepCursor: undefined, keptAt: undefined, keepFailures: undefined, keepQueuedAt: undefined, updatedAt: at });
       if (on) await queueKeep(ctx, { ...box, keep: true, keepQueuedAt: undefined, keepFailures: undefined }, at, 0);
-      else await dropKept(ctx, box._id);
+      else {
+        await dropKept(ctx, box._id);
+        await dropReplies(ctx, box._id);
+      }
     }
   },
 });

@@ -26,6 +26,7 @@ import {
 } from "../rich-content";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { RichTextFormatBar } from "./artifact-studio";
+import { useEmbedHost, withEmbedHint } from "./embed-host";
 
 /*
  * A slide's text box, written in place with the field every other editor
@@ -158,6 +159,7 @@ export function SlideTextField({
   ...host
 }: SlideTextFieldProps) {
   const { preferences } = useSpectraPreferences();
+  const embedHost = useEmbedHost();
   const ownRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const paragraphsRef = useRef(paragraphs);
@@ -192,7 +194,7 @@ export function SlideTextField({
 
   const editor = useEditor({
     extensions: [
-      ...fieldExtensions({ placeholder, host: () => ownRef.current, box: true }),
+      ...fieldExtensions({ placeholder: editable ? withEmbedHint(placeholder, embedHost) : placeholder, host: () => ownRef.current, box: true }),
       SpectraTiptapAutocomplete.configure({
         enabled: preferences.writing.smartCompletion && editable,
         delayMs: preferences.writing.delayMs,
@@ -208,6 +210,7 @@ export function SlideTextField({
         role: "textbox",
         "aria-multiline": "true",
         "aria-label": host["aria-label"] ?? "Slide text",
+        ...(embedHost?.takes ? { "data-takes-embeds": "beside" } : {}),
         class: "spectra-prose spectra-prose-inherit presentation-object-copy outline-none",
       },
     },

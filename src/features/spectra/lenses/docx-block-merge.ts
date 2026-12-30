@@ -162,7 +162,7 @@ const plainText = (content: readonly DocxRichInline[]) =>
 /** A block's runs, or null when its text was edited without its runs (then the runs cannot be trusted). */
 function inlineOf(block: DocxProjectionBlock): readonly DocxRichInline[] | null {
   if (!block.inlineContent) return block.text ? [{ kind: "text", text: block.text }] : [];
-  return plainText(block.inlineContent).replace(/ +$/u, "") === block.text.replace(/ +$/u, "") ? block.inlineContent : null;
+  return plainText(block.inlineContent).replace(/(?<! ) +$/u, "") === block.text.replace(/(?<! ) +$/u, "") ? block.inlineContent : null;
 }
 
 function mergeInline(base: DocxProjectionBlock, ours: DocxProjectionBlock, theirs: DocxProjectionBlock) {

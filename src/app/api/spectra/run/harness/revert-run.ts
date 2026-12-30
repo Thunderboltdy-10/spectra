@@ -3,11 +3,12 @@ import { applyAiArtifactMutation } from "@/features/spectra/ai/yjs-artifact-oper
 import { deviceUndoPlan, restoreDeviceVersion } from "@/lib/device-restore-server";
 import { errorStatus } from "@/lib/route-handler";
 import type { RunDetail } from "./contract";
+import { FILES_STAY, folderOf, leftLine, takeBackFiles } from "./folder-undo";
 import { mutate, query } from "./io";
 import { publicError } from "./report";
 
 export async function revertRun(actorClerkId: string, runId: string, expectedExecutionId: string,
-  authorize?: (state: RunDetail, artifactIds: string[], onDevice: boolean) => Promise<Response | void>, requestingRunId?: string) {
+  authorize?: (state: RunDetail, artifactIds: string[], onDevice: boolean) => Promise<Response | void>, requestingRunId?: string, goAhead?: string) {
     let state: RunDetail;
     try {
       state = await query<{ actorClerkId: string; runId: string }, RunDetail>("spectraRuns:get", { actorClerkId: actorClerkId, runId });
@@ -41,9 +42,17 @@ export async function revertRun(actorClerkId: string, runId: string, expectedExe
       ...state.operations.filter((operation) => operation.type.startsWith("artifact.") && ["executed", "executing", "failed"].includes(operation.status))
         .flatMap((operation) => [...(operation.affected ?? []).filter((item) => item.type === "artifact").map((item) => item.id), ...(operation.pendingArtifactId ? [operation.pendingArtifactId] : [])]),
     ])];
+    const folder = folderOf(state.cards);
     const onDevice = await deviceUndoPlan(touchedIds, runId);
-    const refused = await authorize?.(state, touchedIds, onDevice.restore.length > 0);
+    const refused = await authorize?.(state, touchedIds, onDevice.restore.length > 0 || Boolean(folder));
     if (refused) return refused;
+    // The project's folder first: with its computer away nothing is undone, and a second time finds it done.
+    let files = { back: [] as string[], left: [] as string[], known: true };
+    try {
+      if (folder) files = await takeBackFiles({ actorClerkId, ...(goAhead ? { goAhead } : {}) }, folder, runId);
+    } catch (error) {
+      return new Response(publicError(error), { status: errorStatus(error) });
+    }
     // Everything with a lasting effect goes back: new works, the calendar, the Library, settings, memory.
     let reversal: { counts: Partial<RunUndoCounts>; left: string[]; kept: string[]; trashedWorks: string[] };
     try {
@@ -99,9 +108,9 @@ export async function revertRun(actorClerkId: string, runId: string, expectedExe
         failed.push(error instanceof Error ? publicError(error) : "Spectra could not restore that earlier copy.");
       }
     }
-    const counts = { ...reversal.counts, restored: restored.length };
+    const counts = { ...reversal.counts, restored: restored.length, files: files.back.length };
     const reversedAnything = Object.values(counts).some(Boolean);
-    const stayed = [...new Set([...plan.blocked.map((item) => item.reason), ...onDevice.notes, ...reversal.kept])];
+    const stayed = [...new Set([...plan.blocked.map((item) => item.reason), ...onDevice.notes, ...reversal.kept, files.known ? leftLine(files.left) : FILES_STAY])].filter(Boolean);
     if (!reversedAnything && (failed.length || stayed.length))
       return new Response(failed[0] ?? stayed[0] ?? "Spectra could not undo this run.", { status: 409 });
     const summary = runUndoSummary(counts);

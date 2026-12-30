@@ -692,6 +692,17 @@ body {
   --prose-leading: 1.36;
 }
 
+/* What an artifact embedded on the card shows is as wide as the card's words can be. */
+.spectra-deck-viewer-copy:has([data-spectra-reference]) {
+  width: 100%;
+}
+
+.spectra-deck-viewer-note {
+  --prose-size: 15px;
+  max-width: 560px;
+  color: var(--text-secondary);
+}
+
 .spectra-deck-viewer-card > small {
   max-width: 560px;
   color: var(--text-secondary);
@@ -2624,16 +2635,19 @@ body {
   --mode-document: #159b76;
   --mode-quiz: #6a4de8;
 
-  /* Collaboration identity — mirrors PRESENCE_PALETTE in
-     collaboration/interaction-model.ts; keep values in sync. */
-  --presence-1: #7c3aed;
-  --presence-2: #159b76;
-  --presence-3: #2e8fd4;
-  --presence-4: #d89a28;
-  --presence-5: #ef684f;
-  --presence-6: #8b5cf6;
-  --presence-7: #0f766e;
-  --presence-8: #c2410c;
+  /* The colour someone goes by, for them and their AI
+     (collaboration/signature.ts). `--sig-on` reads over each, and
+     `--ai-ink` is this person's own, set on the page once it is known. */
+  --sig-violet: #6d47e0;
+  --sig-blue: #1c68c4;
+  --sig-teal: #0c7489;
+  --sig-green: #127a52;
+  --sig-olive: #5f7410;
+  --sig-amber: #a05c00;
+  --sig-coral: #c8432a;
+  --sig-pink: #bd2b77;
+  --sig-on: #fff;
+  --ai-ink: var(--sig-violet);
 
   /* Interaction ownership: who currently holds a control/object */
   --ownership-human: var(--accent-cyan);
@@ -3051,6 +3065,15 @@ html[data-spectra-motion="none"] .rail-notice[data-restored] {
   );
   --ownership-human: var(--accent-cyan);
   --ownership-ai: var(--brand-primary);
+  --sig-violet: #a893ff;
+  --sig-blue: #62aef5;
+  --sig-teal: #3fc6da;
+  --sig-green: #3ecb94;
+  --sig-olive: #b0ce4e;
+  --sig-amber: #f0b04a;
+  --sig-coral: #ff8f78;
+  --sig-pink: #f584bb;
+  --sig-on: #17130f;
   --focus-ring-color: color-mix(
     in oklab,
     var(--accent-cyan) 52%,
@@ -3061,8 +3084,8 @@ html[data-spectra-motion="none"] .rail-notice[data-restored] {
   --accent-cyan: #45bfff;
   --accent-violet: #9a87ff;
   --accent-gold: #e5b24e;
-  --accent-orange: color-mix(in oklab, var(--brand-accent) 66%, #ffb36f);
-  --accent-coral: color-mix(in oklab, var(--brand-accent) 76%, #ff9473);
+  --accent-orange: #ffb36f;
+  --accent-coral: #ff8b70;
   --accent-mint: color-mix(in oklab, var(--brand-accent) 86%, #25bc89);
   --ink-red: #ff8197;
   --ink-orange: #ffb766;
@@ -3749,36 +3772,7 @@ math-field.spectra-math-field::part(virtual-keyboard-toggle) {
   text-align: left;
 }
 
-/* The settle: a whisper of tint that fades to nothing. Once an operation is
-   complete the content is ordinary — no ring, no residue. */
-[data-ai-state="generated"]::after,
-[data-ai-state="edited"]::after {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  animation: spectra-ai-settle 720ms ease-out both;
-}
 
-@keyframes spectra-ai-settle {
-  from {
-    background: color-mix(in oklab, var(--accent-cyan) 7%, transparent);
-    opacity: 1;
-  }
-  to {
-    background: transparent;
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-ai-state="generated"]::after,
-  [data-ai-state="edited"]::after {
-    animation: none;
-    opacity: 0;
-  }
-}
 
 @media (max-width: 768px) {
   .editor-gutter-controls {
@@ -4407,58 +4401,11 @@ button:not(:disabled),
   isolation: isolate;
 }
 
-/* The in-flight region mark. While an actor is actively working a region, the
-   region carries one quiet signal: a leading-edge rule and a whisper of tint
-   in the studio accent. It appears once, never breathes, and — because these
-   selectors are gated on an active run — disappears completely the moment the
-   work settles. A finished AI edit is ordinary content and looks like it. */
-/* Board objects are placed absolutely and carry their own arrival, so the
-   mark would pull them out of place; they are left to it. */
-.spectra-artifact-studio[data-ai-state="creating"]
-  .spectra-artifact-main
-  [data-ai-region="true"]:not(.whiteboard-node, .whiteboard-edges *),
-.spectra-artifact-studio[data-ai-state="updating"]
-  .spectra-artifact-main
-  [data-ai-region="true"]:not(.whiteboard-node, .whiteboard-edges *) {
-  position: relative;
-  isolation: isolate;
-  border-radius: 4px;
-  background: color-mix(
-    in oklab,
-    var(--studio-accent, var(--accent-cyan)) 3%,
-    transparent
-  );
-  box-shadow: inset 1.5px 0 0
-    color-mix(
-      in oklab,
-      var(--studio-accent, var(--accent-cyan)) 42%,
-      transparent
-    );
-  animation: spectra-ai-region-arrive var(--motion-slow) var(--ease-standard)
-    both;
-}
-
+/* What Spectra writes looks like what it will stay: no rule, tint or box around it (MOTION.md, "Spectra writing"). */
 .spectra-artifact-main [data-ai-region="true"]::after {
   content: none;
 }
 
-/* Document prose: quiet glyph-level mark, no floating badge over the line. */
-.spectra-artifact-studio[data-blueprint="document"]
-  .spectra-artifact-main
-  .ProseMirror
-  [data-ai-region="true"] {
-  /* No height of its own: the words below never move for the mark. */
-  margin-inline: -0.35rem;
-  padding-inline: 0.35rem;
-}
-
-/* Only the mark arrives. The words are already there and stay readable. */
-@keyframes spectra-ai-region-arrive {
-  from {
-    background-color: transparent;
-    box-shadow: inset 1.5px 0 0 transparent;
-  }
-}
 
 /* Contextual AI activity on an artifact card.
    One quiet line that names the actor and the operation. It reads as part of
@@ -5302,52 +5249,6 @@ button[data-spectra-context-trigger="true"]::after {
   text-align: center;
   transform: translateY(-50%);
 }
-
-.presentation-linked-artifact {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  align-items: flex-start;
-  justify-content: center;
-  flex-direction: column;
-  border: 1px solid
-    color-mix(in oklab, var(--accent-cyan) 24%, var(--border-default));
-  border-radius: var(--card-radius);
-  background: color-mix(in oklab, var(--accent-cyan) 5%, var(--bg-primary));
-  padding: 8%;
-  color: var(--text-primary);
-}
-
-.presentation-linked-open {
-  margin-block-start: 4%;
-  border: 1px solid
-    color-mix(in oklab, var(--accent-cyan) 38%, var(--border-default));
-  border-radius: var(--chip-radius);
-  padding: 3px 8px;
-  background: color-mix(in oklab, var(--accent-cyan) 9%, var(--bg-elevated));
-  color: var(--text-primary);
-  font-size: 0.6cqw;
-  font-weight: 600;
-  pointer-events: auto;
-}
-
-.presentation-linked-artifact span,
-.presentation-linked-artifact small {
-  color: var(--text-tertiary);
-  font-size: 0.62cqw;
-}
-
-.presentation-linked-artifact strong {
-  margin-block: 3%;
-  font-family: var(--font-display);
-  font-size: 1.15cqw;
-}
-
-.presentation-linked-artifact[data-unavailable="true"] {
-  border-color: color-mix(in oklab, var(--danger) 24%, var(--border-default));
-  background: color-mix(in oklab, var(--danger) 4%, var(--bg-primary));
-}
-
 
 .presentation-table {
   width: 100%;
@@ -6828,27 +6729,6 @@ button[data-spectra-context-trigger="true"]::after {
   width: 11px;
   height: 11px;
 }
-/* While an actor works a cell it reads as the sheet's own active cell: one
-   quiet outline in the studio accent, gated on the live run so the grid is
-   ordinary again the moment the edit commits. */
-.spectra-artifact-studio[data-ai-state="creating"]
-  .sheets-cell[data-ai-region="true"],
-.spectra-artifact-studio[data-ai-state="updating"]
-  .sheets-cell[data-ai-region="true"] {
-  z-index: 5;
-  overflow: visible;
-  background-color: color-mix(
-    in oklab,
-    var(--studio-accent, var(--accent-cyan)) 3%,
-    var(--bg-primary)
-  );
-  box-shadow: inset 0 0 0 1.5px
-    color-mix(
-      in oklab,
-      var(--studio-accent, var(--accent-cyan)) 48%,
-      transparent
-    );
-}
 .sheets-cell-editor {
   position: absolute;
   z-index: 8;
@@ -7195,14 +7075,6 @@ button[data-spectra-context-trigger="true"]::after {
   padding: 26px 30px 64px;
 }
 
-.foundry-stream[data-ai-region] {
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklab, var(--foundry-mark) 7%, transparent),
-    transparent 42%
-  );
-}
-
 /* What the agent is for, set quietly above the interview: context, not a headline. */
 .foundry-mission {
   max-width: 640px;
@@ -7491,10 +7363,6 @@ button[data-spectra-context-trigger="true"]::after {
   gap: 12px;
   border-top: 1px solid var(--border-default);
   padding-top: 22px;
-}
-
-.foundry-block[data-ai-region] {
-  border-top-color: var(--foundry-mark);
 }
 
 .foundry-block-head {
@@ -8762,6 +8630,13 @@ button[data-spectra-context-trigger="true"]::after {
 /* In a narrow pane the title keeps its room: the AI's place stays on the
    flag beside its hand, and the status says itself through its glyph and
    tooltip. */
+/* Beside a page there is room for the title or for these words: whoever is watched is the face next to it. */
+@container work-header (max-width: 40rem) {
+  .spectra-follow-chip-words {
+    display: none;
+  }
+}
+
 @container work-header (max-width: 52rem) {
   .spectra-presence-place,
   .spectra-status-words {
@@ -11103,135 +10978,6 @@ body {
     height var(--motion-fast) var(--ease-out-expo);
 }
 
-/* --- control frames ----------------------------------------------- */
-/* Drawn only for acts that concern a control as a whole. A caret inside
-   a field must never light up the card around it. */
-
-.spectra-presence-frame {
-  border-radius: var(--chip-radius);
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--presence-color) 46%, transparent);
-  animation: spectra-presence-fade var(--motion-fast) var(--ease-standard) both;
-}
-
-.spectra-presence-frame[data-variant="drag"] {
-  background: color-mix(in oklab, var(--presence-color) 5%, transparent);
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--presence-color) 34%, transparent);
-}
-
-.spectra-presence-frame[data-variant="resize"] {
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--presence-color) 58%, transparent);
-}
-
-.spectra-presence-frame[data-variant="structural"] {
-  background: color-mix(in oklab, var(--presence-color) 7%, transparent);
-}
-
-/* Contention is stated in the interface, not left to be inferred. */
-.spectra-presence-frame[data-variant="blocked"] {
-  background: color-mix(in oklab, var(--presence-color) 4%, transparent);
-  box-shadow: inset 0 0 0 1px
-    color-mix(in oklab, var(--presence-color) 30%, transparent);
-  background-image: repeating-linear-gradient(
-    135deg,
-    transparent 0 5px,
-    color-mix(in oklab, var(--presence-color) 9%, transparent) 5px 10px
-  );
-}
-
-.spectra-presence-handles {
-  pointer-events: none;
-}
-
-.spectra-presence-handle {
-  position: absolute;
-  width: 5px;
-  height: 5px;
-  border-radius: 1px;
-  background: var(--bg-elevated);
-  box-shadow: 0 0 0 1px var(--presence-color);
-}
-
-.spectra-presence-handle[data-active="true"] {
-  background: var(--presence-color);
-  box-shadow: 0 0 0 2px
-    color-mix(in oklab, var(--presence-color) 26%, transparent);
-}
-
-.spectra-presence-handle[data-corner="nw"] {
-  left: -3px;
-  top: -3px;
-}
-.spectra-presence-handle[data-corner="ne"] {
-  right: -3px;
-  top: -3px;
-}
-.spectra-presence-handle[data-corner="se"] {
-  right: -3px;
-  bottom: -3px;
-}
-.spectra-presence-handle[data-corner="sw"] {
-  left: -3px;
-  bottom: -3px;
-}
-
-/* --- press ------------------------------------------------------- */
-
-.spectra-presence-press {
-  width: 26px;
-  height: 26px;
-  margin: -13px 0 0 -13px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--presence-color) 24%, transparent);
-  animation: spectra-presence-press var(--motion-slow) var(--ease-standard) 1
-    both;
-}
-
-/* --- drop target -------------------------------------------------- */
-
-.spectra-presence-drop-anchor {
-  inset: 0;
-  height: 0;
-}
-
-.spectra-presence-drop {
-  position: absolute;
-  border-radius: var(--chip-radius);
-  border: 1px dashed color-mix(in oklab, var(--presence-color) 55%, transparent);
-  background: color-mix(in oklab, var(--presence-color) 6%, transparent);
-}
-
-/* --- caret -------------------------------------------------------- */
-
-.spectra-presence-caret {
-  width: 2.5px;
-  border-radius: 1.25px;
-  background: var(--presence-color);
-  /* A caret is a live position, so it settles rather than fading in. */
-  transition:
-    left var(--motion-fast) var(--ease-standard),
-    top var(--motion-fast) var(--ease-standard),
-    height var(--motion-fast) var(--ease-standard);
-}
-
-.spectra-presence-caret::before {
-  content: "";
-  position: absolute;
-  left: -1.25px;
-  top: -4px;
-  width: 5px;
-  height: 5px;
-  border-radius: 1px;
-  background: var(--presence-color);
-}
-
-/* Blinks only while characters are actually being entered. */
-.spectra-presence-caret[data-typing="true"] {
-  animation: spectra-presence-caret 1.05s steps(2, jump-none) infinite;
-}
-
 /* --- observed menu ----------------------------------------------- */
 /* A read-only mirror of a peer's open menu. It explains their action and
    never takes focus or opens the local control. */
@@ -11274,134 +11020,6 @@ body {
     color-mix(in oklab, var(--presence-color) 24%, transparent);
 }
 
-/* --- cursor and flag --------------------------------------------- */
-/* Position is driven by the travel physics engine, frame by frame. There is
-   deliberately no CSS position transition here — a second easing curve on top
-   of the tween reads as drag. */
-
-.spectra-presence-cursor {
-  left: 0;
-  top: 0;
-  color: var(--presence-color);
-  /* The travel engine writes the position as one transform each frame. */
-  will-change: transform;
-  transform-origin: 4px 3px;
-}
-
-/* The provisional tint: a field holding a not-yet-durable value. It emerges
-   with the change, sits under the content at whisper strength, and fades the
-   moment the commit lands. Never a wash, never a glow. */
-.spectra-presence-provisional {
-  border-radius: 4px;
-  background: color-mix(in oklab, var(--presence-color) 5%, transparent);
-  box-shadow: inset 0 -1.5px 0
-    color-mix(in oklab, var(--presence-color) 34%, transparent);
-  animation: spectra-presence-provisional var(--motion-base)
-    var(--ease-standard) both;
-}
-
-/* Typed ink: one soft sweep that travels along the line being written, timed
-   to the streaming burst. It gives the eye "content is arriving here" without
-   tinting anything that is not changing. */
-.spectra-presence-ink {
-  overflow: hidden;
-  border-radius: 2px;
-  pointer-events: none;
-}
-
-.spectra-presence-ink::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in oklab, var(--presence-color) 12%, transparent) 38%,
-    color-mix(in oklab, var(--presence-color) 16%, transparent) 55%,
-    transparent 92%
-  );
-  transform: translateX(-100%);
-  animation: spectra-presence-ink 720ms var(--ease-standard) infinite;
-}
-
-.spectra-presence-glyph {
-  position: absolute;
-  left: -4px;
-  top: -3px;
-  display: block;
-  width: 24px;
-  height: 24px;
-  filter: drop-shadow(0 1px 1.5px rgba(26, 20, 14, 0.16));
-}
-
-.spectra-presence-flag {
-  position: absolute;
-  left: 17px;
-  top: 19px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 260px;
-  height: 19px;
-  padding: 0 7px;
-  /* Square top-left corner reads as attached to the cursor tip. */
-  border-radius: 2px var(--control-radius) var(--control-radius)
-    var(--control-radius);
-  background: var(--presence-color);
-  color: #fff;
-  font-size: var(--text-micro);
-  font-weight: 600;
-  letter-spacing: 0.005em;
-  white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(26, 20, 14, 0.16);
-  animation:
-    spectra-presence-flag var(--motion-base) var(--ease-standard) both,
-    spectra-presence-flag-decay 3.6s var(--ease-standard) both;
-}
-
-/* Without motion the name flag must not decay: it stays readable. */
-html[data-spectra-motion="reduced"] .spectra-presence-flag,
-html[data-spectra-motion="none"] .spectra-presence-flag {
-  animation: none;
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spectra-presence-flag {
-    animation: none;
-    opacity: 1;
-  }
-}
-
-/* A caret carries its own identity label above the text line, so the flag
-   does not sit in the middle of the sentence being edited. */
-.spectra-presence-cursor[data-mode="caret"] .spectra-presence-flag,
-.spectra-presence-cursor[data-mode="selection"] .spectra-presence-flag {
-  left: -1px;
-  top: -22px;
-  border-radius: var(--control-radius) var(--control-radius)
-    var(--control-radius) 2px;
-}
-
-.spectra-presence-flag-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.spectra-presence-flag-rule {
-  width: 1px;
-  height: 9px;
-  background: rgba(255, 255, 255, 0.4);
-}
-
-.spectra-presence-flag-action {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-  opacity: 0.86;
-}
-
 /* --- keyframes --------------------------------------------------- */
 
 @keyframes spectra-presence-fade {
@@ -11413,72 +11031,6 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   }
 }
 
-@keyframes spectra-presence-flag {
-  from {
-    opacity: 0;
-    transform: translate(-2px, -2px) scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Presence label decay (Phase 14.4): the flag stays while its key restarts
-   the lifecycle on activity, then collapses calmly. Identity is never hidden
-   under reduced/none motion — the gate below disables the decay there. */
-@keyframes spectra-presence-flag-decay {
-  0%,
-  82% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-}
-
-/* Ownership frames (Phase 14.5): control frames and provisional ink respond
-   calmly to geometry changes, exactly like selections. */
-.spectra-presence-frame,
-.spectra-presence-provisional,
-.spectra-presence-drop {
-  transition:
-    left var(--motion-fast) var(--ease-out-expo),
-    top var(--motion-fast) var(--ease-out-expo),
-    width var(--motion-fast) var(--ease-out-expo),
-    height var(--motion-fast) var(--ease-out-expo),
-    border-color var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard);
-}
-
-/* Completion ring (Phase 14.5/14.6): a held target resolves into one calm
-   success pulse. Exactly one play per act — the layer remounts only for a new
-   completion, so a settled actor never re-fires it. */
-.spectra-completion-ring {
-  position: absolute;
-  pointer-events: none;
-  border-radius: var(--control-radius);
-  border: 2px solid color-mix(in oklab, var(--success) 72%, transparent);
-  box-shadow: 0 0 0 0 color-mix(in oklab, var(--success) 22%, transparent);
-  animation: spectra-completion-ring 900ms var(--ease-standard) both;
-}
-
-@keyframes spectra-completion-ring {
-  0% {
-    opacity: 0;
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--success) 26%, transparent);
-  }
-  22% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    box-shadow: 0 0 0 10px color-mix(in oklab, var(--success) 0%, transparent);
-  }
-}
-
 @keyframes spectra-presence-menu {
   from {
     opacity: 0;
@@ -11487,52 +11039,6 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   to {
     opacity: 1;
     transform: none;
-  }
-}
-
-@keyframes spectra-presence-caret {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0.25;
-  }
-}
-
-@keyframes spectra-presence-press {
-  from {
-    opacity: 0.75;
-    transform: scale(0.35);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.15);
-  }
-}
-
-@keyframes spectra-presence-provisional {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes spectra-presence-ink {
-  0% {
-    transform: translateX(-100%);
-    opacity: 0;
-  }
-  18% {
-    opacity: 1;
-  }
-  82% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(100%);
-    opacity: 0;
   }
 }
 
@@ -11562,7 +11068,7 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   ) !important;
 }
 
-[data-spectra-held]::after {
+[data-spectra-held="human"]::after {
   content: "";
   position: absolute;
   inset: -1px;
@@ -11616,7 +11122,7 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
 
 .spectra-follow-toggle[data-following="true"] {
   border-color: transparent;
-  background: color-mix(in oklab, #7c5cf0 12%, var(--bg-elevated));
+  background: color-mix(in oklab, var(--ai-ink) 12%, var(--bg-elevated));
   color: var(--text-primary);
 }
 
@@ -13431,102 +12937,15 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
     filter var(--motion-fast) var(--ease-standard);
 }
 
-/* Afterwards (MOTION.md): what Spectra changed keeps a faint tint until it has
-   been seen, then fades. An outline, so it never replaces a node's own
-   background or shadow. */
-.spectra-artifact-main [data-ai-unseen] {
-  outline: 1px solid transparent;
-  outline-offset: 3px;
-  transition: outline-color var(--motion-slow) var(--ease-standard);
-}
-.spectra-artifact-main [data-ai-unseen="true"] {
-  outline-color: color-mix(in oklab, #8b6cf6 30%, transparent);
-}
-
-/* Spectra writing prose (MOTION.md, "Spectra writing"): a soft spectral band
-   sweeps the block being written, behind its text. Transform only; under
-   reduced motion the band settles out of view and the quiet tint remains.
-   List items keep the plain mark, since clipping would cut their markers. */
-.spectra-artifact-studio:is([data-ai-state="creating"], [data-ai-state="updating"])
-  .spectra-artifact-main
-  .ProseMirror
-  > [data-ai-region="true"]:not(ul, ol) {
-  overflow: clip;
-}
-.spectra-artifact-studio:is([data-ai-state="creating"], [data-ai-state="updating"])
-  .spectra-artifact-main
-  .ProseMirror
-  > [data-ai-region="true"]:not(ul, ol)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    100deg,
-    transparent 28%,
-    color-mix(in oklab, #8b6cf6 9%, transparent) 40%,
-    color-mix(in oklab, #4f9fe6 12%, transparent) 50%,
-    color-mix(in oklab, #40c48e 9%, transparent) 60%,
-    transparent 72%
-  );
-  transform: translateX(-100%);
-  animation: spectra-ai-band 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
 @keyframes spectra-ai-band {
   to {
     transform: translateX(100%);
   }
 }
 
-/* The same band over every other region Spectra writes: a card face, an
-   option, an event, a field (editor-field-moments.ts places it). It sits in
-   a layer over the work, clipped to the work, and lets go with a fade. */
-.spectra-ai-band-layer {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.spectra-ai-band {
-  position: absolute;
-  top: 0;
-  left: 0;
-  overflow: hidden;
-  border-radius: 6px;
-  transition: opacity var(--motion-slow) var(--ease-standard);
-}
-.spectra-ai-band.is-leaving {
-  opacity: 0;
-}
-.spectra-ai-band > i {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 28%,
-    color-mix(in oklab, #8b6cf6 8%, transparent) 40%,
-    color-mix(in oklab, #4f9fe6 10%, transparent) 50%,
-    color-mix(in oklab, #40c48e 8%, transparent) 60%,
-    transparent 72%
-  );
-  transform: translateX(-100%);
-  animation: spectra-ai-band 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-/* Spectra's words resolve from a slight blur, a chunk at a time (editor/ai-text-resolve.ts). */
+/* Spectra's words arrive in its ink and dry to the page's own, a few at a time (editor/ai-text-resolve.ts). */
 .spectra-ai-resolve {
-  animation: spectra-ai-resolve 440ms var(--ease-standard) both;
-}
-@keyframes spectra-ai-resolve {
-  from {
-    opacity: 0.15;
-    filter: blur(3px);
-  }
-  to {
-    opacity: 1;
-    filter: none;
-  }
+  animation: spectra-ink 420ms ease-out both;
 }
 
 /* A planner task: spectra-task.css. */
@@ -14172,9 +13591,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   background: linear-gradient(
     100deg,
     transparent 28%,
-    color-mix(in oklab, #8b6cf6 10%, transparent) 40%,
-    color-mix(in oklab, #4f9fe6 13%, transparent) 50%,
-    color-mix(in oklab, #40c48e 10%, transparent) 60%,
+    color-mix(in oklab, var(--ai-ink) 16%, transparent) 50%,
     transparent 72%
   );
   transform: translateX(-100%);
@@ -14192,7 +13609,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 html[data-spectra-motion="reduced"] .spectra-ai-touch > i {
   animation: none;
   transform: none;
-  background: color-mix(in oklab, #4f9fe6 8%, transparent);
+  background: color-mix(in oklab, var(--ai-ink) 8%, transparent);
 }
 
 /* A number field (components/ui/number-field.tsx): the figure and its two
@@ -14312,30 +13729,7 @@ span.number-field {
   box-shadow: 0 18px 40px -18px color-mix(in oklab, var(--text-primary) 38%, transparent);
 }
 
-/* The hand carrying it: the AI's own cursor, out of the page for the trip. */
-.spectra-carry-hand {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 81;
-  color: var(--presence-color);
-  pointer-events: none;
-  will-change: transform, opacity;
-  transform-origin: 4px 3px;
-  transition: opacity var(--motion-base) var(--ease-standard);
-}
 
-.spectra-carry-hand > * {
-  position: absolute;
-}
-
-.spectra-carry-hand[data-pressed] .spectra-presence-glyph {
-  scale: 0.9;
-}
-
-.spectra-carry-hand[data-leaving] {
-  opacity: 0 !important;
-}
 
 /* While its hand carries a work, the AI's cursor in the page is that hand. */
 html[data-spectra-carrying] .spectra-presence-actor[data-actor-kind="ai"] {
@@ -14447,6 +13841,107 @@ html[data-spectra-carrying] .spectra-presence-actor[data-actor-kind="ai"] {
 .spectra-thinking-body:focus-visible {
   outline: 1px solid var(--border-strong, currentColor);
   outline-offset: 2px;
+}
+/* Folded: one line, whose chevron comes with the pointer. */
+.spectra-thinking-line {
+  font-size: var(--text-caption);
+  line-height: 1.25rem;
+  color: var(--text-tertiary);
+}
+.spectra-thinking-fold {
+  border-radius: var(--radius-control);
+  outline: none;
+}
+.spectra-thinking-fold:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.spectra-thinking-chevron {
+  width: 13px;
+  height: 1.25rem;
+  flex: none;
+  color: var(--text-tertiary);
+  opacity: 0.55;
+  transition: rotate var(--motion-base) var(--ease-standard);
+}
+.spectra-thinking-fold:hover .spectra-thinking-chevron {
+  opacity: 1;
+}
+.spectra-thinking-fold[aria-expanded="true"] .spectra-thinking-chevron {
+  rotate: 180deg;
+}
+/* The end of what a command printed, as the program wrote it. */
+.spectra-trace-output {
+  max-height: 14rem;
+  margin: 4px 0 2px 23px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  padding: 8px 10px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+/* What ran by itself, opened: under its line in the trace, or in the list in Settings. */
+.spectra-ran {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 4px 0 6px;
+  font-size: var(--text-caption);
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+.spectra-trace-step .spectra-ran {
+  margin-left: 23px;
+}
+.spectra-ran-facts {
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+.spectra-ran .spectra-trace-output {
+  margin: 0;
+}
+.spectra-ran-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.spectra-ran-pictures > :is(button, span) {
+  height: 112px;
+  overflow: hidden;
+  border-radius: var(--radius-control, 8px);
+  background: var(--bg-secondary);
+  box-shadow: 0 0 0 1px var(--border-default);
+}
+.spectra-ran-pictures > span {
+  width: 150px;
+}
+.spectra-ran-pictures > button {
+  cursor: zoom-in;
+}
+.spectra-ran-pictures > button:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.spectra-ran-pictures img {
+  display: block;
+  width: auto;
+  height: 100%;
+  max-width: min(100%, 260px);
+  object-fit: cover;
+  object-position: top;
+}
+.spectra-ran-code pre {
+  max-height: 18rem;
+  overflow: auto;
+}
+.spectra-ran-code :where(figure) {
+  margin: 0;
 }
 .spectra-trace-list {
   scrollbar-width: thin;

@@ -5,6 +5,8 @@
  * plain public https is skipped: a missing picture costs nothing.
  */
 
+import { publicFetch } from "@/lib/public-fetch";
+
 export type PagePicture = { url: string; alt?: string };
 
 const HEAD_BYTES = 96_000;
@@ -40,7 +42,7 @@ function decode(value: string) {
 /** The content of the `<meta>` for the earliest of `keys` the page has. */
 function meta(html: string, keys: readonly string[]) {
   const found = new Map<string, string>();
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+  for (const tag of html.match(/<meta\b[^>]{0,4000}>/gi) ?? []) {
     const key = /\b(?:property|name)\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.toLowerCase();
     const content = /\bcontent\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]?.trim();
     if (key && content && !found.has(key)) found.set(key, decode(content));
@@ -83,13 +85,16 @@ export async function pagePicture(pageUrl: string, signal?: AbortSignal): Promis
   if (!url) return null;
   const deadline = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
+    const { response, url: from } = await publicFetch(url, {
       headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0 (compatible; SpectraPreview/1.0)" },
-      redirect: "follow",
+      redirects: 5,
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
-    if (!response.ok || !/text\/html/i.test(response.headers.get("content-type") ?? "")) return null;
-    return pictureInHead(await readHead(response), response.url || url);
+    if (!response.ok || !/text\/html/i.test(response.headers.get("content-type") ?? "")) {
+      await response.body?.cancel();
+      return null;
+    }
+    return pictureInHead(await readHead(response), from.toString());
   } catch {
     return null;
   }

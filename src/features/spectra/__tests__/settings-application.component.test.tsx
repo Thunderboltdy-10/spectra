@@ -25,6 +25,8 @@ vi.mock("convex/react", async (importOriginal) => ({
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: false }),
   // Signed out, every query is skipped: nothing to read.
   useQuery: () => undefined,
+  // Nor to write.
+  useMutation: () => Object.assign(async () => null, { withOptimisticUpdate: () => async () => null }),
 }));
 
 afterEach(() => {
@@ -63,23 +65,47 @@ describe("Settings application accessibility contract", () => {
     expect(screen.getByRole("combobox", { name: "Motion" }).textContent).toContain("Full");
   });
 
-  it("offers one choice per area, and stores Ask first for the area picked", () => {
-    render(
-      <ThemeProvider>
-        <SettingsApplication initialSection="ai" />
-      </ThemeProvider>,
-    );
-    expect(screen.getByRole("heading", { name: "Permissions", level: 2 })).toBeTruthy();
-    for (const label of ["Library", "Calendar", "Mail", "Connections", "Files on your computers"])
-      expect(screen.getByRole("combobox", { name: label }).textContent).toContain("Read and change");
-    const library = screen.getByRole("combobox", { name: "Library" });
-    fireEvent.keyDown(library, { key: "Enter" });
-    fireEvent.click(library);
-    fireEvent.click(screen.getByRole("option", { name: /Ask before changes/ }));
-    const stored = JSON.parse(window.localStorage.getItem("spectra:preferences:v2") ?? "null") as {
-      ai?: { permissionAskFirst?: string[]; permissionReadOff?: string[] };
-    } | null;
-    expect(stored?.ai).toMatchObject({ permissionAskFirst: ["library"], permissionReadOff: [] });
+  describe("permissions", () => {
+    const show = (ai?: object) => {
+      if (ai) window.localStorage.setItem("spectra:preferences:v2", JSON.stringify({ ...DEFAULT_SPECTRA_PREFERENCES, ai: { ...DEFAULT_SPECTRA_PREFERENCES.ai, ...ai } }));
+      render(
+        <ThemeProvider>
+          <SettingsApplication initialSection="permissions" />
+        </ThemeProvider>,
+      );
+    };
+    const stored = () => (JSON.parse(window.localStorage.getItem("spectra:preferences:v2") ?? "null") as { ai?: Record<string, unknown> } | null)?.ai;
+    const chosen = () => screen.getAllByRole("radio").filter((radio) => radio.getAttribute("aria-checked") === "true" || (radio as HTMLInputElement).checked).map((radio) => radio.textContent || radio.getAttribute("aria-label"));
+
+    it("starts as Balanced, and one row changed makes it Custom with a way back", () => {
+      show();
+      expect(chosen()[0]).toContain("Balanced");
+      const row = screen.getByRole("combobox", { name: "Sharing and publishing" });
+      expect(row.textContent).toContain("Ask first");
+      fireEvent.keyDown(row, { key: "Enter" });
+      fireEvent.click(row);
+      fireEvent.click(screen.getByRole("option", { name: "Allow" }));
+      expect(stored()).toMatchObject({ permissionProfile: "balanced", permissionRows: [{ row: "publish", answer: "allow" }] });
+      expect(chosen()).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Back to Balanced" }));
+      expect(stored()).toMatchObject({ permissionProfile: "balanced", permissionRows: [] });
+    });
+
+    it("gives Full access only after it is confirmed", () => {
+      show();
+      fireEvent.click(screen.getByRole("radio", { name: /Full access/ }));
+      expect(stored()?.permissionProfile ?? "balanced").toBe("balanced");
+      fireEvent.click(screen.getByRole("button", { name: "Give Full access" }));
+      expect(stored()).toMatchObject({ permissionProfile: "full" });
+    });
+
+    it("shows older choices as they still hold, and what is always so", () => {
+      show({ permissionAskFirst: ["calendar"], permissionReadOff: ["mail"] });
+      expect(screen.getByRole("combobox", { name: "Calendar and tasks" }).textContent).toContain("Ask first");
+      expect(screen.getByRole("combobox", { name: "Mail" }).textContent).toContain("Off");
+      expect(screen.getAllByText("Waits for you")).toHaveLength(2);
+      expect(screen.getAllByText("Never")).toHaveLength(2);
+    });
   });
 
   it("persists a setting as one versioned device preference document", () => {

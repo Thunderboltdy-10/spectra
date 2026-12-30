@@ -37,21 +37,18 @@ import { undoDay, useTaskMove } from "../../school/task-move";
 import { downloadDocumentBlob } from "../../components/artifact-studio-file-utils";
 import { COMMAND_TABS } from "../../commands";
 import { SMART_COMPLETION_TARGET } from "../../actions/protocol/semantic-action";
-import {
-  AREA_CHOICE_OPTIONS,
-  PERMISSION_AREA_DESCRIPTIONS,
-  PERMISSION_AREA_LABELS,
-  PERMISSION_AREAS_SHOWN,
-  areaChoice,
-  areaChoicePatch,
-  type AreaChoice,
-} from "../schema/ai-permissions";
+import { PermissionSettings } from "./permission-settings";
+import { SelectRow, SettingGroup, SettingRow, ToggleRow } from "./setting-rows";
 import { registerSettingsToggleControl } from "../../collaboration/settings-toggle-control";
 import { SETTINGS_SECTIONS, isSettingsSection, type SettingsSectionId } from "../settings-sections";
 import { settingsHref } from "../../app-map";
+import { useAccountHolder } from "../../administration/use-account-name";
+import { givenSignature, signatureInk, SIGNATURES } from "../../collaboration/signature";
+import { aiName } from "../../hand/hand";
+import type { CardStay } from "../../island/card-life";
 
 /*
- * The six sections, each its own address: /settings/<id> (01, "Settings").
+ * The sections, each its own address: /settings/<id> (01, "Settings").
  * Old addresses (?section=subscriptions, workbar, privacy) redirect to where
  * their rows went; see settings-sections.ts.
  */
@@ -73,44 +70,6 @@ const RETENTION_OPTIONS = [
 type SectionId = SettingsSectionId;
 const isSection = isSettingsSection;
 
-function SettingGroup({ title, description, children }: { title: string; description: string; children: ReactNode }) {
-  return (
-    <section data-setting-group className="grid gap-5 @min-[860px]/settings:grid-cols-[220px_minmax(0,1fr)] @min-[860px]/settings:gap-10">
-      <header className="pt-2">
-        <h2 className="font-display text-heading font-semibold text-[var(--text-primary)]">{title}</h2>
-        <p className="mt-1 max-w-2xl text-caption leading-5 text-[var(--text-secondary)]">{description}</p>
-      </header>
-      <div className="space-y-1">{children}</div>
-    </section>
-  );
-}
-
-function SettingRow({ label, description, choices, control }: { label: string; description?: string; choices?: readonly string[]; control: ReactNode }) {
-  // What meaning search reads: the words a person sees, with the choices a select hides.
-  const meaning = [label, description, choices?.length ? `Choices: ${choices.join(", ")}` : null].filter(Boolean).join(". ");
-  return (
-    <div data-setting-row data-setting-meaning={meaning} className="group flex min-h-[68px] items-center gap-4 rounded-card px-3.5 py-3 transition-colors hover:bg-[var(--bg-secondary)] sm:px-4">
-      <div className="min-w-0 flex-1">
-        <div className="text-ui font-medium text-[var(--text-primary)]">{label}</div>
-        {description ? <div className="mt-0.5 max-w-2xl text-micro leading-[18px] text-[var(--text-secondary)]">{description}</div> : null}
-      </div>
-      <div className="shrink-0">{control}</div>
-    </div>
-  );
-}
-
-function ToggleRow({ label, description, checked, onCheckedChange }: { label: string; description?: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
-  return <SettingRow label={label} description={description} control={<Switch checked={checked} onCheckedChange={onCheckedChange} aria-label={label} />} />;
-}
-
-function SelectRow({ label, description, value, options, onChange }: { label: string; description?: string; value: string; options: ReadonlyArray<{ value: string; label: string }>; onChange: (value: string) => void }) {
-  return (
-    <SettingRow label={label} description={description} choices={options.map((option) => option.label)} control={
-      <SelectField ariaLabel={label} value={value} onChange={onChange} options={options} />
-    } />
-  );
-}
-
 type SectionProps<K extends PreferenceSection> = {
   p: SpectraPreferences[K];
   update: (patch: Partial<SpectraPreferences[K]>) => void;
@@ -126,6 +85,49 @@ const ISLAND_CENTRE_OPTIONS = [
   { value: "screen", label: "Middle of the screen" },
 ];
 
+const CARD_OPTIONS = [
+  { value: "5", label: "For 5 seconds" },
+  { value: "10", label: "For 10 seconds" },
+  { value: "15", label: "For 15 seconds" },
+  { value: "30", label: "For 30 seconds" },
+  { value: "60", label: "For a minute" },
+  { value: "stay", label: "Until I put it away" },
+  { value: "never", label: "Never" },
+];
+
+function SignatureSettings({ p, update }: SectionProps<"ai">) {
+  const { accountId, name } = useAccountHolder();
+  const given = accountId ? givenSignature(accountId) : "violet";
+  const worn = p.signature === "auto" ? given : p.signature;
+  return (
+    <SettingGroup title="Your colour" description="Everything you and your AI do is drawn in it: the cursor, the words as they are written, and your place among the people in an artifact.">
+      <SettingRow
+        label="Your colour"
+        description={`${aiName(name)} goes by ${worn}. When someone in the same artifact has the same one, one of you wears another until the other leaves.`}
+        choices={SIGNATURES}
+        control={
+          <div role="group" aria-label="Your colour" className="flex flex-wrap justify-end gap-1.5">
+            {SIGNATURES.map((each) => (
+              <button
+                key={each}
+                type="button"
+                aria-pressed={each === worn}
+                aria-label={`${each[0]!.toUpperCase()}${each.slice(1)}`}
+                title={`${each[0]!.toUpperCase()}${each.slice(1)}`}
+                onClick={() => update({ signature: each === given ? "auto" : each })}
+                style={{ background: signatureInk(each) }}
+                className="grid size-7 place-items-center rounded-full text-[var(--sig-on)] outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-primary)]"
+              >
+                {each === worn ? <Icon name="check" size={14} /> : null}
+              </button>
+            ))}
+          </div>
+        }
+      />
+    </SettingGroup>
+  );
+}
+
 function IslandSettings({ p, update }: SectionProps<"ai">) {
   return (
     <SettingGroup title="The island" description="How the island at the bottom of every page waits for you.">
@@ -133,6 +135,8 @@ function IslandSettings({ p, update }: SectionProps<"ai">) {
       <SettingRow label="Where the island sits" description="The middle of the page moves as side columns open and close. The middle of the screen stays put." control={<SelectField ariaLabel="Where the island sits" value={p.islandCentre} onChange={(islandCentre) => update({ islandCentre: islandCentre as "page" | "screen" })} options={ISLAND_CENTRE_OPTIONS} />} />
       <SettingRow label="Pressing a thread tab" description="Pressing a tab opens its chat beside the page, or over the island. What you write then goes to it." control={<SelectField ariaLabel="Pressing a thread tab" value={p.islandTabOpens} onChange={(islandTabOpens) => update({ islandTabOpens: islandTabOpens as "side" | "card" })} options={ISLAND_TAB_OPTIONS} />} />
       <ToggleRow label="Always show thread tabs" description="When off, quiet tabs tuck away until you point at the island." checked={p.islandTabsAlwaysShown} onCheckedChange={(islandTabsAlwaysShown) => update({ islandTabsAlwaysShown })} />
+      <SelectRow label="When a chat finishes" description="How long its card stays over the island before it goes back into its tab. It waits while you point at it." value={p.islandFinished} options={CARD_OPTIONS} onChange={(value) => update({ islandFinished: value as CardStay })} />
+      <SelectRow label="When Spectra asks something" description="How long a question or an approval stays up by itself. Then it waits on its tab or on Spectra's icon, still unanswered, and a press brings it back." value={p.islandQuestions} options={CARD_OPTIONS} onChange={(value) => update({ islandQuestions: value as CardStay })} />
     </SettingGroup>
   );
 }
@@ -140,19 +144,14 @@ function IslandSettings({ p, update }: SectionProps<"ai">) {
 function ConversationSettings({ p, update }: SectionProps<"ai">) {
   return (
     <SettingGroup title="Conversations" description="How new messages continue, and what stays open while Spectra works.">
-      <ToggleRow label="Continue the current conversation" description="When off, an unassigned send begins a new conversation. Explicitly selected conversations still continue." checked={p.continueCurrentConversation} onCheckedChange={(continueCurrentConversation) => update({ continueCurrentConversation })} />
+      <ToggleRow label="Continue the current conversation" description="When off, each message starts a new thread, unless you have picked one." checked={p.continueCurrentConversation} onCheckedChange={(continueCurrentConversation) => update({ continueCurrentConversation })} />
       <ToggleRow label="Open the thread when I send" description="When off, the answer rises from its tab when it is ready." checked={p.openConversationAfterSend} onCheckedChange={(openConversationAfterSend) => update({ openConversationAfterSend })} />
-      <ToggleRow label="Open requests for input" description="Required questions expand automatically while the run waits for you." checked={p.expandRequiredInput} onCheckedChange={(expandRequiredInput) => update({ expandRequiredInput })} />
-      <ToggleRow label="Keep completed runs nearby" checked={p.retainCompletedRunTabs} onCheckedChange={(retainCompletedRunTabs) => update({ retainCompletedRunTabs })} />
+      <ToggleRow label="Keep finished threads in view" checked={p.retainCompletedRunTabs} onCheckedChange={(retainCompletedRunTabs) => update({ retainCompletedRunTabs })} />
       {p.retainCompletedRunTabs ? <SettingRow label="Keep completed runs for" control={<SelectField ariaLabel="Keep completed runs for" value={String(p.completedRunRetentionMinutes)} onChange={(next) => update({ completedRunRetentionMinutes: Number(next) })} options={RETENTION_OPTIONS} />} /> : null}
     </SettingGroup>
   );
 }
 
-/*
- * Settings → Spectra AI → Permissions. Only the user changes these: the AI's
- * settings command refuses any patch that touches them (see ai-permissions.ts).
- */
 const EDIT_CHOICES = [
   { value: "make", label: "Make the edit" },
   { value: "suggest", label: "Suggest it first" },
@@ -174,24 +173,6 @@ function EditSettings({ p, update }: SectionProps<"ai">) {
         checked={p.prepareWork}
         onCheckedChange={(prepareWork) => update({ prepareWork })}
       />
-    </SettingGroup>
-  );
-}
-
-function PermissionSettings({ p, update }: SectionProps<"ai">) {
-  const stored = { permissionAskFirst: p.permissionAskFirst, permissionReadOff: p.permissionReadOff };
-  return (
-    <SettingGroup title="Permissions" description="Spectra reads and makes changes for you, and every change can be undone. Sending, inviting people, sharing, publishing and deleting always ask you first.">
-      {PERMISSION_AREAS_SHOWN.map((area) => (
-        <SelectRow
-          key={area}
-          label={PERMISSION_AREA_LABELS[area]}
-          description={PERMISSION_AREA_DESCRIPTIONS[area]}
-          value={areaChoice(stored, area)}
-          options={AREA_CHOICE_OPTIONS}
-          onChange={(choice) => update(areaChoicePatch(stored, area, choice as AreaChoice))}
-        />
-      ))}
     </SettingGroup>
   );
 }
@@ -566,10 +547,10 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
         </SettingGroup>
         <ConversationSettings p={preferences.ai} update={updateSection("ai")} />
         <EditSettings p={preferences.ai} update={updateSection("ai")} />
-        <PermissionSettings p={preferences.ai} update={updateSection("ai")} />
         <RuntimeSettings />
       </div>
     ),
+    permissions: <PermissionSettings p={preferences.ai} update={updateSection("ai")} />,
     writing: <WritingSettings p={preferences.writing} update={updateSection("writing")} refreshConfirmedPreferences={refreshConfirmedPreferences} />,
     day: (
       <div className="space-y-10">
@@ -581,6 +562,7 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
       <div className="space-y-10">
         <AppearanceSettings p={preferences.appearance} update={updateSection("appearance")} />
         <IslandSettings p={preferences.ai} update={updateSection("ai")} />
+        <SignatureSettings p={preferences.ai} update={updateSection("ai")} />
         <FocusSettings p={preferences.accessibility} update={updateSection("accessibility")} />
         <WorkbarSettings p={preferences.workbar} update={updateSection("workbar")} />
       </div>

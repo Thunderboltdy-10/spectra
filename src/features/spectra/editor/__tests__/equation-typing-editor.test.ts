@@ -40,6 +40,7 @@ describe("maths found while typing", () => {
     open();
     type("so x^");
     expect(equations()).toEqual(["x"]);
+    expect(editor.getText()).toBe("so ");
     const { selection } = editor.state;
     expect(selection instanceof NodeSelection && selection.node.type.name).toBe("inlineEquation");
   });

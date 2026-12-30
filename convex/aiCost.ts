@@ -8,6 +8,12 @@ import { vTokenKinds } from "./aiCostSchema";
 import { logAiUsage } from "./usageLog";
 import { effectiveLimit } from "./limitsShared";
 import { LIMITS } from "../shared/limits";
+import { costMicros, longPromptPrice, priceKey, type ModelPrice } from "../shared/ai-price";
+import { addUsageHours, type CountedModel } from "./aiUsage";
+import type { UsagePart } from "../shared/code-usage";
+import { onPlan, readModelSettings } from "../shared/models";
+
+export { costMicros, priceKey, type ModelPrice };
 
 /*
  * What AI costs (docs/workspace/06-data.md, "AI"). Every model call is kept as
@@ -27,6 +33,8 @@ export const AI_ALLOWANCE_WARN_SHARE = 0.8;
 
 const ARTIFICIAL_ANALYSIS_URL = "https://artificialanalysis.ai/api/v2/language/models/free";
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+/** The model of Spectra AI's own answers (harness/anthropic.ts), so its price is there before its first one. */
+const ANSWERS_MODEL = "anthropic/claude-haiku-5.5";
 /** Models priced in the last month keep being priced each day. */
 const TRACK_DAYS = 30;
 
@@ -41,36 +49,14 @@ export type ModelUsageEntry = TokenKinds & {
   reportedCostMicros?: number;
   /** The calls also paid for a web search, which has no tokens: the reported cost is the bill. */
   billedAsReported?: boolean;
+  /** Requests past the length where this model costs more. */
+  long?: boolean;
 };
-
-/** Dollars per million tokens of each kind. */
-export type ModelPrice = { input: number; cachedInput?: number; output: number; reasoning?: number };
 
 const ZERO: TokenKinds = { input: 0, cachedInput: 0, output: 0, reasoning: 0 };
 
-/**
- * Keeping input for later requests costs a quarter more than reading it, at
- * both makers that charge for it (OpenAI from GPT-5.6, Anthropic).
- * https://openrouter.ai/docs/guides/best-practices/prompt-caching
- */
-const CACHE_WRITE_EXTRA = 0.25;
-
 export const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 export const month = (at: number) => new Date(at).toISOString().slice(0, 7);
-
-/**
- * The name a price is found under. OpenRouter says "openai/gpt-5.5",
- * Artificial Analysis "gpt-5-5", a subscription "codex/gpt-5.5": all one model.
- */
-export function priceKey(model: string) {
-  const last = model.trim().toLowerCase().split("/").pop() ?? "";
-  return last
-    .replace(/:.*$/, "")
-    .replace(/-\d{4}-?\d{2}-?\d{2}$/, "")
-    .replace(/[._\s]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-}
 
 function count(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
@@ -94,26 +80,10 @@ export function usageEntries(usage: unknown): ModelUsageEntry[] {
       calls: count(row.calls),
       ...(count(row.cacheWrite) ? { cacheWrite: Math.min(count(row.cacheWrite), count(row.input)) } : {}),
       ...(row.billedAsReported === true ? { billedAsReported: true } : {}),
+      ...(row.long === true ? { long: true } : {}),
       ...(typeof row.reportedCostMicros === "number" ? { reportedCostMicros: count(row.reportedCostMicros) } : {}),
     }];
   });
-}
-
-/**
- * Tokens times price. Reasoning is part of output, and is billed at the
- * reasoning price only where a provider prices it apart. Cached input without
- * its own price is billed as input: never cheaper than the bill.
- */
-export function costMicros(tokens: TokenKinds & { cacheWrite?: number }, price: ModelPrice) {
-  const reasoningApart = price.reasoning !== undefined && price.reasoning !== price.output;
-  const output = reasoningApart ? tokens.output - tokens.reasoning : tokens.output;
-  return Math.round(
-    tokens.input * price.input +
-      (tokens.cacheWrite ?? 0) * price.input * CACHE_WRITE_EXTRA +
-      tokens.cachedInput * (price.cachedInput ?? price.input) +
-      output * price.output +
-      (reasoningApart ? tokens.reasoning * price.reasoning! : 0),
-  );
 }
 
 const addKinds = (a: TokenKinds, b: TokenKinds): TokenKinds => ({
@@ -155,6 +125,8 @@ export type MeteredCost = {
   reportedCostMicros: number;
   /** Models sent to be priced late: their cost so far arrives with the price. */
   lateKeys?: string[];
+  /** Tokens of each model counted so far, for the use by hour and model (aiUsage.ts). */
+  models?: CountedModel[];
 };
 
 /** A cumulative usage report, priced and summed by who paid. */
@@ -164,7 +136,7 @@ async function pricedTotals(ctx: QueryCtx, entries: ModelUsageEntry[], at: numbe
   const unpriced: ModelUsageEntry[] = [];
   for (const entry of entries) {
     const price = prices.get(priceKey(entry.model));
-    const priced = price ? costMicros(entry, price) : 0;
+    const priced = price ? costMicros(entry, entry.long ? longPromptPrice(entry.model, price) : price) : 0;
     const cost = entry.billedAsReported ? Math.max(priced, entry.reportedCostMicros ?? 0) : priced;
     if (!price && anyTokens(entry) && entry.model !== "unknown") unpriced.push(entry);
     if (entry.source === "own_subscription") {
@@ -245,6 +217,10 @@ export async function recordRunCost(
     now: number;
     /** The worker whose report this is, so a late price lands on its count. None for work outside a run. */
     run?: { runId: Id<"spectraAiRuns">; executionId: string; workerId: string };
+    /** What it was used in; what isn't a run is Spectra's own work beside them. */
+    part?: UsagePart;
+    /** The code project the run was for. */
+    project?: Id<"spectraArtifacts">;
   },
 ): Promise<MeteredCost | undefined> {
   const entries = usageEntries(input.usage);
@@ -260,6 +236,7 @@ export async function recordRunCost(
   };
   await addToMonth(ctx, { accountId: input.accountId, schoolId: input.schoolId, growth, newRun: input.newRun, now: input.now });
   logRunGrowth(input.accountId, input.schoolId, entries, growth);
+  const models = await addUsageHours(ctx, { accountId: input.accountId, entries, before: before?.models, now: input.now, project: input.project, part: input.part ?? "background" });
   const sent = new Set(before?.lateKeys ?? []);
   const late = unpriced.filter((entry) => !sent.has(priceKey(entry.model)));
   if (late.length)
@@ -267,16 +244,18 @@ export async function recordRunCost(
       accountId: input.accountId,
       month: month(input.now),
       ...input.run,
-      entries: late.map(({ source, model, input: tokensIn, cachedInput, output, reasoning, cacheWrite }) => ({
+      entries: late.map(({ source, model, input: tokensIn, cachedInput, output, reasoning, cacheWrite, long }) => ({
         source,
         model,
         tokens: { input: tokensIn, cachedInput, output, reasoning },
         ...(cacheWrite ? { cacheWrite } : {}),
+        ...(long ? { long } : {}),
       })),
     });
   const lateKeys = [...sent, ...late.map((entry) => priceKey(entry.model))];
   return {
     ...(lateKeys.length ? { lateKeys: [...new Set(lateKeys)] } : {}),
+    models,
     tokens: before ? addKinds(before.tokens, growth.tokens) : totals.tokens,
     ownTokens: before ? addKinds(before.ownTokens, growth.ownTokens) : totals.ownTokens,
     costMicros: Math.max(totals.costMicros, before?.costMicros ?? 0),
@@ -361,26 +340,32 @@ export async function allowanceMicros(ctx: QueryCtx, accountId: Id<"accounts">, 
 
 export const ALLOWANCE_SPENT_MESSAGE = "You've used this month's AI. It resets on the 1st.";
 
-/** Whether the person runs on their own subscription, which the allowance never limits. */
-async function usesOwnSubscription(ctx: QueryCtx, accountId: Id<"accounts">) {
+/** Whether a plan of their own answers, or goes on where Spectra AI is used up: the allowance never limits those. */
+async function hasOwnSubscription(ctx: QueryCtx, accountId: Id<"accounts">) {
   const layers = await ctx.db
     .query("accountPreferences")
     .withIndex("by_account", (q) => q.eq("accountId", accountId))
     .take(50);
   const layer = layers.find((row) => row.scope === "account");
-  const ai = (layer?.values as { ai?: { runtime?: unknown } } | undefined)?.ai;
-  return ai?.runtime === "codex" || ai?.runtime === "claude";
+  const { main, atLimit } = readModelSettings((layer?.values as { ai?: unknown } | undefined)?.ai);
+  return [main, ...atLimit].some((choice) => onPlan(choice.maker));
 }
 
-/** New runs wait once the month's allowance is used; a run in progress finishes its answer. */
-export async function assertAiAllowance(ctx: QueryCtx, accountId: Id<"accounts">, now: number) {
+/** Until when the month's Spectra AI is used up. Null while there is some left. */
+export async function allowanceSpentUntil(ctx: QueryCtx, accountId: Id<"accounts">, now: number): Promise<number | null> {
   const row = await ctx.db
     .query("aiUsageMonth")
     .withIndex("by_account_month", (q) => q.eq("accountId", accountId).eq("month", month(now)))
     .unique();
-  if (!row) return;
-  if (row.costMicros < (await allowanceMicros(ctx, accountId))) return;
-  if (await usesOwnSubscription(ctx, accountId)) return;
+  if (!row || row.costMicros < (await allowanceMicros(ctx, accountId))) return null;
+  const today = new Date(now);
+  return Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1);
+}
+
+/** New runs wait once the month's allowance is used; a run in progress finishes its answer. */
+export async function assertAiAllowance(ctx: QueryCtx, accountId: Id<"accounts">, now: number) {
+  if ((await allowanceSpentUntil(ctx, accountId, now)) === null) return;
+  if (await hasOwnSubscription(ctx, accountId)) return;
   throw new Error(ALLOWANCE_SPENT_MESSAGE);
 }
 
@@ -605,7 +590,7 @@ function configuredModels() {
     "SPECTRA_DAILY_MODEL_ID",
     "SPECTRA_JUDGE_MODEL_ID",
     "SPECTRA_SEARCH_MODEL_ID",
-  ].flatMap((name) => (process.env[name]?.trim() ? [process.env[name]!.trim()] : []));
+  ].flatMap((name) => (process.env[name]?.trim() ? [process.env[name]!.trim()] : [])).concat(ANSWERS_MODEL);
 }
 
 /** The daily price job. */
@@ -621,11 +606,22 @@ export const refreshPrices = internalAction({
   },
 });
 
+/** Models asked about for the first time, outside a run (aiUsage.ts). */
+export const priceModels = internalAction({
+  args: { keys: v.array(v.string()) },
+  handler: async (ctx, { keys }): Promise<null> => {
+    const prices = await fetchPrices(keys);
+    if (prices.length) await ctx.runMutation(internal.aiCost.savePrices, { prices, at: Date.now() });
+    return null;
+  },
+});
+
 const vLateEntry = v.object({
   source: v.union(v.literal("spectra"), v.literal("own_subscription")),
   model: v.string(),
   tokens: vTokenKinds,
   cacheWrite: v.optional(v.number()),
+  long: v.optional(v.boolean()),
 });
 
 /** A run used a model with no price yet: price it now and add its cost to the month it was used in. */
@@ -671,7 +667,7 @@ export const addLateCost = internalMutation({
     for (const entry of args.entries) {
       const price = byKey.get(priceKey(entry.model));
       if (!price) continue;
-      const priced = costMicros({ ...entry.tokens, cacheWrite: entry.cacheWrite }, price);
+      const priced = costMicros({ ...entry.tokens, cacheWrite: entry.cacheWrite }, entry.long ? longPromptPrice(entry.model, price) : price);
       if (entry.source === "own_subscription") own += priced;
       else cost += priced;
     }

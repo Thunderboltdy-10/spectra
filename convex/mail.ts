@@ -4,12 +4,15 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalQuery, query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
+import { noteLooking } from "./backgroundWork";
 import { getAuthenticatedAccount } from "./identityShared";
 import { abilityStates, CONNECTION_PALETTE } from "./connectionsShared";
 import { raiseNeedsYou, settleNeedsYou } from "./needsYou";
 import { connectionUsed, storeChannelRow } from "./providerChannelsShared";
+import { withoutElements, withoutTags } from "../shared/markup";
 import { SORT_BACKLOG } from "../src/features/spectra/mail/sorting";
 import { dropKept, queueKeep } from "./mailStore";
+import { dropReplies } from "./mailRepliesShared";
 
 /*
  * Mail (docs/workspace/05-mail.md). Spectra is not a mail server: received
@@ -109,11 +112,9 @@ export function cleanRecipients(list: readonly Recipient[]): Recipient[] {
 
 /** The words of an email body, for previews and the plain-text copy. */
 export function plainOfHtml(html: string) {
-  return html
-    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+  return withoutTags(withoutElements(html, ["style", "script"])
+    .replace(/<br\s{0,9}\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, "\n"))
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
@@ -154,6 +155,11 @@ function boxWire(box: Doc<"mailboxes">, connection: Doc<"cloudConnections"> | nu
     isDefault: box.isDefault === true,
     sorting: box.sorting === true,
     sortingSince: box.sorting === true ? sortingSince(box) : null,
+    replies: box.replies === true,
+    alone: box.alone !== false,
+    /** They have said what Spectra may do with it. An inbox sorted before this was asked has answered. */
+    asked: box.askedAt !== undefined || box.sorting === true,
+    kept: box.keep !== false,
   };
 }
 
@@ -233,6 +239,7 @@ export const checkOnOpen = mutation({
     // Exactly one default while any is left.
     const left = await ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(BOXES_PER_ACCOUNT);
     if (left.length && !left.some((row) => row.isDefault)) await ctx.db.patch(left[0]!._id, { isDefault: true, updatedAt: at });
+    await noteLooking(ctx, accountId);
     // Opening Mail catches the kept copy up, where no ping came (local, or a lapsed watch).
     for (const row of left) await queueKeep(ctx, row, at);
     return { created, removed };
@@ -269,12 +276,15 @@ export const setSorting = mutation({
     const accountId = await me(ctx);
     const rows = await ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(BOXES_PER_ACCOUNT);
     const at = Date.now();
-    // From now on only what arrives is sorted, with the newest few already there (SORT_BACKLOG).
-    for (const row of rows) if (Boolean(row.sorting) !== on) await ctx.db.patch(row._id, { sorting: on, sortingSince: on ? at : undefined, updatedAt: at });
-    // Without sorting there is no digest.
-    if (!on) for (const row of rows) await dropDigests(ctx, row._id);
+    for (const row of rows) await setBoxSorting(ctx, row, on, at);
   },
 });
+
+/** From now on only what arrives is sorted, with the newest few already there (SORT_BACKLOG). Without sorting there is no digest. */
+export async function setBoxSorting(ctx: MutationCtx, box: Doc<"mailboxes">, on: boolean, at: number) {
+  if (Boolean(box.sorting) !== on) await ctx.db.patch(box._id, { sorting: on, sortingSince: on ? at : undefined, updatedAt: at });
+  if (!on) await dropDigests(ctx, box._id);
+}
 
 async function dropDigests(ctx: MutationCtx, mailboxId: Id<"mailboxes">) {
   const rows = await ctx.db.query("mailDigest").withIndex("by_mailbox_message", (q) => q.eq("mailboxId", mailboxId)).take(DIGEST_PAGE);
@@ -293,6 +303,7 @@ export const dropDigestPage = internalMutation({
  */
 async function dropMailbox(ctx: MutationCtx, box: Doc<"mailboxes">) {
   await dropDigests(ctx, box._id);
+  await dropReplies(ctx, box._id);
   await dropKept(ctx, box._id);
   await ctx.db.delete(box._id);
   for (const state of ["draft", "scheduled", "failed"] as const) {
@@ -468,16 +479,35 @@ export const createEmail = mutation({
   },
 });
 
+/** An email the AI made ready again, before the person touched it: the same draft, with the new words. */
+export async function rewriteDraft(ctx: MutationCtx, row: Doc<"emailEnvelopes">, input: Parameters<typeof createDraft>[2]) {
+  const to = [input.to, input.cc, input.bcc].map((list) => cleanRecipients(list ?? []));
+  const said = (lists: Recipient[][]) => JSON.stringify(lists.map((list) => list.map((one) => one.address.toLowerCase()).sort()));
+  if (row.state !== "draft" || row.editingAt || said(to) !== said([row.to, row.cc, row.bcc])) return false;
+  await ctx.db.patch(row._id, {
+    subject: (input.subject ?? "").slice(0, 500),
+    bodyHtml: (input.bodyHtml ?? "").slice(0, MAX_BODY),
+    attachments: await checkAttachments(ctx, row.accountId, input.attachments ?? []),
+    updatedAt: Date.now(),
+  });
+  return true;
+}
+
 /**
- * The AI's Send, after the person approved the card that showed who it goes
- * to and what it says: written and put on its way in one step, with the same
- * ten seconds to undo, or at the time asked.
+ * The AI's Send, once the person pressed it on the card that showed who it
+ * goes to and what it says, with the same ten seconds to undo, or at the time
+ * asked. `draft` is the email as it waited in Drafts: what it says now goes,
+ * so words the person changed there are kept, and one they sent or deleted
+ * themselves is left as it is.
  */
 export const sendNew = mutation({
-  args: { ...draftFields, sendAt: v.optional(v.number()) },
-  handler: async (ctx, { sendAt, ...input }) => {
+  args: { ...draftFields, sendAt: v.optional(v.number()), draft: v.optional(v.id("emailEnvelopes")) },
+  handler: async (ctx, { sendAt, draft, ...input }) => {
     const accountId = await me(ctx);
-    const id = await createDraft(ctx, accountId, { ...input, origin: "ai" });
+    const held = draft ? await ctx.db.get(draft) : null;
+    if (draft && held?.accountId !== accountId) throw new Error("EMAIL_DRAFT_GONE: The draft was deleted, so nothing was sent.");
+    if (held && held.state !== "draft") return { id: held._id, status: held.state };
+    const id = held?._id ?? (await createDraft(ctx, accountId, { ...input, origin: "ai" }));
     const row = await ctx.db.get(id);
     if (!row) throw new Error("EMAIL_NOT_FOUND");
     // The approval card already showed every recipient.
@@ -780,6 +810,9 @@ async function backlogLeft(ctx: Ctx, box: Doc<"mailboxes">) {
   return Math.max(0, SORT_BACKLOG - taken.length);
 }
 
+/** The same for the background's sorting (mailWork.ts). */
+export const sortingLeft = async (ctx: Ctx, box: Doc<"mailboxes">) => ({ since: sortingSince(box), left: await backlogLeft(ctx, box) });
+
 /** What sorting may still take for this box: what arrives from `since`, and `backlogLeft` older ones. */
 export const sortingWindow = query({
   args: { mailboxId: v.id("mailboxes") },
@@ -795,12 +828,12 @@ export const keepDigest = mutation({
     mailboxId: v.id("mailboxes"),
     rows: v.array(v.object({
       messageId: v.string(), from: v.string(), subject: v.string(), snippet: v.string(),
-      lane: v.union(v.literal("needs_you"), v.literal("other")), receivedAt: v.number(),
+      lane: v.union(v.literal("needs_you"), v.literal("other")), answer: v.optional(v.boolean()), receivedAt: v.number(),
     })),
   },
   handler: async (ctx, { mailboxId, rows }) => {
     const box = await ownBox(ctx, mailboxId);
-    if (!box.sorting) return { kept: 0 };
+    if (!box.sorting && !box.replies) return { kept: 0 };
     const at = Date.now();
     const since = sortingSince(box);
     let older = await backlogLeft(ctx, box);
@@ -815,7 +848,7 @@ export const keepDigest = mutation({
       }
       await ctx.db.insert("mailDigest", {
         accountId: box.accountId, mailboxId: box._id, messageId: entry.messageId.slice(0, 400), from: entry.from.slice(0, 200),
-        subject: entry.subject.slice(0, 300), snippet: entry.snippet.slice(0, 200), lane: entry.lane, receivedAt: entry.receivedAt,
+        subject: entry.subject.slice(0, 300), snippet: entry.snippet.slice(0, 200), lane: entry.lane, ...(entry.answer ? { answer: true } : {}), receivedAt: entry.receivedAt,
         expiresAt: at + DIGEST_KEEP_MS,
       });
       kept += 1;
@@ -849,9 +882,12 @@ export async function sweepMail(ctx: MutationCtx, now: number, limit: number) {
   for (const row of digests) await ctx.db.delete(row._id);
   const kept = await ctx.db.query("mailMessages").withIndex("by_expires", (q) => q.lt("expiresAt", now)).take(limit);
   for (const row of kept) await ctx.db.delete(row._id);
+  const replies = await ctx.db.query("mailReplies").withIndex("by_expires", (q) => q.lt("expiresAt", now)).take(limit);
+  for (const row of replies) await ctx.db.delete(row._id);
   const removed: Record<string, number> = {};
   if (sent.length) removed.emailEnvelopes = sent.length;
   if (digests.length) removed.mailDigest = digests.length;
   if (kept.length) removed.mailMessages = kept.length;
-  return { removed, more: sent.length === limit || digests.length === limit || kept.length === limit };
+  if (replies.length) removed.mailReplies = replies.length;
+  return { removed, more: sent.length === limit || digests.length === limit || kept.length === limit || replies.length === limit };
 }

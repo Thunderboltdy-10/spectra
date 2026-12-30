@@ -1,34 +1,27 @@
 import { jsonSize, traceEvent, traceSpan } from "./run-trace";
 import { SPECTRA_AGENT_ID } from "../../../../../shared/agents/builtin";
-import {
-  RUNTIME_NAMES,
-  subscriptionModelCaller,
-  subscriptionProviderFrom,
-  runtimeOrderFor,
-  withRuntimeChain,
-  SUBSCRIPTION_STALL_MS,
-  type RuntimeChainCaller,
-  type RuntimeLink,
-  type RuntimeName,
-  type RuntimeTarget,
-  type SubscriptionProvider,
-  type UnreachableRuntime,
-} from "./subscription-runtime";
+import { answeringAi, firstOf, roomOf, type ChosenRuntime, type Standing } from "./answering";
+import type { Answerer, Move } from "../../../../../shared/model-switch";
+import type { SessionPorts } from "./session-runtime";
+import type { TalkPort } from "./spectra-caller";
+import { computerStepLabel } from "./tools/computer";
 import type { HarnessBackend } from "./backend";
 import { modelThreadTitleWriter, type ThreadTitleWriter } from "./thread-title";
 import { createCompactor } from "./compaction";
 import {
   emptyLoopState,
+  messagesForModel,
   runHarnessLoop,
   type Compactor,
+  type AnsweredBy,
   type LoopBudgets,
   type LoopOutcome,
   type LoopState,
   type ModelCaller,
   ALREADY_READ_RESULT,
 } from "./loop";
-import { callSpectraModel, configuredContextWindow, createOpenRouterCaller, spectraModelContextWindow } from "./model";
-import { permissionDecision, permissionSummary, type PermissionPrefs } from "./permissions";
+import { callSpectraModel } from "./model";
+import { closedAreas, permissionDecision, permissionSummary, type PermissionPrefs } from "./permissions";
 import { environmentChange, environmentPrompt, sharedPrompt, type EnvironmentInput } from "./prompt";
 import { SUMMARY_INSTRUCTIONS } from "./compaction";
 import { handStep } from "./hand-step";
@@ -51,6 +44,8 @@ import type {
   ToolEffect,
   WidgetOutput,
 } from "./types";
+import { commandRan } from "../../device-jobs/command-ran";
+import type { Ran } from "../../../../../shared/ran";
 
 /*
  * One Spectra run: the system prompt and environment, this thread's history,
@@ -63,7 +58,7 @@ export type HarnessEvent =
   | { type: "text"; delta: string }
   | { type: "text_reset"; text: string }
   | { type: "step_start"; id: string; label: string; effect: ToolEffect; work?: string; detail?: string; hand?: HandStep }
-  | { type: "step_end"; id: string; ok: boolean; label: string; durationMs: number; detail?: string; change?: { added: number; removed: number } }
+  | { type: "step_end"; id: string; ok: boolean; label: string; durationMs: number; detail?: string; change?: { added: number; removed: number }; /** The end of what a command printed. */ output?: string; /** What ran by itself for it; `noted` when the tool already kept it (device-jobs/ask.ts). */ ran?: Ran; noted?: true }
   | { type: "reasoning"; id: string; delta: string; done?: boolean }
   | { type: "artifact"; artifact: ArtifactTouch }
   /** Everything the run has read that its reply may cite, so far. */
@@ -72,7 +67,9 @@ export type HarnessEvent =
   | { type: "widget"; id: string; widget: WidgetOutput }
   /** Who the conversation is with: once at the start when it is an agent, and at every hand-off. */
   | { type: "agent"; agent: AgentRef; start?: true; handoff?: AgentHandoff }
-  | { type: "visual_draft"; id: string; withdrawn?: true; kind?: "widget" | "code"; title?: string; workId?: string; path?: string; from?: number; text?: string }
+  /** Who writes the reply: once as the run begins, and wherever that changes. */
+  | { type: "answering"; by: Answerer; move?: Move }
+  | { type: "visual_draft"; id: string; withdrawn?: true; kind?: "widget" | "code" | "work"; workType?: string; title?: string; workId?: string; path?: string; from?: number; text?: string; whole?: true }
   | { type: "ui_event"; key: string; payload?: Record<string, unknown> }
   | { type: "compacted"; summary: string }
   | { type: "input_required"; pending: PendingInput }
@@ -115,6 +112,8 @@ export type HarnessRunInput = {
   refreshEnvironment?: () => Promise<Pick<EnvironmentInput, "bridge" | "app"> | null>;
   permissions: PermissionPrefs;
   workspaceId?: string;
+  /** A schedule's run: the few tools it has (tools/index.ts). */
+  schedule?: { mail: boolean };
   /** The thread has no generated name yet. */
   wantTitle?: boolean;
   /** Resume a paused run with the user's answer. */
@@ -123,15 +122,20 @@ export type HarnessRunInput = {
   restore?: LoopState;
   callModel?: ModelCaller;
   /** The user's own choice of who runs the work. Unset is Spectra's model. */
-  runtime?: RuntimeTarget & {
-    provider?: unknown;
-    /** What to try, in order, when the chosen runtime can't answer. Unset is Spectra's model. */
-    then?: RuntimeName[];
-    /** Each subscription's chosen model, for when the run moves to it. */
-    models?: Partial<Record<SubscriptionProvider, string>>;
-    /** Runtimes the person's computer said it can't reach as they sent. */
-    unreachable?: UnreachableRuntime[];
-  };
+  runtime?: ChosenRuntime;
+  /**
+   * The thread's own conversation with Codex or Claude, kept on the person's
+   * computer. Unset: each message starts one from the transcript.
+   */
+  computer?: Omit<SessionPorts, "runId" | "link" | "coding">;
+  /** The thread's own conversation with Spectra AI, kept by Spectra. Unset: each message starts one from the transcript. */
+  talk?: TalkPort;
+  /** What was heard of somebody's limit, for the next run to know. */
+  onStanding?: (news: Standing) => void;
+  /** The person sent a message that waits to join the run. */
+  steerWaiting?: () => boolean;
+  /** Whether a run that was cut off was stopped by the person, not taken over by another worker. */
+  stoppedByPerson?: () => Promise<boolean>;
   titleWriter?: ThreadTitleWriter | null;
   /** The titles of the user's other conversations, read only when a title is written. */
   otherThreadTitles?: () => Promise<string[]>;
@@ -141,6 +145,8 @@ export type HarnessRunInput = {
   textFlushMs?: number;
   /** Hand the run to a fresh worker at the next tool boundary. */
   shouldYield?: () => boolean;
+  /** The person wants another model at once: the same, but where it is now. */
+  changeNow?: AbortSignal;
 };
 
 export type HarnessRunResult = LoopOutcome & {
@@ -157,13 +163,16 @@ export type HarnessRunResult = LoopOutcome & {
   carriedReads: CarriedRead[];
   /** What the run read, in short, so the thread's next message knows what is already known. */
   readDigest?: string;
-  /** Who answered last: the person's runtime, or the one the run moved to. */
-  finishedWith: RuntimeName;
-  /** The run left the person's runtime for the next in their order. */
-  moved: boolean;
+  /** Who answered, whose place it took, and where that changed on the way. */
+  answered: AnsweredBy;
 };
 
 const TITLE_CONTEXT_MS = 250;
+/** Moves kept with one reply. A run that changes hands more often than this is told by its last one. */
+const MOVES_KEPT = 12;
+
+/** What is kept of a command's output with its step; all of it stays on the computer. */
+const OUTPUT_CHARS = 4_000;
 
 function userMessage(prompt: string, attachments?: HarnessContentPart[]): HarnessMessage {
   if (!attachments?.length) return { role: "user", content: prompt };
@@ -187,7 +196,7 @@ export const modelSummariser = async ({ transcript, signal, runtime, instruction
 
 export function defaultCompactor(runtime?: HarnessRunInput["runtime"]): Compactor {
   return createCompactor({
-    contextWindow: configuredContextWindow() ?? (() => spectraModelContextWindow()),
+    contextWindow: () => roomOf(firstOf(runtime)),
     summarise: request => modelSummariser({ ...request, runtime }),
   });
 }
@@ -212,12 +221,38 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     places: input.environment.places,
     learner: input.environment.user?.role === "student",
     ...(input.permissions.suggestEdits ? { suggestEdits: true } : {}),
+    closed: closedAreas(input.permissions),
     ...(input.environment.app ? { app: input.environment.app } : {}),
     ...(input.environment.passport ? { passport: { app: input.environment.passport.app } } : {}),
     ...(input.environment.workChat?.role === "helper" ? { helper: true } : {}),
+    ...(input.schedule ? { schedule: input.schedule } : {}),
     // The environment's clock, moved on by the run's own: an eval's fixed day stays that day.
     now: () => (input.environment.now ?? started) + (now() - started),
   });
+  const emit = (event: HarnessEvent) => {
+    try {
+      input.sink.emit(event);
+    } catch {
+      // A dropped live event is recovered from the checkpoint.
+    }
+  };
+  let latestText = "";
+  const moves: Move[] = [...((input.resume?.state ?? input.restore)?.answered?.moves ?? [])];
+  const ai = answeringAi(input, (move) => answersNow({ ...move, at: latestText.length }));
+  const answered = (): AnsweredBy => {
+    const instead = ai.instead();
+    return { by: ai.who(), ...(instead ? { instead } : {}), ...(input.runtime?.choice ? { choice: input.runtime.choice } : {}), moves };
+  };
+  /** The page draws one quiet line where the one who answers changed. */
+  const answersNow = (move?: Move) => {
+    if (move && moves.length < MOVES_KEPT) moves.push(move);
+    emit({ type: "answering", by: move?.to ?? ai.who(), ...(move ? { move } : {}) });
+  };
+  // Its own tools for the person's computer, for as long as the one that answers has them.
+  if (ai.computer) {
+    session.coding = ai.computer.guide;
+    Object.defineProperty(session, "computer", { get: ai.computer.now });
+  }
   const tools = buildHarnessTools(session);
   // Labels name what the user pointed at from the first step, without a read.
   const environment = input.environment;
@@ -227,11 +262,12 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     environmentPrompt({
       ...input.environment,
       ...changed,
+      ...(input.permissions.rows.library === "off" ? { recent: undefined, proposals: undefined } : {}),
       timeZone: input.environment.timeZone ?? input.backend.timeZone,
       now: input.environment.now ?? started,
       permissions: permissionSummary(input.permissions),
     });
-  const systemPrompt = sharedPrompt();
+  const systemPrompt = ai.computer?.guide.known ? `${sharedPrompt()}\n\n${ai.computer.guide.text()}` : sharedPrompt();
   let environmentText = environmentFor();
   const refreshEnvironment = input.refreshEnvironment;
   const changedEnvironment = refreshEnvironment
@@ -244,13 +280,6 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
         return environmentChange(before, environmentText);
       }
     : undefined;
-  const emit = (event: HarnessEvent) => {
-    try {
-      input.sink.emit(event);
-    } catch {
-      // A dropped live event is recovered from the checkpoint.
-    }
-  };
 
   // A new thread is named beside the run; nothing waits for it. An unfiled one
   // is filed with its title, in the one place it is clearly about.
@@ -296,7 +325,6 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
 
   // Text flushes at most every ~250 ms; the client also gets every delta live.
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
-  let latestText = "";
   const flushText = () => {
     flushTimer = null;
     if (input.sink.flushText) void quietly(() => input.sink.flushText!(latestText));
@@ -313,7 +341,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     // The guides go in after the first message rather than last, so the thread's next run
     // finds them in the same place and the provider still has everything up to its new part.
     const [first, ...later] = input.history ?? [];
-    const before = [...(first ? [first] : []), ...(await replayCarriedReads(tools, input.carriedReads, input.runId, input.signal)), ...later];
+    const before = [...(first ? [first] : []), ...(ai.remembers ? [] : await replayCarriedReads(tools, input.carriedReads, input.runId, input.signal)), ...later];
     state = emptyLoopState([...before, userMessage(input.prompt, input.attachments)]);
     state.environmentAt = before.length;
   }
@@ -325,6 +353,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   session.handoffs = state.handoffs?.length ?? 0;
   if (state.agentStart && !input.resume) emit({ type: "agent", agent: state.agentStart, start: true });
   latestText = state.text;
+  answersNow(ai.opening ? { ...ai.opening, at: latestText.length } : undefined);
   let artifactsSeen = state.artifacts.length;
   let sourcesSeen = state.sources?.length ?? 0;
   const emitSources = (current: LoopState) => {
@@ -334,17 +363,8 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     emit({ type: "sources", sources });
   };
 
-  const provider = input.callModel ? null : subscriptionProviderFrom(input.runtime?.provider);
-  const chain: RuntimeChainCaller | null = provider ? runtimeChain(provider, input, (from, to, reason) => {
-    // One quiet line where the run moved; the reason is on hover.
-    const id = `runtime-move:${from}:${to}`;
-    const label = `Continued with ${RUNTIME_NAMES[to]}`;
-    emit({ type: "step_start", id, label, effect: "read", detail: reason });
-    emit({ type: "step_end", id, ok: true, label, durationMs: 0, detail: reason });
-  }) : null;
-  const baseCaller = input.callModel ?? chain ?? createOpenRouterCaller(input.runtime?.reasoning);
   traceEvent("run.harness_start", {
-    runtime: provider ?? "openrouter",
+    runtime: ai.who().maker,
     preference: input.runtime?.provider,
     systemChars: systemPrompt.length + environmentText.length,
     toolCount: tools.length,
@@ -368,7 +388,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
       toolChoice: call.toolChoice,
     });
     try {
-      const turn = await baseCaller({
+      const turn = await ai.call({
         ...call,
         onText: (delta) => {
           firstText ??= Date.now() - started;
@@ -410,6 +430,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     }
   };
 
+  const stepsBegan = new Map<string, number>();
   const baseCompactor = input.compactor === undefined ? defaultCompactor(input.runtime) : (input.compactor ?? undefined);
   const outcome = await runHarnessLoop(
     state,
@@ -419,17 +440,24 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
       ...(changedEnvironment ? { environmentChange: changedEnvironment } : {}),
       tools,
       callModel: tracedCaller,
-      policy: (effect, category, area) => permissionDecision(effect, category, input.permissions, area),
+      decide: (call) => permissionDecision(call.effect, call.category, input.permissions, call.area),
       runId: input.runId,
       signal: input.signal,
-      budgets: input.budgets,
-      // A CLI thinking at high effort can be quiet for minutes; its own idle limit decides when it has gone.
-      ...(provider ? { stallLimitMs: SUBSCRIPTION_STALL_MS } : {}),
+      budgets: input.budgets ?? ai.budgets,
+      // Read anew for every turn: who answers may have changed.
+      get stallLimitMs() {
+        return ai.stallLimitMs();
+      },
       compact: baseCompactor
-        ? (request) => traceSpan("compact.check", { messages: request.messages.length }, () => baseCompactor(request))
+        ? // A conversation kept on their computer is summed up there, at the same length.
+          (request) => (ai.keeps() ? Promise.resolve(null) : traceSpan("compact.check", { messages: request.messages.length }, () => baseCompactor(request)))
         : undefined,
       now,
       shouldYield: input.shouldYield,
+      ...(input.changeNow ? { changeNow: input.changeNow } : {}),
+      ...(input.schedule ? { nobodyThere: true } : {}),
+      ...(input.permissions.unread ? { permissionsUnread: true } : {}),
+      ...(input.steerWaiting ? { steerWaiting: input.steerWaiting } : {}),
       hooks: {
         onText: (delta) => {
           latestText += delta;
@@ -439,6 +467,8 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
         },
         onTextReset: (text) => {
           latestText = text;
+          // What was taken out took the place of a change within it along.
+          moves.forEach((move, index) => void (move.at > text.length && (moves[index] = { ...move, at: text.length })));
           emit({ type: "text_reset", text });
           scheduleFlush();
         },
@@ -463,7 +493,9 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
         },
         onToolDraft: (draft) => {
           endThinking();
-          emit({ type: "step_start", id: draft.id, label: draft.label, effect: "write" });
+          // What it makes and what it is called are known already: the cursor can set off while the words are written.
+          const hand = handStep(draft.name, draft.args);
+          emit({ type: "step_start", id: draft.id, label: draft.label, effect: "write", ...(hand?.kind ? { hand } : {}) });
         },
         onVisualDraft: (draft) => emit({ type: "visual_draft", ...draft }),
         onToolEnd: (step) => {
@@ -485,10 +517,35 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
             label,
             durationMs: step.durationMs,
             ...(step.outcome.ok && step.outcome.change ? { change: step.outcome.change } : {}),
+            ...(step.outcome.ran ? { ran: step.outcome.ran, /* What it looked at came after the device's own note, so it is noted again with it. */ ...(step.outcome.ran.pictures ? {} : { noted: true as const }) } : {}),
           });
         },
+        onComputerStep: (step) => {
+          endThinking();
+          const id = `computer:${step.id}`;
+          const label = computerStepLabel(step);
+          if (step.state === "running") {
+            stepsBegan.set(id, now());
+            emit({ type: "step_start", id, label, effect: step.kind === "edit" || step.kind === "command" ? "write" : "read" });
+            return;
+          }
+          const change = step.files?.reduce((sum, file) => ({ added: sum.added + (file.added ?? 0), removed: sum.removed + (file.removed ?? 0) }), { added: 0, removed: 0 });
+          const durationMs = now() - (stepsBegan.get(id) ?? now());
+          const output = step.tail?.trim() ? step.tail.slice(-OUTPUT_CHARS) : undefined;
+          emit({
+            type: "step_end",
+            id,
+            ok: step.state === "done" || step.state === "denied",
+            label,
+            durationMs,
+            ...(change && (change.added || change.removed) ? { change } : {}),
+            ...(output ? { output } : {}),
+            ...(step.kind === "command" && step.state !== "denied" ? { ran: commandRan(step, durationMs, output) } : {}),
+          });
+          stepsBegan.delete(id);
+        },
         onTodos: (todos) => emit({ type: "todos", todos }),
-        onWidget: (widget, step) => emit({ type: "widget", id: step.call.id, widget }),
+        onWidget: ({ id, ...widget }) => emit({ type: "widget", id, widget }),
         onHandoff: (handoff) => emit({ type: "agent", agent: { id: handoff.id, title: handoff.title }, handoff }),
         onUiEvents: (events) => {
           for (const event of events) emit({ type: "ui_event", key: event.key, payload: event.payload });
@@ -499,6 +556,8 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
         },
         onPause: (pending) => emit({ type: "input_required", pending }),
         checkpoint: async (current, info) => {
+          if (ai.computer) current.agentLink = ai.computer.link();
+          current.answered = answered();
           for (const touch of current.artifacts.slice(artifactsSeen)) emit({ type: "artifact", artifact: touch });
           // Later touches of a known artifact update its card in place.
           artifactsSeen = current.artifacts.length;
@@ -513,7 +572,15 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     input.resume?.answer,
   );
 
-  chain?.dispose?.();
+  // Stop ends what is running there too. A run another worker took over goes on, and so does its program.
+  if (outcome.status === "stopped" && ((await quietly(() => input.stoppedByPerson?.() ?? true)) ?? false)) await ai.stop();
+  if (outcome.status === "yielded" && input.changeNow?.aborted) await ai.stop();
+  if (ai.computer && outcome.status !== "completed") outcome.state.agentLink = ai.computer.link();
+  outcome.state.answered = answered();
+  await quietly(() => ai.settle(messagesForModel({ role: "system", content: systemPrompt }, environmentText, outcome.state)));
+  ai.dispose();
+  await Promise.allSettled([...session.begun.values()].flat().map(({ made }) => made));
+  await quietly(() => input.backend.dropBegun?.() ?? Promise.resolve());
   traceEvent("run.loop_end", { status: outcome.status, turns: outcome.state.turns, modelCalls: modelCallIndex });
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -537,10 +604,18 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     titling,
     memoryWritten: session.memoryWritten === true,
     carriedReads: carriedReadsOf(tools, outcome.state.messages, outcome.state.artifacts),
-    readDigest: readDigestOf(tools, outcome.state.messages),
-    finishedWith: chain?.finishedWith() ?? (provider ?? "spectra"),
-    moved: Boolean(chain && chain.finishedWith() !== provider),
+    readDigest: withComputerWork(readDigestOf(tools, outcome.state.messages), outcome.state.did),
+    answered: outcome.state.answered,
   };
+}
+
+/** What was done on the computer goes with the reply too, for an AI that takes the conversation over. */
+const DID_CHARS = 1_200;
+function withComputerWork(digest: string | undefined, did: readonly string[] | undefined) {
+  if (!did?.length) return digest;
+  let kept = [...did];
+  while (kept.length > 1 && kept.join("\n").length > DID_CHARS) kept = kept.slice(1);
+  return [digest, `Done on the person's computer:\n${kept.join("\n").slice(0, DID_CHARS)}`].filter(Boolean).join("\n");
 }
 
 const DIGEST_READS = 10;
@@ -698,28 +773,4 @@ async function replayCarriedReads(
     }
   });
   return (await Promise.all(replays)).flat();
-}
-
-/**
- * The person's runtime, then the order they set for when it can't answer.
- * A forced runtime (SPECTRA_AI_RUNTIME) runs alone.
- */
-function runtimeChain(
-  provider: SubscriptionProvider,
-  input: HarnessRunInput,
-  onMove: (from: RuntimeName, to: RuntimeName, reason: string) => void,
-): RuntimeChainCaller {
-  const { order, skipped } = runtimeOrderFor(provider, input.runtime?.then ?? ["spectra"], input.runtime?.unreachable ?? []);
-  if (skipped) onMove(skipped.from, skipped.to, skipped.reason);
-  const links: RuntimeLink[] = order.map((runtime) => ({
-    runtime,
-    make: () =>
-      runtime === "spectra"
-        ? createOpenRouterCaller(input.runtime?.reasoning)
-        : subscriptionModelCaller(runtime, {
-            ...input.runtime,
-            model: runtime === provider ? input.runtime?.model : input.runtime?.models?.[runtime],
-          }),
-  }));
-  return withRuntimeChain(links, { onMove });
 }

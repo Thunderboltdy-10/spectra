@@ -12,8 +12,13 @@ import {
   type PresentationObject,
   type PresentationSlide,
 } from "./model";
+import type { XmlElement } from "@ariadng/office/xml";
 import type { SpectraArtifactAsset } from "../data/api";
-import { normalizeNativeFontFamily } from "../office-fonts";
+import { requestSpectra } from "../data/request";
+import type { DocumentChart } from "../lenses/document-chart";
+import { latexToEquation } from "../lenses/equation-interchange";
+import { CHART_COLORS } from "../sheets/chart-colors";
+import { normalizeNativeFontFamily, standInFont } from "../office-fonts";
 import { lineLook } from "./lines";
 import { PRESENTATION_SHAPE_PRESETS, PRESENTATION_SHAPES_WITHOUT_EDGE } from "./shapes";
 
@@ -618,7 +623,7 @@ function hex(value: unknown, fallback: string) {
  * stored without the leave to read it, so the bytes are asked for again.
  */
 export async function pictureBytes(url: string) {
-  const response = await fetch(url, { cache: "no-store" }).catch(() => undefined);
+  const response = await (url.startsWith("/api/spectra") ? requestSpectra(url, { cache: "no-store" }) : fetch(url, { cache: "no-store" })).catch(() => undefined);
   if (!response?.ok)
     throw new Error("A picture in this presentation could not be read. Check your connection and try again.");
   return response.blob();
@@ -712,6 +717,7 @@ function presentationTextRuns(
   object: PresentationObject,
   content: PresentationContent,
   slideNumbers: ReadonlyMap<string, number>,
+  equations?: SlideEquation[],
 ) {
   const fallbackFontSize = Number(object.style?.fontSize ?? 28);
   const fallbackFont = presentationNativeFontFamily(
@@ -778,12 +784,106 @@ function presentationTextRuns(
         ...shape,
         ...(runIndex < last ? { breakLine: false } : {}),
       };
-      runs.push({ text: run.text, options });
+      const own = source.runs[runIndex];
+      const latex = equations && (own?.math || source.block === "math") && own ? own.text.trim() : "";
+      const math = latex ? latexToEquation(latex, source.block === "math" ? "block" : "inline") : null;
+      if (math?.supported) equations!.push({ xml: math.xml, text: run.text, size: options.fontSize ?? fallbackFontSize, color: options.color ?? fallbackColor });
+      runs.push({ text: math?.supported ? `${EQUATION}${equations!.length - 1}` : run.text, options });
     });
     // An empty paragraph is still a line.
     if (!paragraph.runs.length) runs.push({ text: "", options: shape });
   });
   return { runs, fallbackFont };
+}
+
+type SlideEquation = { xml: string; text: string; size: number; color: string };
+/** Stands for an equation until it is written as PowerPoint's own. */
+const EQUATION = "spectra-equation:";
+const MCE = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const MATH = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+
+/** Puts the equations into a slide: PowerPoint's own where it knows them, their words for a program that doesn't. */
+function writeEquations(root: XmlElement, equations: readonly SlideEquation[], parse: (xml: string) => { root: XmlElement }): boolean {
+  const marked = (element: XmlElement) => descendantsOf(element).filter((node) => node.localName === "t" && node.namespaceUri() === DRAWINGML && node.text().startsWith(EQUATION));
+  const shapes = new Set<XmlElement>();
+  for (const text of marked(root)) {
+    let shape = text;
+    while (shape.parent && shape.parent.localName !== "spTree") shape = shape.parent;
+    if (shape.parent) shapes.add(shape);
+  }
+  for (const shape of shapes) {
+    const either = parse(`<mc:AlternateContent xmlns:mc="${MCE}"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14"/><mc:Fallback/></mc:AlternateContent>`).root;
+    const plain = shape.clone();
+    // Its names mean nothing until it stands in the slide.
+    shape.parent!.insertBefore(either, shape);
+    either.elements()[1]!.appendChild(plain);
+    for (const text of marked(plain)) {
+      const { text: words } = equations[Number(text.text().slice(EQUATION.length))]!;
+      for (const child of [...text.children]) text.removeChild(child);
+      text.appendChild(parse(`<x>${xmlEscape(words)}</x>`).root.children[0]!);
+    }
+    for (const text of marked(shape)) {
+      const run = text.parent!, { xml, size, color } = equations[Number(text.text().slice(EQUATION.length))]!;
+      const math = parse(`<a14:m xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">${xml.replace(/^<\?xml[^>]*>/, "")}</a14:m>`).root;
+      for (const node of descendantsOf(math)) {
+        if (node.namespaceUri() !== MATH || node.localName !== "r") continue;
+        // Word's own letters' look has no meaning here; PowerPoint's says the size and the colour.
+        for (const child of node.elements()) if (child.localName === "rPr" && child.namespaceUri() !== MATH) node.removeChild(child);
+        const look = parse(`<a:rPr xmlns:a="${DRAWINGML}" lang="en-US" sz="${Math.round(size * 100)}"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="Cambria Math" panose="02040503050406030204" pitchFamily="18" charset="0"/></a:rPr>`).root;
+        node.insertBefore(look, node.elements().find((child) => child.localName === "t") ?? null);
+      }
+      run.parent!.insertBefore(math, run);
+      run.parent!.removeChild(run);
+    }
+    shape.parent!.removeChild(shape);
+    either.elements()[0]!.appendChild(shape);
+  }
+  return shapes.size > 0;
+}
+
+const DRAWINGML = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const descendantsOf = (element: XmlElement): XmlElement[] => element.elements().flatMap((child) => [child, ...descendantsOf(child)]);
+
+/** `share` of one colour over another, both as six digits. */
+const mixed = (over: string, under: string, share: number) =>
+  [0, 2, 4].map((at) => Math.round(parseInt(over.slice(at, at + 2), 16) * share + parseInt(under.slice(at, at + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("").toUpperCase();
+
+type Pptx = InstanceType<(typeof import("pptxgenjs"))["default"]>;
+/** One cell as the library takes it, which has no types of its own here. */
+type TableCell = { text: string | ReturnType<typeof presentationTextRuns>["runs"]; options?: Record<string, unknown> };
+type ChartNumbers = { chartType: string; title?: string; axisTitle?: string; valueAxisTitle?: string; categories: string[]; series: Array<{ name: string; categories: string[]; values: ReadonlyArray<number | null> }>; showLegend?: boolean };
+
+/** A graph as one of PowerPoint's own, in the colours it has on the slide. */
+function addChart(pptx: Pptx, page: ReturnType<Pptx["addSlide"]>, chart: ChartNumbers, place: { x: number; y: number; w: number; h: number }, colors: string[] | undefined, text: string) {
+  const palette = colors?.length ? colors : CHART_COLORS.map((color) => hex(color, "169B69"));
+  const scatter = chart.chartType === "scatter", pie = chart.chartType === "pie";
+  const many = pie ? Math.max(1, chart.series[0]?.values.length ?? 1) : Math.max(1, chart.series.length);
+  const values = (list: ReadonlyArray<number | null>) => list.map((value) => value ?? 0);
+  const type = scatter ? pptx.ChartType.scatter : chart.chartType === "line" ? pptx.ChartType.line : pie ? pptx.ChartType.pie : chart.chartType === "area" ? pptx.ChartType.area : pptx.ChartType.bar;
+  const numbers = chart.categories.map((category, index) => { const value = Number(String(category).replace(",", ".")); return String(category).trim() && Number.isFinite(value) ? value : index + 1; });
+  page.addChart(
+    type,
+    scatter
+      ? [{ name: chart.axisTitle || "X", values: numbers }, ...chart.series.map((series) => ({ name: series.name, values: values(series.values) }))]
+      : chart.series.map((series) => ({ name: series.name, labels: series.categories, values: values(series.values) })),
+    {
+      ...place,
+      showLegend: chart.showLegend !== false,
+      legendPos: "b",
+      legendColor: text,
+      legendFontSize: 12,
+      showTitle: Boolean(chart.title),
+      ...(chart.title ? { title: chart.title, titleColor: text, titleFontSize: 16 } : {}),
+      catAxisLabelColor: text,
+      valAxisLabelColor: text,
+      valGridLine: { color: "D9D9D9", size: 0.5 },
+      ...(chart.chartType === "column" ? { barDir: "col" as const } : chart.chartType === "bar" ? { barDir: "bar" as const } : {}),
+      ...(scatter ? { lineSize: 0, lineDataSymbolSize: 8, lineDataSymbol: "circle" as const } : {}),
+      ...(chart.axisTitle ? { catAxisTitle: chart.axisTitle, showCatAxisTitle: true, catAxisTitleColor: text, catAxisTitleFontSize: 12 } : {}),
+      ...(chart.valueAxisTitle ? { valAxisTitle: chart.valueAxisTitle, showValAxisTitle: true, valAxisTitleColor: text, valAxisTitleFontSize: 12 } : {}),
+      chartColors: Array.from({ length: many }, (_, index) => palette[index % palette.length]!),
+    },
+  );
 }
 
 const alignOf = (object: PresentationObject, own: "left" | "center") => {
@@ -813,15 +913,41 @@ export function presentationNativeFontFamily(
   fonts: PresentationContent["theme"]["fonts"] | undefined,
   fontSize: number,
 ) {
-  return normalizeNativeFontFamily(
+  const family = normalizeNativeFontFamily(
     presentationFontFamily(value, fonts, fontSize),
     fontSize >= 44 ? fonts?.heading ?? "Manrope" : fonts?.body ?? "Manrope",
   );
+  return standInFont(family) ?? family;
 }
+
+/** What stands where an embed lies on a slide: the thing itself where PowerPoint has it, else its picture. */
+export type SlidePiece =
+  | { kind: "picture"; bytes: Uint8Array; svg?: string }
+  | { kind: "chart"; chart: DocumentChart }
+  | { kind: "table"; rows: Array<Array<{ text: string; bold?: boolean; italic?: boolean; color?: string; fill?: string; align?: string; rowSpan?: number; colSpan?: number }>>; widths: number[]; lines: boolean };
+
+export type SlideExtras = {
+  /** By the object's id. */
+  embeds?: ReadonlyMap<string, SlidePiece>;
+  /** The numbers a graph's sheet has now, by the object's id. */
+  numbers?: ReadonlyMap<string, readonly number[]>;
+  /** Hears what the file can't have. Without it, a picture that can't be read stops the export. */
+  lost?: (what: "picture" | "video" | "embed", id: string) => void;
+};
+
+const dataOf = (bytes: Uint8Array, mediaType: string) => {
+  let out = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) out += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return `${mediaType};base64,${btoa(out)}`;
+};
+/** Marks a picture that has its drawing, until the drawing is put beside it. */
+const DRAWN = "spectra-drawing:";
+const TABLE_TEXT = 21;
 
 export async function buildPresentationPptx(
   content: PresentationContent,
   assets: SpectraArtifactAsset[],
+  extras: SlideExtras = {},
 ) {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
@@ -843,7 +969,7 @@ export async function buildPresentationPptx(
   const imageAssetIds = new Set<string>();
   for (const slide of content.slides) {
     for (const object of slide.objects) {
-      if (object.type !== "image") continue;
+      if (object.type !== "image" && object.type !== "video") continue;
       const source = (object.content && typeof object.content === "object"
         ? object.content
         : {}) as { assetId?: unknown };
@@ -855,7 +981,12 @@ export async function buildPresentationPptx(
   await Promise.all(
     [...imageAssetIds].map(async (assetId) => {
       const url = byId.get(assetId)?.downloadUrl;
-      if (url) assetDataUrls.set(assetId, await dataUrl(url));
+      if (!url) return;
+      const data = await dataUrl(url).catch((error: unknown) => {
+        if (!extras.lost) throw error;
+        return null;
+      });
+      if (data) assetDataUrls.set(assetId, data);
     }),
   );
   // PowerPoint has nothing that runs a slide's diagram code: it gets the picture of it.
@@ -869,6 +1000,7 @@ export async function buildPresentationPptx(
       }),
     ),
   );
+  const drawings: string[] = [], equations: SlideEquation[] = [];
   for (const slide of content.slides) {
     const page = pptx.addSlide();
     // A slide skipped in the show stays skipped in PowerPoint.
@@ -890,7 +1022,7 @@ export async function buildPresentationPptx(
       const options = { x, y, w, h, rotate: object.rotation };
       if (object.type === "text") {
         const fontSize = Number(object.style?.fontSize ?? 28);
-        const rich = presentationTextRuns(object, content, slideNumbers);
+        const rich = presentationTextRuns(object, content, slideNumbers, equations);
         page.addText(rich.runs.length ? rich.runs : presentationObjectText(object), {
           ...options,
           fontFace: presentationNativeFontFamily(
@@ -929,7 +1061,7 @@ export async function buildPresentationPptx(
           line: edge ? { color: hex(object.style?.stroke, "82B79B"), width: Number(object.style?.strokeWidth ?? 1), transparency: see } : { type: "none" },
         });
         if (presentationObjectText(object)) {
-          const rich = presentationTextRuns(object, content, slideNumbers);
+          const rich = presentationTextRuns(object, content, slideNumbers, equations);
           page.addText(rich.runs.length ? rich.runs : presentationObjectText(object), {
             ...options,
             color: hex(object.style?.color, "23322D"),
@@ -951,7 +1083,8 @@ export async function buildPresentationPptx(
         const imageData = source.assetId
           ? assetDataUrls.get(source.assetId)
           : undefined;
-        if (asset?.downloadUrl && imageData)
+        if (!asset?.downloadUrl || !imageData) extras.lost?.("picture", object.id);
+        else
           page.addImage({
             data: imageData,
             altText: object.altText,
@@ -961,69 +1094,90 @@ export async function buildPresentationPptx(
               : {}),
             ...options,
           });
+      } else if (object.type === "video") {
+        const { assetId } = (object.content && typeof object.content === "object" ? object.content : {}) as { assetId?: string };
+        const data = assetId ? assetDataUrls.get(assetId) : undefined;
+        const format = /^data:video\/(mp4|quicktime|webm|x-m4v)/.exec(data ?? "")?.[1];
+        if (data && format) page.addMedia({ type: "video", data: data.replace(/^data:/, ""), extn: format === "quicktime" ? "mov" : format === "x-m4v" ? "m4v" : format, ...options });
+        else extras.lost?.("video", object.id);
       } else if (object.type === "table") {
-        const rows = ((object.content as { rows?: unknown[][] }).rows ?? []).map((row) =>
-          row.map((cell) => {
-            if (!cell || typeof cell !== "object") return { text: String(cell ?? "") };
-            const value = cell as { text?: unknown; style?: Record<string, unknown>; rowSpan?: number; colSpan?: number };
+        const source = object.content as { rows?: unknown[][]; nativeLook?: { columns?: number[]; rows?: number[] } };
+        const color = hex(object.style?.color ?? content.theme.tokens?.body, "23322D");
+        const size = Number(object.style?.fontSize ?? TABLE_TEXT);
+        const own = source.rows ?? [];
+        const covered = new Set<string>();
+        const rows = own.map((row, down) =>
+          row.flatMap((cell, across): TableCell[] => {
+            // What a merged cell reaches over is kept in its row and has no cell of its own.
+            if (covered.has(`${down}:${across}`)) return [];
+            if (!cell || typeof cell !== "object") return [{ text: String(cell ?? "") }];
+            const value = cell as { text?: unknown; paragraphs?: unknown[]; style?: Record<string, unknown>; rowSpan?: number; colSpan?: number };
             const style = value.style ?? {};
-            return {
-              text: String(value.text ?? ""),
+            for (let y = 0; y < (value.rowSpan ?? 1); y += 1) for (let x2 = 0; x2 < (value.colSpan ?? 1); x2 += 1) if (y || x2) covered.add(`${down + y}:${across + x2}`);
+            const points = typeof style.fontSizePt === "number" ? style.fontSizePt : typeof style.fontSize === "number" ? style.fontSize : undefined;
+            const rich = value.paragraphs?.length
+              ? presentationTextRuns({ ...object, type: "text", hyperlink: undefined, content: { paragraphs: value.paragraphs }, style: { ...object.style, fontSize: points ?? size, color: style.color ?? `#${color}`, ...(style.bold === true ? { fontWeight: 700 } : {}), ...(style.italic === true ? { italic: true } : {}) } } as PresentationObject, content, slideNumbers, equations).runs
+              : [];
+            return [{
+              text: rich.length ? rich : String(value.text ?? ""),
               options: {
-                ...(typeof style.fill === "string" ? { fill: { color: hex(style.fill, "F7F8F5") } } : {}),
-                ...(typeof style.color === "string" ? { color: hex(style.color, "23322D") } : {}),
-                ...(typeof style.fontSizePt === "number" ? { fontSize: style.fontSizePt } : {}),
+                ...(typeof style.fill === "string" && style.fill !== "none" ? { fill: { color: hex(style.fill, "F7F8F5") } } : {}),
+                ...(typeof style.color === "string" ? { color: hex(style.color, color) } : {}),
+                ...(points ? { fontSize: points } : {}),
                 ...(typeof style.bold === "boolean" ? { bold: style.bold } : {}),
                 ...(typeof style.italic === "boolean" ? { italic: style.italic } : {}),
+                ...(style.underline === true ? { underline: { style: "sng" as const } } : {}),
+                ...(style.align === "center" || style.align === "right" || style.align === "left" ? { align: style.align as "center" | "right" | "left" } : {}),
                 ...(typeof value.rowSpan === "number" && value.rowSpan > 1 ? { rowspan: value.rowSpan } : {}),
                 ...(typeof value.colSpan === "number" && value.colSpan > 1 ? { colspan: value.colSpan } : {}),
               },
-            };
+            }];
           }),
         );
-        page.addTable(
-          rows,
-          {
-            ...options,
-            border: { color: "BAC5BF", pt: 0.7 },
-            color: "23322D",
-            fontSize: 12,
-            fill: "F7F8F5",
-            margin: 0.05,
-          },
-        );
+        const columns = Math.max(1, ...own.map((row) => row.length));
+        const shares = source.nativeLook?.columns?.length === columns ? source.nativeLook.columns : Array.from({ length: columns }, () => 1 / columns);
+        if (rows.length)
+          page.addTable(rows as Parameters<typeof page.addTable>[0], {
+            x, y, w,
+            colW: shares.map((share) => share * w),
+            rowH: own.map((_, index) => (source.nativeLook?.rows?.length === own.length ? source.nativeLook.rows[index]! : 1 / own.length) * h),
+            border: { type: "solid", color: mixed(color, hex(slide.background ?? content.theme.tokens?.background, "FBFAF5"), 0.18), pt: 0.75 },
+            color,
+            fontSize: size,
+            fontFace: presentationNativeFontFamily(object.style?.fontFamily, content.theme.fonts, size),
+            valign: "middle",
+            margin: [0.35 * size, 0.6 * size, 0.35 * size, 0.6 * size],
+          });
       } else if (object.type === "chart") {
-        const chart = chartContent(object);
-        const type = chart.chartType === "line"
-          ? pptx.ChartType.line
-          : chart.chartType === "pie"
-            ? pptx.ChartType.pie
-            : chart.chartType === "area"
-              ? pptx.ChartType.area
-              : pptx.ChartType.bar;
-        page.addChart(
-          type,
-          chart.series.map((series) => ({
-            name: series.name,
-            labels: series.categories.length ? series.categories : chart.categories,
-            values: series.values,
-          })),
-          {
-            ...options,
-            showLegend: chart.showLegend !== false,
-            showTitle: Boolean(chart.title),
-            ...(chart.title ? { title: chart.title } : {}),
-            ...(chart.chartType === "column" ? { barDir: "col" } : {}),
-            ...(chart.axisTitle
-              ? { catAxisTitle: chart.axisTitle, showCatAxisTitle: true }
-              : {}),
-            ...(chart.valueAxisTitle
-              ? { valAxisTitle: chart.valueAxisTitle, showValAxisTitle: true }
-              : {}),
-            chartColors: [hex(content.theme.tokens?.accent, "2F9A72")],
-          },
-        );
-      }
+        const chart = chartContent(object), numbers = extras.numbers?.get(object.id);
+        if (numbers && chart.series.length <= 1) chart.series = [{ ...(chart.series[0] ?? { name: "Series 1", categories: chart.categories }), values: [...numbers] }];
+        const own = (object.content as { nativeColors?: unknown } | undefined)?.nativeColors;
+        addChart(pptx, page, { ...chart, series: chart.series.map((series) => ({ ...series, categories: series.categories.length ? series.categories : chart.categories })) }, options, Array.isArray(own) ? own.map((color, index) => hex(color, hex(CHART_COLORS[index % CHART_COLORS.length], "169B69"))) : undefined, hex(content.theme.tokens?.body, "23322D"));
+      } else if (extras.embeds?.has(object.id)) {
+        const piece = extras.embeds.get(object.id)!;
+        if (piece.kind === "picture") {
+          if (piece.svg) drawings.push(piece.svg);
+          page.addImage({ data: dataOf(piece.bytes, "image/png"), altText: object.altText, ...(piece.svg ? { objectName: `${DRAWN}${drawings.length - 1}` } : {}), ...options });
+        } else if (piece.kind === "chart")
+          addChart(pptx, page, { chartType: piece.chart.type, title: piece.chart.title, axisTitle: piece.chart.xTitle, valueAxisTitle: piece.chart.yTitle, categories: piece.chart.categories, series: piece.chart.series.map((series) => ({ name: series.name, categories: piece.chart.categories, values: series.values })), showLegend: piece.chart.showLegend ?? (piece.chart.type === "pie" || piece.chart.series.length > 1) }, options, undefined, "23322D");
+        else {
+          const wide = piece.widths.reduce((total, one) => total + one, 0) || 1;
+          // The sheet at the size its cells have on the page, smaller where it wouldn't fit its place.
+          const points = Math.max(6, Math.min(16, (w * 72) / wide * 13 * 0.95, (h * 72) / Math.max(1, piece.rows.length) / 1.7));
+          page.addTable(piece.rows.map((row) => row.map(({ text, bold, italic, color, fill, align, rowSpan, colSpan }) => ({
+            text,
+            options: {
+              ...(bold ? { bold } : {}), ...(italic ? { italic } : {}), ...(color ? { color: hex(color, "23322D") } : {}), ...(fill ? { fill: { color: hex(fill, "FFFFFF") } } : {}),
+              ...(align === "center" || align === "right" || align === "left" ? { align: align as "center" | "right" | "left" } : {}),
+              ...(rowSpan ? { rowspan: rowSpan } : {}), ...(colSpan ? { colspan: colSpan } : {}),
+            },
+          }))), {
+            x, y, w, colW: piece.widths.map((one) => (one / wide) * w),
+            border: piece.lines ? { type: "solid", color: "D9D9D9", pt: 0.5 } : { type: "none" },
+            color: "23322D", fontSize: points, fontFace: presentationNativeFontFamily(undefined, content.theme.fonts, points), valign: "middle", margin: [points * 0.2, points * 0.45, points * 0.2, points * 0.45],
+          });
+        }
+      } else if (object.type === "embed") extras.lost?.("embed", object.id);
     }
     const citationRows = (slide.citations ?? []).flatMap((citation) => {
       const label = citation.label.trim();
@@ -1059,7 +1213,7 @@ export async function buildPresentationPptx(
   // object families are emitted on one slide. PowerPoint shape identity is
   // slide-scoped, so repair only duplicate ids before exposing the package to
   // the native lens. This keeps later edits pointed at the intended object.
-  const { Presentation } = await import("@ariadng/office/pptx");
+  const [{ Presentation }, { parseXml }] = await Promise.all([import("@ariadng/office/pptx"), import("@ariadng/office/xml")]);
   const nativeDeck = await Presentation.open(new Uint8Array(bytes));
   for (const slide of nativeDeck.slides()) {
     const nodes: Array<{ getAttribute(name: string): string | undefined; setAttribute(name: string, value: string): void; namespaceUri(): string | null; localName: string }> = [];
@@ -1079,8 +1233,21 @@ export async function buildPresentationPptx(
         next += 1;
         nativeDeck.office.markDirty(slide.partName);
       } else used.add(id);
+      const drawing = node.getAttribute("name")?.startsWith(DRAWN) ? Number(node.getAttribute("name")!.slice(DRAWN.length)) : -1;
+      if (drawing < 0) continue;
+      node.setAttribute("name", `Picture ${id || next}`);
+      nativeDeck.office.markDirty(slide.partName);
+      const blip = descendantsOf((node as unknown as XmlElement).parent!.parent!).find((element) => element.localName === "blip");
+      if (!blip || !drawings[drawing]) continue;
+      const part = `/ppt/media/drawing${drawing + 1}.svg`;
+      nativeDeck.office.package.addPart(part, "image/svg+xml", new TextEncoder().encode(drawings[drawing]));
+      const relation = nativeDeck.office.package.getPart(slide.partName)!.relationships().add({ type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", target: `../media/drawing${drawing + 1}.svg` });
+      for (const old of blip.findAll(DRAWINGML, "extLst")) blip.removeChild(old);
+      blip.appendChild(parseXml(`<a:extLst xmlns:a="${DRAWINGML}"><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${relation.id}"/></a:ext></a:extLst>`).root);
     }
   }
+  if (equations.length)
+    for (const slide of nativeDeck.slides()) if (writeEquations(slide.root(), equations, parseXml)) nativeDeck.office.markDirty(slide.partName);
   const nativeBytes = await nativeDeck.save();
   return new Blob([nativeBytes.buffer as ArrayBuffer], {
     type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",

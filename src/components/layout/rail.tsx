@@ -7,18 +7,18 @@ import { Icon } from "@/components/icons";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { byRailGroup, RAIL_DESTINATIONS } from "@/features/spectra/app-map";
+import { activeRailDestination, inRailOrder } from "@/features/spectra/app-map";
 import { spectraBus } from "@/features/spectra/events";
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { life } from "@/features/spectra/life/life";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
-import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
+import { useDragReorder } from "@/components/ui/use-drag-reorder";
 import { goToDestination, NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
 import { RailWork } from "./rail-work";
+import { SchedulesRail } from "@/features/spectra/schedules/schedules-rail";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { cn } from "@/lib/utils";
-import { CodeRailLink } from "@/features/spectra/code/projects/rail-link";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
 import { useQuery } from "convex/react";
@@ -121,12 +121,6 @@ function RailResizeHandle() {
 const STORAGE_KEY = "spectra:sidebar-collapsed";
 
 export type { RailDestination } from "@/features/spectra/app-map";
-export { RAIL_DESTINATIONS };
-
-/** Which destination is current. Threads have their own section below the destinations. */
-export function activeRailDestination(pathname: string): string | null {
-  return RAIL_DESTINATIONS.find(({ routes, exact }) => routes.some((route) => pathname === route || (!exact && pathname.startsWith(`${route}/`))))?.key ?? null;
-}
 
 export function pulseFrom(element: Element, strength = 0.7) {
   if (!life.on) return;
@@ -205,9 +199,7 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
   const destinationOrder = useDragReorder({
     ids: useMemo(
       () =>
-        byRailGroup(applyOrder(destinations, (destination) => destination.key, preferences.appearance.railOrder))
-          .filter((destination) => destination.group !== "menu")
-          .map((destination) => destination.key),
+        inRailOrder(destinations, preferences.appearance.railOrder).map((destination) => destination.key),
       [destinations, preferences.appearance.railOrder],
     ),
     onReorder: (railOrder) => updatePreferences("appearance", { railOrder }),
@@ -351,9 +343,8 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
               ) : (
                 item
               );
-            return groupStart ? [<CodeRailLink key="code" collapsed={collapsed} />, groupStart, placed] : placed;
+            return groupStart ? [groupStart, placed] : placed;
           })}
-          {destinations.some((item) => item.group === "admin") ? null : <CodeRailLink collapsed={collapsed} />}
         </nav>
 
         {collapsed ? <div className="flex-1" /> : (
@@ -361,6 +352,8 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
             <RailWork />
           </div>
         )}
+
+        {collapsed ? null : <SchedulesRail />}
 
         {collapsed ? null : (
           <div className="shrink-0 px-2 pb-1">

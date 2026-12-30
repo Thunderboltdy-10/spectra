@@ -3,12 +3,15 @@ import { workStorageLockedUntil } from "../shared/work-storage-lock";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { blobReceiptUnder, blobUploadAddress, bytesReadUrl, dropConvexCopy, forgetBlob } from "./blobStore";
+import { blobReceiptUnder, blobUploadAddress, bytesReadUrl, forgetBlob } from "./blobStore";
+import { deleteStorageIfNoOtherBinding, requireFreshUpload } from "./durableStorageBindings";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { requireArtifactCapability, requireSpectraActor } from "./spectraShared";
 import { artifactCard, findPrimaryNode, syncSourceNodes } from "./orgTreeShared";
+import { othersCanOpen } from "./placeMembers";
+import { staysAsItIs } from "./placeOnlineShared";
 import {
   DEVICE_WORK_TYPES,
   editsStillArriving,
@@ -190,6 +193,33 @@ export const stopAwaiting = mutation({
       await stopAwaitingWork(ctx, artifactId, actor._id);
     }
     return null;
+  },
+});
+
+/** In a shared place and still on this computer. The Bridge sends them; an open Spectra does what it can't (bridge/shared-online.tsx). */
+export const sharedHere = query({
+  args: { storeId: v.string() },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const rows = await ctx.db.query("deviceWorksShared").withIndex("by_account_store", (q) => q.eq("accountId", actor._id).eq("storeId", args.storeId)).take(20);
+    return rows.map((row) => ({ artifactId: String(row.artifactId), at: row.createdAt }));
+  },
+});
+
+const JUST_EDITED_MS = 2 * 60_000;
+
+/** Asked right before a page sends one online: still shared, still here, and nothing being written in it by Spectra. */
+export const mayGoOnline = mutation({
+  /** `open`: on the page that asks, which knows how long nobody has touched it. */
+  args: { artifactId: v.id("spectraArtifacts"), open: v.boolean() },
+  handler: async (ctx, args) => {
+    const { actor, artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
+    if (artifact.ownerAccountId !== actor.accountId) return "no" as const;
+    if (artifact.storageHome === "device" && (await othersCanOpen(ctx, artifact)))
+      // Just edited and not open there: somebody may be writing in it on another page.
+      return (!args.open && Date.now() - artifact.updatedAt < JUST_EDITED_MS) || ((artifact.aiState === "creating" || artifact.aiState === "updating") && (artifact.aiStateExpiresAt ?? artifact.updatedAt + 10 * 60_000) > Date.now()) ? ("later" as const) : ("yes" as const);
+    await staysAsItIs(ctx, artifact._id);
+    return "no" as const;
   },
 });
 
@@ -467,15 +497,16 @@ export async function backupBytes(
     return { blobKey: receipt.key, bytes: receipt.bytes };
   }
   if (!args.storageId) throw new Error("BACKUP_BYTES_MISSING");
+  await requireFreshUpload(ctx, args.storageId);
   return { storageId: args.storageId, bytes: args.bytes };
 }
 
 /** A backup's bytes, R2 first, then the Convex file. */
 export const backupUrl = (ctx: QueryCtx, row: Doc<"deviceBackups">) => bytesReadUrl(ctx, row);
 
-/** Lets a backup's bytes go, wherever they are. */
-export async function forgetBackup(ctx: MutationCtx, row: Pick<Doc<"deviceBackups">, "storageId" | "blobKey">) {
-  if (row.storageId) await dropConvexCopy(ctx, row.storageId);
+/** Lets a backup's bytes go, wherever they are, unless something else keeps the same file. */
+export async function forgetBackup(ctx: MutationCtx, table: "deviceBackups" | "codeBackups", row: Pick<Doc<"deviceBackups" | "codeBackups">, "_id" | "storageId" | "blobKey">) {
+  if (row.storageId) await deleteStorageIfNoOtherBinding(ctx, row.storageId, { table, id: String(row._id) });
   await forgetBlob(ctx, row.blobKey);
 }
 
@@ -537,7 +568,7 @@ export const pruneBackups = internalMutation({
     // A browser's edits to one work, each holding all of them: the newest two are plenty.
     if (storeId.startsWith("web:")) {
       for (const row of rows.slice(2)) {
-        await forgetBackup(ctx, row);
+        await forgetBackup(ctx, "deviceBackups", row);
         await ctx.db.delete(row._id);
       }
       return;
@@ -549,7 +580,7 @@ export const pruneBackups = internalMutation({
     for (const row of rows.slice(keep)) {
       // A hand-over another computer hasn't read yet stays its while.
       if (row.handOverTo?.length && row.createdAt >= handOverSince) continue;
-      await forgetBackup(ctx, row);
+      await forgetBackup(ctx, "deviceBackups", row);
       await ctx.db.delete(row._id);
     }
   },
@@ -599,7 +630,7 @@ async function deleteBackupPage(ctx: MutationCtx, accountId: Id<"accounts">) {
     .withIndex("by_account", (q) => q.eq("accountId", accountId))
     .take(DELETE_PAGE);
   for (const row of rows) {
-    await forgetBackup(ctx, row);
+    await forgetBackup(ctx, "deviceBackups", row);
     await ctx.db.delete(row._id);
   }
   if (rows.length === DELETE_PAGE)

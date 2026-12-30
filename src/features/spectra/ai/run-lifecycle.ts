@@ -1,5 +1,4 @@
 import type { AIRun, ResultCard, SpectraId } from "../core";
-import { getSpectraModelId } from "./model-config";
 
 export type RunAttemptStatus =
   | "queued"
@@ -67,7 +66,6 @@ export function createQueuedRun(input: CreateRunInput): AIRun {
     artifactId: input.artifactId,
     status: "queued",
     userPrompt: input.userPrompt,
-    modelUsed: getSpectraModelId(),
     attemptCount: 1,
     createdAt: now,
     updatedAt: now,

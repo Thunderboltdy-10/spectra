@@ -55,7 +55,7 @@ describe("what costs a call to the proxy", () => {
     },
   );
 
-  it.each(["/admin", "/superadmin", "/managebac", "/join?token=x", "/connect-assistant?request=x", "/api/spectra", "/api/spectra/run", "/api/spectra/runtime/build", "/api/spectra/public"])(
+  it.each(["/admin", "/superadmin", "/managebac", "/join?token=x", "/connect-assistant?request=x", "/api/spectra", "/api/spectra/run", "/api/spectra/runtime/publish", "/api/spectra/public"])(
     "always checks %s",
     (url) => {
       expect(asks(url)).toBe(true);
@@ -64,9 +64,9 @@ describe("what costs a call to the proxy", () => {
   );
 
   it.each([
-    "/legal/privacy", "/landing", "/public", "/overlay", "/request-access", "/desktop/latest", "/desktop/sign-in", "/logo.svg", "/_next/static/a.js",
+    "/legal/privacy", "/landing", "/public", "/overlay", "/at-work", "/request-access", "/desktop/latest", "/desktop/sign-in", "/logo.svg", "/_next/static/a.js",
     "/api/health", "/api/contact", "/api/contact/school", "/api/webhooks/clerk", "/api/assistants/mcp", "/api/spectra/native/outbox", "/api/spectra/connectors/sync",
-    "/api/spectra/public/calendar/secret.ics", "/api/spectra/runtime/python/pyodide.mjs", "/api/spectra/runtime/build/esbuild.wasm",
+    "/api/spectra/public/calendar/secret.ics", "/api/spectra/runtime/python/pyodide.mjs",
   ])("leaves %s alone", (url) => {
     expect(asks(url)).toBe(false);
   });

@@ -1,12 +1,13 @@
 import { Document, WML_NAMESPACE } from "@ariadng/office/docx";
 import { parseXml, serializeNode, XmlElement, XmlText } from "@ariadng/office/xml";
-import { placedChartSchema } from "./document-chart";
+import { DOCUMENT_CHART_SIZE, placedChartSchema } from "./document-chart";
 import { appendDocxChart } from "./docx-charts";
 import { latexToEquation } from "./equation-interchange";
 import { internalAnchor } from "./word-bookmarks";
 import { PLAIN_DOCUMENT_STYLES, writeStyleCatalogue } from "./spectra-word-styles";
 import { docxStyleCatalogueSchema, type DocxStyleCatalogue } from "./projection-contracts";
 import type { FigurePicture } from "../widgets/figure-picture";
+import { pageGeometry, type PageGeometry } from "./page-geometry";
 import { appendNativeField, applyParagraphFormat, declareWordml2010, markCrossReferenceTargets, applyTableColumnWidths, docxLens, giveTableGrid, giveTableHeadings, resolveParagraphStyleId, type DocxProjection } from "./docx-lens";
 import { TEXT_COLUMN_EMU, embedOmmlInJson, paragraphFormatForNode } from "../../../../shared/document-projection.mjs";
 import { compactDocxProjectionForStorage, documentContentToProseMirrorJson, type DocumentJsonNode } from "./document-projection";
@@ -40,7 +41,10 @@ export type DocxAssetRequest = {
  */
 export type DocxAssetResolver = (
   request: DocxAssetRequest,
-) => Promise<Uint8Array | undefined>;
+) => Promise<Uint8Array | DocxDrawnPicture | undefined>;
+
+/** A picture that also has its drawing: Word shows the SVG, and the PNG where it can't. */
+export type DocxDrawnPicture = { bytes: Uint8Array; svg?: string };
 
 export type DocxFidelityNote = {
   scope: string;
@@ -65,7 +69,20 @@ export type DocxPageSetup = {
   columns?: number;
   header?: string;
   footer?: string;
+  /** The page's exact numbers, over its presets. */
+  page?: Partial<PageGeometry>;
+  /** What the running head and foot say, with {PAGE} and {NUMPAGES} where the numbers stand. */
+  chrome?: DocxChrome;
 };
+
+type DocxChrome = Partial<Record<"header" | "footer" | "firstHeader" | "firstFooter" | "evenHeader" | "evenFooter", string>>;
+
+/** What each file being written had to leave out or change. */
+const writtenNotes = new WeakMap<object, DocxFidelityNote[]>();
+function noteOnce(document: Document, note: DocxFidelityNote) {
+  const notes = writtenNotes.get(document);
+  if (notes && !notes.some((kept) => kept.scope === note.scope && kept.message === note.message)) notes.push(note);
+}
 
 /** A note made in Spectra has no Word id yet: each export numbers them past any Word ever uses for its own. */
 const noteIds = new WeakMap<object, number>();
@@ -224,47 +241,108 @@ function clearParagraph(paragraph: XmlElement) {
     if (child !== properties) paragraph.removeChild(child);
 }
 
-const PAGE_SIZES_TWIPS: Record<string, [number, number]> = {
-  a4: [11_906, 16_838],
-  letter: [12_240, 15_840],
-  legal: [12_240, 20_160],
-  a5: [8_391, 11_906],
-};
+const PAGE_FIELD = /(\{(?:PAGE|NUMPAGES|SECTIONPAGES)\})/u;
 
-const MARGIN_TWIPS: Record<string, number> = {
-  narrow: 680,
-  normal: 1_440,
-  wide: 2_268,
-};
+/** One line of a running head or foot: its words, tabs and page fields as Word counts them. */
+function writeChromeLine(paragraph: XmlElement, line: string, [centre, right]: readonly [number, number]) {
+  const prefix = paragraph.prefix;
+  const word = (name: string, attributes: Record<string, string> = {}) => {
+    const element = new XmlElement(name, prefix);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(`w:${key}`, value);
+    return element;
+  };
+  const properties = word("pPr");
+  if (line.includes("\t")) {
+    const tabs = word("tabs");
+    tabs.appendChild(word("tab", { val: "center", pos: String(centre) }));
+    tabs.appendChild(word("tab", { val: "right", pos: String(right) }));
+    properties.appendChild(tabs);
+  }
+  properties.appendChild(word("spacing", { before: "0", after: "0" }));
+  paragraph.appendChild(properties);
+  for (const part of line.split(PAGE_FIELD)) {
+    if (!part) continue;
+    if (PAGE_FIELD.test(part)) {
+      const field = word("fldSimple", { instr: ` ${part.slice(1, -1)} ` });
+      const run = word("r"), shown = word("t");
+      shown.appendChild(new XmlText("1"));
+      run.appendChild(shown);
+      field.appendChild(run);
+      paragraph.appendChild(field);
+      continue;
+    }
+    const run = word("r");
+    for (const chunk of part.split(/(\t)/u)) {
+      if (!chunk) continue;
+      if (chunk === "\t") { run.appendChild(word("tab")); continue; }
+      const shown = word("t");
+      shown.setAttribute("xml:space", "preserve");
+      shown.appendChild(new XmlText(chunk));
+      run.appendChild(shown);
+    }
+    paragraph.appendChild(run);
+  }
+}
 
-function setPageSetup(document: Document, setup: DocxPageSetup | undefined) {
+/** The running head and foot, each page's own where the first or the even pages have one. */
+async function setPageChrome(document: Document, setup: DocxPageSetup, page: PageGeometry) {
+  const chrome = setup.chrome ?? {};
+  const said: Array<["header" | "footer", "default" | "first" | "even", string | undefined]> = [
+    ["header", "default", chrome.header ?? (setup.header?.trim() || undefined)],
+    ["footer", "default", chrome.footer ?? (setup.footer?.trim() || undefined)],
+    ["header", "first", chrome.firstHeader],
+    ["footer", "first", chrome.firstFooter],
+    ["header", "even", chrome.evenHeader],
+    ["footer", "even", chrome.evenFooter],
+  ];
+  const across = page.width - page.left - page.right;
+  for (const [kind, type, given] of said) {
+    // A first or even page set apart from the rest shows nothing where its own is empty; Word needs that said too.
+    if (given === undefined) continue;
+    const before = new Set(document.office.package.parts().map((part) => part.name));
+    if (kind === "header") document.setHeader("", { type });
+    else document.setFooter("", { type });
+    const part = document.office.package.parts().find((candidate) => !before.has(candidate.name) && new RegExp(`/word/${kind}\\d*\\.xml$`, "i").test(candidate.name));
+    if (!part) continue;
+    const { root } = await document.office.xml(part.name);
+    for (const child of [...root.children]) root.removeChild(child);
+    for (const line of given.split("\n")) {
+      const paragraph = new XmlElement("p", root.prefix);
+      root.appendChild(paragraph);
+      writeChromeLine(paragraph, line, [Math.round(across / 2), across]);
+    }
+    document.office.markDirty(part.name);
+  }
+}
+
+async function setPageSetup(document: Document, setup: DocxPageSetup | undefined) {
   if (!setup) return;
-  if (setup.header?.trim()) document.setHeader(setup.header.trim());
-  if (setup.footer?.trim()) document.setFooter(setup.footer.trim());
+  const page = pageGeometry(setup);
+  await setPageChrome(document, setup, page);
   const body = document.body();
   let section = body.find(WML_NAMESPACE, "sectPr");
   if (!section) {
     section = new XmlElement("sectPr", "w");
     body.appendChild(section);
   }
-  const dimensions = PAGE_SIZES_TWIPS[setup.size ?? "a4"] ?? PAGE_SIZES_TWIPS.a4!;
-  const landscape = setup.orientation === "landscape";
+  // What follows the page's size and margins in Word's order: the columns, then the first page's own head.
+  const laterThan = (names: readonly string[]) => section!.elements().find((child) => names.includes(child.localName)) ?? null;
   const pageSize = section.find(WML_NAMESPACE, "pgSz") ?? new XmlElement("pgSz", "w");
-  pageSize.setAttributeNs(WML_NAMESPACE, "w", String(landscape ? dimensions[1] : dimensions[0]));
-  pageSize.setAttributeNs(WML_NAMESPACE, "h", String(landscape ? dimensions[0] : dimensions[1]));
-  if (!pageSize.parent) section.appendChild(pageSize);
-  if (landscape) pageSize.setAttributeNs(WML_NAMESPACE, "orient", "landscape");
+  pageSize.setAttributeNs(WML_NAMESPACE, "w", String(page.width));
+  pageSize.setAttributeNs(WML_NAMESPACE, "h", String(page.height));
+  if (!pageSize.parent) section.insertBefore(pageSize, laterThan(["pgMar", "cols", "titlePg", "docGrid"]));
+  if (page.width > page.height) pageSize.setAttributeNs(WML_NAMESPACE, "orient", "landscape");
   else pageSize.removeAttributeNs(WML_NAMESPACE, "orient");
   const margin = section.find(WML_NAMESPACE, "pgMar") ?? new XmlElement("pgMar", "w");
-  const value = String(MARGIN_TWIPS[setup.margins ?? "normal"] ?? MARGIN_TWIPS.normal);
-  for (const side of ["top", "right", "bottom", "left", "header", "footer"])
-    margin.setAttributeNs(WML_NAMESPACE, side, value);
-  if (!margin.parent) section.appendChild(margin);
+  for (const side of ["top", "right", "bottom", "left", "header", "footer"] as const)
+    margin.setAttributeNs(WML_NAMESPACE, side, String(page[side]));
+  margin.setAttributeNs(WML_NAMESPACE, "gutter", "0");
+  if (!margin.parent) section.insertBefore(margin, laterThan(["cols", "titlePg", "docGrid"]));
   const columns = Math.min(3, Math.max(1, Math.round(Number(setup.columns) || 1)));
   const cols = section.find(WML_NAMESPACE, "cols") ?? new XmlElement("cols", "w");
   if (columns === 1) cols.removeAttributeNs(WML_NAMESPACE, "num");
   else cols.setAttributeNs(WML_NAMESPACE, "num", String(columns));
-  if (!cols.parent) section.appendChild(cols);
+  if (!cols.parent) section.insertBefore(cols, laterThan(["titlePg", "docGrid"]));
   document._markMainDirty();
 }
 
@@ -279,14 +357,17 @@ function stableParaId(value: string) {
   return ((hash >>> 0) & 0x7fffffff).toString(16).padStart(8, "0").toUpperCase();
 }
 
-function safeHref(value: string) {
-  if (!/^(?:https?:|mailto:)/i.test(value) || /[\u0000-\u001f\u007f]/u.test(value))
-    throw new Error("Only http(s) and mailto hyperlinks can be exported to Word.");
-  return value;
+/** An address Word can hold, or nothing: then the words stay and only the link goes. */
+function safeHref(value: string): string | undefined {
+  if (!/^(?:https?:|mailto:|tel:)/i.test(value) || /[\u0000-\u001f\u007f]/u.test(value)) return undefined;
+  try {
+    return new URL(value).href;
+  } catch {
+    return undefined;
+  }
 }
 
-function relationshipForHref(document: Document, href: string) {
-  const target = safeHref(href);
+function relationshipForHref(document: Document, target: string) {
   const existing = document.office.mainPart.relationships().all().find(
     (relationship) =>
       relationship.type === HYPERLINK_RELATIONSHIP &&
@@ -423,10 +504,16 @@ function appendTextRun(
   if (typeof href === "string" && href) {
     const link = new XmlElement("hyperlink", "w");
     const anchor = internalAnchor(href);
+    const target = anchor ? undefined : safeHref(href);
+    if (!anchor && !target) {
+      noteOnce(document, { scope: "link", level: "adapted", message: "A link that leads nowhere Word can open is kept as its words." });
+      paragraph.appendChild(run);
+      return;
+    }
     if (anchor) {
       link.setAttribute("w:anchor", anchor);
       link.setAttribute("w:history", "1");
-    } else link.setAttributeNs(RELATIONSHIP_NAMESPACE, "id", relationshipForHref(document, href));
+    } else link.setAttributeNs(RELATIONSHIP_NAMESPACE, "id", relationshipForHref(document, target!));
     link.appendChild(run);
     paragraph.appendChild(link);
   } else paragraph.appendChild(run);
@@ -457,6 +544,7 @@ function appendNativeOmml(paragraph: XmlElement, value: string, display?: "inlin
 }
 
 function appendEquation(
+  document: Document,
   paragraph: XmlElement,
   latex: string,
   display: "inline" | "block",
@@ -473,8 +561,12 @@ function appendEquation(
     return;
   }
   const interchange = latexToEquation(latex, display);
-  if (!interchange.supported)
-    throw new Error(`Equation contains unsupported commands: ${interchange.unsupported.join(", ")}`);
+  if (!interchange.supported) {
+    // One that Word's equations can't say is kept as it was written, never lost.
+    noteOnce(document, { scope: "equation", level: "adapted", message: "An equation Word can't set is kept as it was typed." });
+    appendTextRun(document, paragraph, latex, [{ type: "textStyle", attrs: { fontFamily: "Cambria Math" } }]);
+    return;
+  }
   appendNativeOmml(paragraph, interchange.xml, display);
 }
 
@@ -508,6 +600,7 @@ async function appendInlineContent(
     else if (node.type === "inlineEquation") {
       const attrs = record(node.attrs);
       appendEquation(
+        document,
         paragraph,
         String(attrs.latex ?? ""),
         attrs.display === "block" ? "block" : "inline",
@@ -549,21 +642,6 @@ const QUOTE_LOOK = { indentLevel: 1, border: "left" } as const;
 const CODE_LOOK = { shading: "F2F2F2" } as const;
 const CALLOUT_LOOK = { border: "all", shading: "EEF3FB" } as const;
 const DIVIDER_LOOK = { border: "bottom" } as const;
-
-function taskItemParagraphs(
-  list: DocumentJsonNode,
-  level: number,
-): { paragraph: DocumentJsonNode; level: number; checked: boolean }[] {
-  return (list.content ?? []).flatMap((item) =>
-    (item.content ?? []).flatMap((child) =>
-      child.type === "taskList"
-        ? taskItemParagraphs(child, Math.min(8, level + 1))
-        : child.type === "paragraph"
-          ? [{ paragraph: child, level, checked: item.attrs?.checked === true }]
-          : [],
-    ),
-  );
-}
 
 function monospace(node: DocumentJsonNode): DocumentJsonNode {
   if (node.type === "text")
@@ -632,12 +710,21 @@ function mergeTableCells(table: XmlElement, placements: readonly CellPlacement[]
   for (const cell of covered) cell.parent?.removeChild(cell);
 }
 
-/** Cell paragraphs joined by Word line breaks, so their text stays apart. */
+/** What stands in a cell, line by line, joined by Word's line breaks so its text stays apart. */
 function cellInline(cell: DocumentJsonNode) {
-  return (cell.content ?? []).flatMap((child, index) => [
-    ...(index ? [{ type: "hardBreak" } as DocumentJsonNode] : []),
-    ...(child.content ?? [child]),
-  ]);
+  const lines = (node: DocumentJsonNode, depth = 0): DocumentJsonNode[][] => {
+    if (node.type === "bulletList" || node.type === "orderedList" || node.type === "taskList")
+      return (node.content ?? []).flatMap((item, index) => {
+        const mark = node.type === "orderedList" ? `${(Number(node.attrs?.start) || 1) + index}. ` : node.type === "taskList" ? (item.attrs?.checked === true ? "☒ " : "☐ ") : "• ";
+        return (item.content ?? []).flatMap((child) => lines(child, depth + 1)).map((line, at) => (at ? line : [{ type: "text", text: `${"   ".repeat(depth)}${mark}` } as DocumentJsonNode, ...line]));
+      });
+    if (node.type === "blockquote" || node.type === "callout") return (node.content ?? []).flatMap((child) => lines(child, depth));
+    if (node.type === "equation") return [[{ type: "inlineEquation", attrs: { ...node.attrs, display: "inline" } }]];
+    if (node.type === "codeBlock") return [monospace(node).content ?? []];
+    if (node.type === "image" || !node.content) return [node.type === "paragraph" || node.type === "heading" ? [] : [node]];
+    return [node.content];
+  };
+  return (cell.content ?? []).flatMap((child) => lines(child)).flatMap((line, index) => [...(index ? [{ type: "hardBreak" } as DocumentJsonNode] : []), ...line]);
 }
 
 function writeCopyTableShape(document: Document, table: XmlElement, node: DocumentJsonNode) {
@@ -713,6 +800,8 @@ function applyNodeParagraphFormat(
 }
 
 let copyColumnEmu = TEXT_COLUMN_EMU;
+/** What the two sides of a callout's box take from what stands in it. */
+const BOX_ROOM_EMU = 200_000;
 const EMU_PER_PIXEL = 9_525;
 /** A tall figure stops short of a page, so its name still fits under it. */
 const MOST_FIGURE_HEIGHT_EMU = 6_400_000;
@@ -732,11 +821,12 @@ async function appendImage(document: Document, node: DocumentJsonNode, resolver:
         })
       : undefined);
   if (!resolved) throw new Error("Image bytes are unavailable to the durable DOCX asset resolver.");
+  const picture: DocxDrawnPicture = resolved instanceof Uint8Array ? { bytes: resolved } : resolved;
   const widthPercent = Number(attrs.widthPercent);
   const widthEmu = Number(attrs.widthEmu);
   const heightEmu = Number(attrs.heightEmu);
   const hasEmuSize = Number.isSafeInteger(widthEmu) && widthEmu > 0;
-  return document.addImage(resolved, {
+  const image = document.addImage(picture.bytes, {
     altText: typeof attrs.alt === "string" ? attrs.alt : "",
     ...(hasEmuSize
       ? {
@@ -747,13 +837,30 @@ async function appendImage(document: Document, node: DocumentJsonNode, resolver:
       ? { widthEmu: Math.round((copyColumnEmu * Math.min(100, widthPercent)) / 100) }
       : {}),
   });
+  if (picture.svg) addDrawing(document, picture.svg);
+  return image;
+}
+
+const descendantsOf = (element: XmlElement): XmlElement[] => element.elements().flatMap((child) => [child, ...descendantsOf(child)]);
+
+/** Puts the drawing of the picture just added beside it, the way Word itself keeps an SVG with its PNG. */
+function addDrawing(document: Document, svg: string) {
+  const added = [...document.body().elements()].reverse().find((element) => element.localName === "p");
+  const blip = added && descendantsOf(added).find((element) => element.localName === "blip");
+  if (!blip) return;
+  const names = new Set(document.office.package.parts().map((part) => part.name.toLowerCase()));
+  let index = 1;
+  while (names.has(`/word/media/drawing${index}.svg`)) index += 1;
+  document.office.package.addPart(`/word/media/drawing${index}.svg`, "image/svg+xml", new TextEncoder().encode(svg));
+  const relation = document.office.mainPart.relationships().add({ type: `${RELATIONSHIP_NAMESPACE}/image`, target: `media/drawing${index}.svg` });
+  blip.appendChild(parseXml(
+    `<a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" xmlns:r="${RELATIONSHIP_NAMESPACE}" r:embed="${relation.id}"/></a:ext></a:extLst>`,
+  ).root);
 }
 
 /** Word does not shrink a picture to its column, so a large one is scaled here. */
 function fitDrawingToColumn(run: XmlElement) {
-  const descendants = (element: XmlElement): XmlElement[] =>
-    element.elements().flatMap((child) => [child, ...descendants(child)]);
-  const sizes = descendants(run).filter((element) => element.localName === "extent" || element.localName === "ext");
+  const sizes = descendantsOf(run).filter((element) => element.localName === "extent" || element.localName === "ext");
   const outer = sizes.find((element) => element.localName === "extent");
   const width = Number(outer?.getAttribute("cx"));
   if (!outer || !Number.isFinite(width) || width <= copyColumnEmu) return;
@@ -793,28 +900,46 @@ async function appendImageInline(
 /** The writable width of the copy's page, the width image percentages refer to. */
 function textColumnEmu(setup: DocxPageSetup | undefined) {
   // With no page controls the package keeps the library's Letter page.
-  const dimensions = PAGE_SIZES_TWIPS[setup ? setup.size ?? "a4" : "letter"] ?? PAGE_SIZES_TWIPS.a4!;
-  const pageWidth = setup?.orientation === "landscape" ? dimensions[1] : dimensions[0];
-  const margin = MARGIN_TWIPS[setup?.margins ?? "normal"] ?? MARGIN_TWIPS.normal!;
+  const page = pageGeometry(setup ?? { size: "letter" });
   const columns = Math.min(3, Math.max(1, Math.round(Number(setup?.columns) || 1)));
   const gap = 720 * (columns - 1);
-  return Math.round(((pageWidth - 2 * margin - gap) / columns) * 635);
+  return Math.round(((page.width - page.left - page.right - gap) / columns) * 635);
 }
 
-type ListSource = { paragraph: DocumentJsonNode; level: number; ordered: boolean; start: number };
+type ListSource = {
+  /** The item's words, or what else stands in it: a picture, a table, a checklist. */
+  node: DocumentJsonNode;
+  level: number;
+  ordered: boolean;
+  start: number;
+  /** Whether it starts an item, and so has its bullet or number. */
+  marked: boolean;
+};
 
-function listItemParagraphs(list: DocumentJsonNode, level: number): ListSource[] {
+function listItemParts(list: DocumentJsonNode, level: number): ListSource[] {
   const ordered = list.type === "orderedList";
   const start = ordered ? Math.max(0, Math.round(Number(list.attrs?.start) || 1)) : 1;
-  return (list.content ?? []).flatMap((item) =>
-    (item.content ?? []).flatMap((child) =>
+  return (list.content ?? []).flatMap((item) => {
+    // An item that opens with a picture or a table still has its bullet.
+    const words = (node: DocumentJsonNode | undefined) => node?.type === "paragraph" || node?.type === "heading";
+    const children = words(item.content?.[0]) ? item.content! : [{ type: "paragraph" } as DocumentJsonNode, ...(item.content ?? [])];
+    return children.flatMap((child, index) =>
       child.type === "bulletList" || child.type === "orderedList"
-        ? listItemParagraphs(child, Math.min(8, level + 1))
-        : child.type === "paragraph" || child.type === "heading"
-          ? [{ paragraph: child, level, ordered, start }]
-          : [],
-    ),
-  );
+        ? listItemParts(child, Math.min(8, level + 1))
+        : [{ node: child, level, ordered, start, marked: index === 0 }],
+    );
+  });
+}
+
+/** What a writer adds to the end of the document, moved to stand before `place`. */
+async function writeBefore(document: Document, place: XmlElement, write: () => Promise<void>) {
+  const body = document.body();
+  const before = new Set(body.elements());
+  await write();
+  for (const added of body.elements().filter((element) => !before.has(element))) {
+    body.removeChild(added);
+    body.insertBefore(added, place);
+  }
 }
 
 /**
@@ -885,6 +1010,8 @@ export function documentCopyLook(value: unknown): { pageSetup: DocxPageSetup; st
       ...(Number(stored.columns) > 0 ? { columns: Math.min(3, Number(stored.columns)) } : {}),
       ...(typeof stored.header === "string" ? { header: stored.header } : {}),
       ...(typeof stored.footer === "string" ? { footer: stored.footer } : {}),
+      ...(Object.keys(record(stored.page)).length ? { page: record(stored.page) as Partial<PageGeometry> } : {}),
+      ...(Object.keys(record(stored.chrome)).length ? { chrome: Object.fromEntries(Object.entries(record(stored.chrome)).filter(([, said]) => typeof said === "string")) as DocxChrome } : {}),
     },
     ...(styles.success ? { styles: styles.data } : {}),
   };
@@ -902,7 +1029,7 @@ export async function exportDocxCopy(
 ) {
   const drawFigure = options.drawFigure ?? (typeof window === "undefined" ? undefined : (await import("../widgets/figure-picture")).drawFigure);
   const document = Document.create();
-  setPageSetup(document, options.pageSetup);
+  await setPageSetup(document, options.pageSetup);
   // The document's own look becomes real Word styles, so Word lists Title,
   // Heading 1 and Caption in its gallery and the text keeps its typeface.
   const catalogue = options.styles;
@@ -914,7 +1041,11 @@ export async function exportDocxCopy(
     : undefined;
   copyColumnEmu = textColumnEmu(options.pageSetup);
   const notes: DocxFidelityNote[] = [];
-  for (const [index, node] of (json.content ?? []).entries()) {
+  writtenNotes.set(document, notes);
+  type Look = Partial<DocxParagraphFormat>;
+  const headingStyle = (node: DocumentJsonNode) => `Heading${Math.min(6, Math.max(1, Number(record(node.attrs).level) || 2))}`;
+  /** One block, and all it holds. `look` is that of the quote or callout it stands in; `next` the block after it. */
+  const writeBlock = async (node: DocumentJsonNode, next?: DocumentJsonNode, look?: Look, quoted?: string): Promise<void> => {
     try {
       if (node.type === "table") {
         const rows = node.content ?? [];
@@ -958,16 +1089,16 @@ export async function exportDocxCopy(
         }
         mergeTableCells(table.element, placements);
         writeCopyTableShape(document, table.element, node);
-        continue;
+        return;
       }
       if (node.type === "image") {
-        await appendParagraph(document, { type: "paragraph", content: [node] }, undefined, options.resolveAsset);
-        continue;
+        await appendParagraph(document, { type: "paragraph", content: [node] }, undefined, options.resolveAsset, look);
+        return;
       }
       if (node.type === "chart") {
-        const paragraph = await appendParagraph(document, { type: "paragraph", attrs: { blockId: record(node.attrs).blockId } }, undefined, options.resolveAsset);
-        await appendDocxChart(document, paragraph.element, placedChartSchema.parse({ data: record(node.attrs).data, widthEmu: record(node.attrs).widthEmu, heightEmu: record(node.attrs).heightEmu }));
-        continue;
+        const paragraph = await appendParagraph(document, { type: "paragraph", attrs: { blockId: record(node.attrs).blockId } }, undefined, options.resolveAsset, look);
+        await appendDocxChart(document, paragraph.element, placedChartSchema.parse({ data: record(node.attrs).data, widthEmu: record(node.attrs).widthEmu ?? DOCUMENT_CHART_SIZE.widthEmu, heightEmu: record(node.attrs).heightEmu ?? DOCUMENT_CHART_SIZE.heightEmu }));
+        return;
       }
       if (node.type === "visual") {
         const title = String(record(node.attrs).title || "");
@@ -979,19 +1110,19 @@ export async function exportDocxCopy(
             type: "paragraph",
             attrs: { textAlign: "center" },
             content: [{ type: "image", attrs: { alt: title, widthEmu: Math.round(width * scale), heightEmu: Math.round(height * scale) } }],
-          }, undefined, async () => picture.bytes);
+          }, undefined, async () => (picture.svg ? { bytes: picture.bytes, svg: picture.svg } : picture.bytes));
           // Its name stands under it, as on the page, unless the writer's own caption does.
-          const nextStyle = String(record(json.content?.[index + 1]?.attrs).styleId ?? "");
+          const nextStyle = String(record(next?.attrs).styleId ?? "");
           const captioned = nextStyle === "Caption" || catalogue?.paragraph[nextStyle]?.role === "caption";
           if (title && !captioned)
             await appendParagraph(document, { type: "paragraph", attrs: { textAlign: "center" }, content: [{ type: "text", text: title }] }, styleIdFor("Caption"), options.resolveAsset);
-          continue;
+          return;
         }
         // Word has nothing that runs: the copy names it where it stood.
         const label = `${title || "Visual"} (an interactive visual, in Spectra)`;
         await appendParagraph(document, { type: "paragraph", content: [{ type: "text", text: label, marks: [{ type: "italic" }] }] }, undefined, options.resolveAsset);
         notes.push({ scope: "visual", level: "adapted", message: "The copy names the visual where it stood; it runs in Spectra." });
-        continue;
+        return;
       }
       if (node.type === "spectraReference" || node.type === "spectraCitation") {
         const attrs = record(node.attrs);
@@ -1011,30 +1142,40 @@ export async function exportDocxCopy(
           message:
             "The copy keeps the reference label as editable Word text; Spectra embed insertion remains owned by the embed workflow.",
         });
-        continue;
+        return;
       }
       if (node.type === "bulletList" || node.type === "orderedList") {
-        // Nested lists keep their depth; an item's later paragraphs follow it
-        // at the same level instead of being dropped.
-        const sources = listItemParagraphs(node, 0);
-        const items = sources.map((source) => ({ text: "", level: source.level }));
+        const sources = listItemParts(node, 0);
+        const marked = sources.filter((source) => source.marked);
+        const items = marked.map((source) => ({ text: "", level: source.level }));
+        if (!items.length) return;
         const paragraphs =
           node.type === "bulletList"
             ? document.addBulletList(items)
             : document.addNumberedList(items);
-        shapeListLevels(document, paragraphs[0]?.element, sources, node.type === "orderedList");
-        for (const [index, paragraph] of paragraphs.entries()) {
+        shapeListLevels(document, paragraphs[0]?.element, marked, node.type === "orderedList");
+        let at = -1;
+        for (const source of sources) {
+          const level = Math.min(8, source.level + 1);
+          if (!source.marked) {
+            // What else an item holds stands under its words, as far in as they are, with no number of its own.
+            const under = paragraphs[at + 1]?.element;
+            const write = () => writeBlock(source.node, undefined, { ...look, indentLevel: level }, quoted);
+            if (under) await writeBefore(document, under, write);
+            else await write();
+            continue;
+          }
+          const paragraph = paragraphs[(at += 1)]!;
           clearParagraph(paragraph.element);
-          const source = sources[index]?.paragraph;
-          await appendInlineContent(document, paragraph.element, source?.content ?? [], options.resolveAsset);
-          applyNodeParagraphFormat(document, paragraph, source);
+          await appendInlineContent(document, paragraph.element, source.node.content ?? [], options.resolveAsset);
+          applyNodeParagraphFormat(document, paragraph, source.node);
+          if (look) applyParagraphFormat(document, paragraph, { ...look, indentLevel: undefined } as DocxParagraphFormat);
         }
-        continue;
+        return;
       }
       if (node.type === "heading") {
-        const level = Math.min(6, Math.max(1, Number(record(node.attrs).level) || 2));
-        await appendParagraph(document, node, `Heading${level}`, options.resolveAsset);
-        continue;
+        await appendParagraph(document, node, headingStyle(node), options.resolveAsset, look);
+        return;
       }
       if (node.type === "equation") {
         const attrs = record(node.attrs);
@@ -1043,34 +1184,59 @@ export async function exportDocxCopy(
           content: [
             { type: "inlineEquation", attrs: { latex: String(attrs.latex ?? ""), display: attrs.display === "inline" ? "inline" : "block", ...(typeof attrs.ommlXml === "string" && attrs.ommlXml ? { ommlXml: attrs.ommlXml } : {}), ...(typeof attrs.ommlSourceLatex === "string" ? { ommlSourceLatex: attrs.ommlSourceLatex } : {}) } },
           ],
-        }, undefined, options.resolveAsset);
-        continue;
+        }, undefined, options.resolveAsset, look);
+        return;
       }
       if (node.type === "blockquote" || node.type === "callout") {
-        // One Word paragraph per editor paragraph: merging them ran the text together.
-        const look = node.type === "blockquote" ? QUOTE_LOOK : CALLOUT_LOOK;
-        const children = node.content?.some((child) => child.type === "paragraph" || child.type === "heading")
-          ? node.content
-          : [{ type: "paragraph", content: node.content ?? [] } as DocumentJsonNode];
-        const quoted = node.type === "blockquote" ? quoteStyle : undefined;
-        for (const child of children)
-          await appendParagraph(
-            document,
-            child,
-            child.type === "heading" ? `Heading${Math.min(6, Math.max(1, Number(record(child.attrs).level) || 2))}` : quoted,
-            options.resolveAsset,
-            quoted && child.type !== "heading" ? undefined : look,
-          );
-        continue;
+        const children = node.content ?? [];
+        const own = node.type === "blockquote" ? quoteStyle : undefined;
+        const inside: Look = { ...look, ...(node.type === "callout" ? CALLOUT_LOOK : own ? {} : QUOTE_LOOK) };
+        // Older content has the words straight in the quote.
+        if (children.length && children.every((child) => child.type === "text" || child.type === "hardBreak")) {
+          await appendParagraph(document, { type: "paragraph", content: children }, own, options.resolveAsset, inside);
+          return;
+        }
+        if (node.type === "callout" && children.some((child) => child.type !== "paragraph" && child.type !== "heading")) {
+          // Word draws a frame round each stretch of like paragraphs: one that holds a list or a picture is a box of its own.
+          const box = document.addTable(1, 1);
+          giveTableGrid(document, box.element);
+          // eslint-disable-next-line spectra/no-raw-hex-in-styles -- the colour of a line in the Word file
+          writeCopyTableShape(document, box.element, { type: "table", attrs: { lines: "outer", lineColor: "#C9D7EC" } });
+          const cell = box.cell(0, 0).element;
+          let properties = cell.find(WML_NAMESPACE, "tcPr");
+          if (!properties) cell.insertBefore((properties = new XmlElement("tcPr", cell.prefix)), cell.children[0] ?? null);
+          const ground = new XmlElement("shd", cell.prefix);
+          ground.setAttribute("w:val", "clear");
+          ground.setAttribute("w:color", "auto");
+          ground.setAttribute("w:fill", CALLOUT_LOOK.shading);
+          properties.appendChild(ground);
+          properties.appendChild(parseXml(`<w:tcMar xmlns:w="${WML_NAMESPACE}"><w:top w:w="100" w:type="dxa"/><w:left w:w="140" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tcMar>`).root);
+          for (const empty of cell.findAll(WML_NAMESPACE, "p")) cell.removeChild(empty);
+          const body = document.body(), before = new Set(body.elements());
+          const column = copyColumnEmu;
+          copyColumnEmu -= BOX_ROOM_EMU;
+          try {
+            for (const [index, child] of children.entries()) await writeBlock(child, children[index + 1]);
+          } finally {
+            copyColumnEmu = column;
+          }
+          for (const added of body.elements().filter((element) => !before.has(element))) { body.removeChild(added); cell.appendChild(added); }
+          // A cell ends in a paragraph, and what follows the box must not join it.
+          if (cell.elements().at(-1)?.localName !== "p") cell.appendChild(new XmlElement("p", cell.prefix));
+          await appendParagraph(document, { type: "paragraph" }, undefined, options.resolveAsset);
+          return;
+        }
+        for (const [index, child] of children.entries()) await writeBlock(child, children[index + 1], inside, own);
+        return;
       }
       if (node.type === "codeBlock") {
-        await appendParagraph(document, monospace(node), undefined, options.resolveAsset, CODE_LOOK);
-        continue;
+        await appendParagraph(document, monospace(node), undefined, options.resolveAsset, { ...look, ...CODE_LOOK });
+        return;
       }
       if (node.type === "horizontalRule") {
         // Word's own divider: an empty paragraph with a bottom border.
         await appendParagraph(document, { type: "paragraph", content: [] }, undefined, options.resolveAsset, DIVIDER_LOOK);
-        continue;
+        return;
       }
       if (node.type === "pageBreak") {
         const paragraph = await appendParagraph(document, { type: "paragraph", content: [] }, undefined, options.resolveAsset);
@@ -1079,56 +1245,43 @@ export async function exportDocxCopy(
         pageBreak.setAttribute("w:type", "page");
         run.appendChild(pageBreak);
         paragraph.element.appendChild(run);
-        continue;
+        return;
       }
       if (node.type === "taskList") {
         // Word has no checklist outside content controls; a ballot box keeps the state readable.
-        for (const { paragraph, level, checked } of taskItemParagraphs(node, 0)) {
-          const box: DocumentJsonNode = { type: "text", text: checked ? "☒ " : "☐ " };
-          await appendParagraph(
-            document,
-            { ...paragraph, content: [box, ...(paragraph.content ?? [])] },
-            undefined,
-            options.resolveAsset,
-            level ? { indentLevel: level } : undefined,
-          );
+        const deeper = (steps: number): Look | undefined => {
+          const indentLevel = Math.min(8, (look?.indentLevel ?? 0) + steps);
+          return indentLevel || look ? { ...look, ...(indentLevel ? { indentLevel } : {}) } : undefined;
+        };
+        for (const item of node.content ?? []) {
+          const [first, ...rest] = item.content ?? [];
+          const words = first?.type === "paragraph" ? first : { type: "paragraph" };
+          const box: DocumentJsonNode = { type: "text", text: item.attrs?.checked === true ? "☒ " : "☐ " };
+          await appendParagraph(document, { ...words, content: [box, ...(words.content ?? [])] }, undefined, options.resolveAsset, deeper(0));
+          for (const child of first && words !== first ? [first, ...rest] : rest) await writeBlock(child, undefined, deeper(1), quoted);
         }
-        continue;
+        return;
       }
-      if (
-        ![
-          "paragraph",
-          "blockquote",
-          "codeBlock",
-          "callout",
-        ].includes(node.type ?? "")
-      )
-        throw new Error(`The ${node.type ?? "unknown"} node has no shared Word copy writer.`);
-      await appendParagraph(document, node, node.type === "paragraph" ? styleIdFor(record(node.attrs).styleId) : undefined, options.resolveAsset);
+      if (node.type !== "paragraph") throw new Error("Word has no way to hold it.");
+      await appendParagraph(document, node, styleIdFor(record(node.attrs).styleId) ?? quoted, options.resolveAsset, look);
     } catch (error) {
       // A missing/revoked durable image is a failed export, not an unsupported
       // node. Replacing it with a text placeholder would silently drop user
       // media while reporting a successful Word copy.
       const hasAcademicNode = (value: DocumentJsonNode): boolean => ["footnote", "endnote", "wordRevision", "wordCommentBoundary", "wordField"].includes(value.type ?? "") || Boolean(value.type === "spectraCitation" && value.attrs?.native) || Boolean(value.content?.some(hasAcademicNode));
       if (node.type === "image" || hasAcademicNode(node)) throw error;
-      await appendParagraph(document, {
-        type: "paragraph",
-        content: [
-          {
-            type: "text",
-            text: `[Unsupported ${node.type ?? "content"}: ${
-              error instanceof Error ? error.message : "not representable"
-            }]`,
-          },
-        ],
-      }, undefined, options.resolveAsset);
-      notes.push({
+      // What it says is kept, whatever it was.
+      const words = (value: DocumentJsonNode): string => value.text ?? (value.content ?? []).map(words).join(value.content?.some((child) => child.type === "text") ? "" : " ");
+      const label = words(node).trim() || String(record(node.attrs).label ?? record(node.attrs).title ?? "").trim();
+      if (label) await appendParagraph(document, { type: "paragraph", content: [{ type: "text", text: label }] }, undefined, options.resolveAsset, look);
+      noteOnce(document, {
         scope: node.type ?? "document node",
         level: "unsupported",
-        message: error instanceof Error ? error.message : "This content could not be embedded in the Word copy.",
+        message: `${label ? "Something is kept as its words alone" : "Something was left out"}. ${error instanceof Error && !error.message.startsWith("[") ? error.message : "Word has no way to hold it."}`,
       });
     }
-  }
+  };
+  for (const [index, node] of (json.content ?? []).entries()) await writeBlock(node, json.content?.[index + 1]);
   // A cross-reference finds its heading by the heading's block id, which named its paragraph.
   const blockByParaId = new Map<string, string>();
   const collectBlockIds = (node: DocumentJsonNode) => {

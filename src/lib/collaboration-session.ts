@@ -49,11 +49,16 @@ export async function issueCollaborationSession(input: {
   url: string;
   /** Set when an assistant's view asks: the room is then only open while that permission is. */
   grantId?: string;
+  /** Whoever they are, this page may only read. */
+  looking?: boolean;
 }) {
   const { actor, artifact, partitionKey, clientId, schemaVersion } = input;
   const artifactId = artifact._id;
   const resourceType = artifact.blueprintKey === "agent" ? "agent" : "artifact";
-  const readAccess = () => convexQuery<Record<string, unknown>, Access>("authority:access", { resourceType, resourceId: artifactId });
+  const readAccess = async (): Promise<Access> => {
+    const access = await convexQuery<Record<string, unknown>, Access>("authority:access", { resourceType, resourceId: artifactId });
+    return input.looking && access.level ? { ...access, level: "read" } : access;
+  };
   const forbidden = () => new Error("COLLABORATION_SESSION_FORBIDDEN: You no longer have access to this artifact.");
   const documentName = collaborationDocumentName(artifactId, partitionKey, artifact.blueprintKey);
   const common = {

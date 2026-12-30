@@ -68,7 +68,11 @@ Its public WebSocket URL is `wss://spectra-collaboration-gateway.fly.dev`.
    - Secrets: the keys listed under "Before you start", plus `NEXT_PUBLIC_SPECTRA_COLLAB_URL`.
    - Codex and Claude Code through the Bridge: `SPECTRA_AGENT_HUB_URL`, on Vercel and Convex, the collaboration
      gateway's `wss://` address ending in `/_spectra/agent-hub`.
-   - Models: `OPENROUTER_API_KEY`, `SPECTRA_MODEL_ID`, `SPECTRA_REASONING_PROFILE`, `SPECTRA_MODEL_PROVIDER`, and the
+   - A project's running app on its person's other devices: `SPECTRA_APPS_ORIGIN`, on Vercel and the gateway. It needs a
+     domain that isn't under Spectra's (an app is somebody's code, and there it could reach Spectra's cookies), DNS for
+     `*.<domain>` to the gateway, and on Fly `fly certs add "*.<domain>"`. The gateway refuses one on Spectra's site.
+   - Models: `ANTHROPIC_API_KEY` (optional: Spectra AI's answers; set a monthly limit on its workspace and leave
+     auto-reload off, see the runbook), `OPENROUTER_API_KEY`, `SPECTRA_MODEL_ID`, `SPECTRA_REASONING_PROFILE`, `SPECTRA_MODEL_PROVIDER`, and the
      optional fallback and judge settings. `OPENROUTER_APP_NAME`, `OPENROUTER_SITE_URL`.
    - Email: `RESEND_API_KEY`, `INVITE_FROM_EMAIL`. `SUPER_ADMIN_EMAILS`, `LOG_LEVEL`.
    - **Must be absent:** `MANAGEBAC_API_KEY` and every development-only name in `scripts/check-deploy-env.mjs`.
@@ -77,6 +81,10 @@ Its public WebSocket URL is `wss://spectra-collaboration-gateway.fly.dev`.
 3. In Clerk, add the webhook `https://<domain>/api/webhooks/clerk` and copy its signing secret into
    `CLERK_WEBHOOK_SECRET`.
 4. Check the run route's duration limit against the Vercel plan (P2-OPS-PERFORMANCE, "Run route duration").
+
+- `npm run deploy:prod` starts the web app's build right after Convex, and puts out the Workers and the gateway while it runs. Until the gateway is up, pushing to GitHub fails: an older one refuses the line the key goes over.
+- Convex and the web app belong together. Convex takes some functions only from our own server (`shared/from-server.ts`), and a web app from before
+  that list has no mark to show, so until the new one is up nobody can start or answer an AI run.
 
 ## 4. Clerk
 
@@ -89,6 +97,16 @@ Its public WebSocket URL is `wss://spectra-collaboration-gateway.fly.dev`.
    person is signed in nowhere: the server signs in as them, once, and checks their connection on every use
    ([`scheduled-callback.ts`](../src/lib/scheduled-callback.ts)). Without it, a connection stops when their last
    sign-in ends.
+
+4. Make the JWT template `convex-read`, which the open view of a connection that only reads signs in with:
+   `node scripts/ops/with-prod.mjs node scripts/ops/clerk-read-template.mjs --live`. It copies `convex` and adds the mark
+   that Convex refuses writes for. Deploy Convex first. Without the template, that view can't open.
+
+5. "[Confirm it's you](workspace/12-code.md#confirm-its-you)", before the desktop app is signed in, an assistant is connected
+   or a computer first gets the person's GitHub key, uses Clerk's reverification. Its documentation names no switch for it, and calls the server's check a public beta: try it once
+   after the launch, with a password and with Google. Optional: turn on **email code** as a way to sign in; then people
+   without a password get a code instead of having to sign in again. A thief who can read
+   their connected mailbox could then read that code too, so leave it off unless signing in again proves too much.
 
 ## 5. Spectra for desktop releases
 

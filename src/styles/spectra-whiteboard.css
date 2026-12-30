@@ -176,7 +176,7 @@
   font-size: 14px;
 }
 
-.board-view-table td {
-  border: 1px solid var(--card-border);
-  padding: 4px 8px;
+/* As the studio sets it, where each cell is a field with this room round it. */
+.board-view-node[data-type="table"] .board-view-table td {
+  padding: 6px 8px;
 }

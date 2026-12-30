@@ -4,7 +4,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor } from "./identityShared";
 import { reverseMemory } from "./spectraRunUndo";
+import { noteNews } from "./backgroundWork";
+import { finishedWorksTopic } from "./finishedWorksShared";
+import { WRITING_SETTLE_MS } from "../shared/background-work";
 import {
+  FINISHED_WORKS_SLUG,
   MEMORY_CAPS,
   applyMemoryText,
   memorySlug,
@@ -15,6 +19,7 @@ import {
   type MemoryLoadedTopic,
   type MemoryTopicEntry,
   sameTopicText,
+  withoutSourceTag,
 } from "../shared/memory-files";
 
 /*
@@ -87,9 +92,13 @@ export const head = query({
     const actor = await requireActor(ctx);
     const [row, enabled] = await Promise.all([headRow(ctx, actor.accountId), memoryEnabled(ctx, actor.accountId)]);
     if (!enabled) return { enabled: false, about: "", preferences: "", topics: [] };
-    if (!row) return { enabled, about: await earlierClaims(ctx, actor.accountId), preferences: "", topics: [] };
+    const finished = await finishedWorksTopic(ctx, actor.accountId);
+    const { content: _content, ...works } = finished ?? { content: "" };
+    const also = finished ? [works as MemoryTopicEntry] : [];
+    if (!row) return { enabled, about: await earlierClaims(ctx, actor.accountId), preferences: "", topics: also };
     const loaded = await loadedTopics(ctx, actor.accountId, row.topics, args.placeId);
-    return { enabled, about: row.about, preferences: row.preferences, topics: row.topics, ...(loaded.length ? { loaded } : {}) };
+    const topics = [...row.topics.filter((topic) => !finished || topic.slug !== FINISHED_WORKS_SLUG), ...also];
+    return { enabled, about: row.about, preferences: row.preferences, topics, ...(loaded.length ? { loaded } : {}) };
   },
 });
 
@@ -97,7 +106,8 @@ export const readTopic = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {
     const actor = await requireActor(ctx);
-    const topic = await topicRow(ctx, actor.accountId, memorySlug(args.slug));
+    const slug = memorySlug(args.slug);
+    const topic = (slug === FINISHED_WORKS_SLUG ? await finishedWorksTopic(ctx, actor.accountId) : null) ?? (await topicRow(ctx, actor.accountId, slug));
     return topic ? { slug: topic.slug, title: topic.title, summary: topic.summary, content: topic.content, updatedAt: topic.updatedAt } : null;
   },
 });
@@ -114,6 +124,8 @@ type Actor = NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>;
 
 /** One change to the files, journalled under its run so undoing the run puts it back. */
 export async function applyChange(ctx: MutationCtx, actor: Pick<Actor, "accountId" | "schoolId">, args: ChangeArgs): Promise<MemoryChangeResult> {
+    if (args.file === "topic" && memorySlug(args.slug ?? args.title ?? "") === FINISHED_WORKS_SLUG)
+      return { ok: false, message: "That note is made from the summaries of finished works, so nothing is written to it." };
     const now = Date.now();
     const row = await headRow(ctx, actor.accountId);
     const current = row
@@ -137,6 +149,8 @@ export async function applyChange(ctx: MutationCtx, actor: Pick<Actor, "accountI
       await Promise.all(stale.map((change) => ctx.db.delete(change._id)));
     };
     const save = async (patch: Partial<typeof current>) => {
+      // What Spectra knows about them may make something else worth offering, once the conversation is over.
+      await noteNews(ctx, actor.accountId, "look", { settleMs: WRITING_SETTLE_MS });
       if (row) await ctx.db.patch(row._id, { ...patch, updatedAt: now });
       else await ctx.db.insert("spectraMemoryHeads", { accountId: actor.accountId, schoolId: actor.schoolId, ...current, ...patch, updatedAt: now });
     };
@@ -359,7 +373,7 @@ function draftChange(args: ChangeArgs): DraftChange {
   const change: DraftChange = { file: args.file };
   for (const field of DRAFT_FIELDS) {
     const value = args[field];
-    if (value !== undefined) change[field] = value.slice(0, 8_000);
+    if (value !== undefined) change[field] = (field === "find" ? value : withoutSourceTag(value)).slice(0, 8_000);
   }
   if (args.remove) change.remove = true;
   if (args.load) change.load = args.load;

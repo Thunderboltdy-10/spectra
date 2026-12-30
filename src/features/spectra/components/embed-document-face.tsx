@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { documentSections } from "../../../../shared/embed-sections";
 import { foldText, headingIn, type WorkRegion } from "../anchors/locate";
 import { documentContentToProseMirrorJson } from "../lenses/document-projection";
 import { richContentFromProseMirror } from "../rich-content/prosemirror";
+import { DEEPEST_EMBED, EmbedDepth } from "./embed-depth";
 import { SpectraRichContent } from "./spectra-rich-content";
 
 type Node = { type: string; attrs?: Record<string, unknown>; content?: Node[]; text?: string };
@@ -39,15 +40,17 @@ function passageIn(blocks: Node[], region: WorkRegion) {
  * tables, equations and pictures. Loaded on its own, as the conversion is the
  * document studio's.
  */
-export default function EmbedDocumentFace({ content, sectionId, passage, compact }: { content: Record<string, unknown>; sectionId?: string; /** Only this place in it. */ passage?: WorkRegion; compact: boolean }) {
+export default function EmbedDocumentFace({ content, title, sectionId, passage, compact }: { content: Record<string, unknown>; /** The name in the bar above, which the words don't say again. */ title?: string; sectionId?: string; /** Only this place in it. */ passage?: WorkRegion; compact: boolean }) {
+  const depth = useContext(EmbedDepth) + 1;
   const ast = useMemo(() => {
     const doc = documentContentToProseMirrorJson(content) as unknown as Node;
     const blocks = doc.content ?? [];
     const section = sectionId ? documentSections(blocks).find((candidate) => candidate.id === sectionId) : undefined;
-    const shown = passage ? passageIn(blocks, passage) : section ? blocks.slice(section.from, section.to) : compact ? blocks.slice(0, OPENING) : blocks;
-    // An embed inside the embedded document is not drawn again inside itself.
-    return richContentFromProseMirror({ type: "doc", content: shown.filter((node) => node.type !== "spectraReference").map(readable) });
-  }, [compact, content, passage, sectionId]);
+    const all = passage ? passageIn(blocks, passage) : section ? blocks.slice(section.from, section.to) : compact ? blocks.slice(0, OPENING) : blocks;
+    const shown = title && all.length > 1 && all[0]!.type === "heading" && foldText(wordsOf(all[0]!)) === foldText(title) ? all.slice(1) : all;
+    // What the document itself shows is part of it, down to a depth nobody could read.
+    return richContentFromProseMirror({ type: "doc", content: shown.filter((node) => depth < DEEPEST_EMBED || node.type !== "spectraReference").map(readable) });
+  }, [compact, content, depth, passage, sectionId, title]);
   if (!ast.blocks.length) return <p className="work-embed-empty">Nothing written yet</p>;
-  return <SpectraRichContent ast={ast} className="work-embed-document-prose" />;
+  return <EmbedDepth.Provider value={depth}><SpectraRichContent ast={ast} className="work-embed-document-prose" /></EmbedDepth.Provider>;
 }

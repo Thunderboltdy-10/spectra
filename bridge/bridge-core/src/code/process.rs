@@ -16,6 +16,9 @@ pub struct Running {
     pub child: Child,
     #[cfg(windows)]
     _job: Option<Job>,
+    /// While it is open, the program isn't replaced by a newer one. Last, as these go in order:
+    /// everything it started has been ended before an update may begin.
+    _up: Option<crate::agent_relay::Up>,
 }
 
 impl Running {
@@ -30,6 +33,16 @@ impl Running {
 }
 
 pub fn start(program: &'static str, args: &[String], folder: &Path) -> Result<Running, String> {
+    start_with(program, args, folder, &[])
+}
+
+/// Waits while the program is being updated, so call it where a thread may wait.
+pub fn start_with(program: &'static str, args: &[String], folder: &Path, env: &[(&str, &str)]) -> Result<Running, String> {
+    let up = match program {
+        "codex" => Some(crate::agent_relay::Up::come(super::model::Agent::Codex)),
+        "claude" => Some(crate::agent_relay::Up::come(super::model::Agent::Claude)),
+        _ => None,
+    };
     let resolved = crate::agent_relay::resolve_program(program);
     let mut command = Command::new(&resolved);
     let own = resolved.parent().filter(|dir| !dir.as_os_str().is_empty()).map(Path::to_path_buf);
@@ -41,6 +54,7 @@ pub fn start(program: &'static str, args: &[String], folder: &Path) -> Result<Ru
             command.env_remove(name);
         }
     }
+    command.envs(env.iter().copied());
     command.args(args).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -53,9 +67,49 @@ pub fn start(program: &'static str, args: &[String], folder: &Path) -> Result<Ru
     let job = child.raw_handle().and_then(Job::around);
     Ok(Running {
         child,
+        _up: up,
         #[cfg(windows)]
         _job: job,
     })
+}
+
+/// A project's own command, with the person's own programs in reach. Everything it starts is in its job or group.
+pub fn start_command(mut command: Command) -> Result<Running, String> {
+    if let Ok(path) = std::env::join_paths(crate::agent_relay::current_path_dirs()) {
+        command.env("PATH", path);
+    }
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(ours) {
+            command.env_remove(name);
+        }
+    }
+    command.kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = command.spawn().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let job = child.raw_handle().and_then(Job::around);
+    Ok(Running {
+        child,
+        _up: None,
+        #[cfg(windows)]
+        _job: job,
+    })
+}
+
+/// Every port this program and what it started listen on. None when that can't be known.
+pub fn ports_of(running: &Running) -> Option<Vec<u16>> {
+    #[cfg(windows)]
+    let programs = running._job.as_ref()?.programs();
+    #[cfg(unix)]
+    let programs = {
+        let group = running.child.id()?;
+        let said = std::process::Command::new("pgrep").args(["-g", &group.to_string()]).output().ok()?;
+        String::from_utf8_lossy(&said.stdout).lines().filter_map(|line| line.trim().parse().ok()).collect()
+    };
+    Some(super::app::listening(&programs))
 }
 
 /// A terminal's shell and everything it started. Dropping it ends them all.
@@ -113,6 +167,24 @@ impl Job {
             let set = SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size);
             (set != 0 && AssignProcessToJobObject(job.0, process) != 0).then_some(job)
         }
+    }
+}
+
+#[cfg(windows)]
+impl Job {
+    /// The numbers of the programs in it now.
+    fn programs(&self) -> std::collections::HashSet<u32> {
+        use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject};
+        // Two counts, then the numbers, each as wide as a pointer.
+        let mut list = vec![0_usize; 1 + 512];
+        // SAFETY: the buffer is this long, and aligned for the structure the call fills in.
+        let read = unsafe { QueryInformationJobObject(self.0, JobObjectBasicProcessIdList, list.as_mut_ptr().cast(), std::mem::size_of_val(&list[..]) as u32, std::ptr::null_mut()) };
+        if read == 0 {
+            return Default::default();
+        }
+        // The second count is how many of them are listed.
+        let counts: [u32; 2] = [(list[0] & 0xffff_ffff) as u32, (list[0] >> 32) as u32];
+        list[1..].iter().take(counts[1] as usize).map(|id| *id as u32).collect()
     }
 }
 

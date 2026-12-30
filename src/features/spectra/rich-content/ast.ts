@@ -39,7 +39,7 @@ export type RichInline =
   | { type: "citation"; sourceId: string; evidenceIds: string[]; label?: string }
   | { type: "reference"; workId: string; label?: string }
   | { type: "footnote_ref"; id: string }
-  | { type: "image"; url: string; alt: string }
+  | { type: "image"; url: string; alt: string; /** What stood in quotes after the address. A reply reads its size and place from it. */ title?: string }
   | { type: "break" }
   /** A tracked change from Word: text someone inserted or deleted, not yet accepted. */
   | { type: "revision"; kind: "insert" | "delete"; author?: string; date?: string; content: RichInline[] }
@@ -64,7 +64,7 @@ export type RichBlock =
   | (RichBlockBase & { type: "code_block"; language?: string; /** What follows the language on the fence line: a reply figure's caption. */ info?: string; /** A document visual's drawing: shown as a figure wherever it is read. */ figure?: true; code: string })
   | (RichBlockBase & { type: "math_block"; math: string })
   | (RichBlockBase & { type: "table"; header: boolean; rows: RichInline[][][] })
-  | (RichBlockBase & { type: "media"; url: string; alt: string })
+  | (RichBlockBase & { type: "media"; url: string; alt: string; title?: string })
   | (RichBlockBase & { type: "embed"; embedId?: string; workId?: string; label?: string })
   | (RichBlockBase & { type: "rule" })
   | (RichBlockBase & { type: "source_note"; content: RichInline[] })

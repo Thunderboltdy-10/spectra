@@ -265,6 +265,17 @@ impl Terminals {
         }
     }
 
+    /// All that one page or device opened.
+    pub fn close_of(&self, whose: &Whose) {
+        self.0.locked().retain(|_, terminal| {
+            let stays = terminal.whose != *whose;
+            if !stays {
+                terminal.close();
+            }
+            stays
+        });
+    }
+
     pub fn close_all(&self) {
         for (_, terminal) in self.0.locked().drain() {
             terminal.close();

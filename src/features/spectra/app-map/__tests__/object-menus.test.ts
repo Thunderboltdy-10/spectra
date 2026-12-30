@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OBJECT_MENUS } from "../pages";
 import { menuBlocks, objectMenu } from "../index";
 
@@ -39,5 +39,19 @@ describe("Object menus", () => {
   it("a synced folder offers its Sync settings; a plain folder doesn't", () => {
     expect(objectMenu("synced-folder")?.items.some((item) => item.id === "sync-settings")).toBe(true);
     expect(objectMenu("folder")?.items.some((item) => item.id === "sync-settings")).toBe(false);
+  });
+});
+
+describe("Turn into a code project", () => {
+  afterEach(() => {
+    vi.doUnmock("../../code/projects/available");
+    vi.resetModules();
+  });
+
+  it.each([true, false])("is in the map only where Code is (%s)", async (here) => {
+    vi.resetModules();
+    vi.doMock("../../code/projects/available", () => ({ CODE_AVAILABLE: here }));
+    const map = await import("../index");
+    expect(map.objectMenu("artifact")!.items.some((item) => item.id === "into-project")).toBe(here);
   });
 });

@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/u
 import { blueprintChoices } from "../components/blueprint-choices";
 import { workTypeMeta } from "../artifacts/presentation";
 import type { ArtifactTypeKey } from "../artifacts/types";
+import { handIsActing } from "../hand/acting";
 
 /*
  * Making an artifact (LIBRARY.md, "New"), in the same voice as adding to the
@@ -78,6 +79,8 @@ export function ArtifactComposer({
   const label = isPlace(chosen) ? PLACE_CHOICES[chosen].label : workTypeMeta[chosen].label;
   const submit = () => {
     if (busy) return;
+    // Spectra pressed it, for someone watching: what it makes is already on its way.
+    if (handIsActing()) return onClose();
     const name = title.trim();
     if (isPlace(chosen)) {
       const next = chosen === "folder" ? onNewFolder : onNewWorkspace;
@@ -100,6 +103,7 @@ export function ArtifactComposer({
       type="button"
       role="radio"
       aria-checked={chosen === key}
+      data-kind={key}
       data-active={chosen === key || undefined}
       onClick={() => setChosen(key)}
       className={extra ? `work-composer-kind ${extra}` : "work-composer-kind"}

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 /*
@@ -236,6 +236,8 @@ async function scheduledFirstOutputMs(payload: Record<string, unknown>) {
 }
 
 describe("first visible output for hello", () => {
+  // Loading the runtime's modules takes seconds in a busy run, and isn't what is measured.
+  beforeAll(async () => void (await import("../runtime")), 60_000);
   beforeEach(() => {
     vi.useFakeTimers();
     process.env.SPECTRA_TEST_INLINE_RUNS = "1";

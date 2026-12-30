@@ -28,7 +28,7 @@ export function useChatOfWork(workId: string | undefined): WorkChatRef | null {
   return useMemo(() => (threadId ? { threadId, title } : null), [threadId, title]);
 }
 
-/** The one chat of a work (docs/product/WORK.md, "One chat"): found, opened beside the page, or written in, from wherever the work is. */
+/** The one chat of a work (docs/product/WORK.md, "One chat"): found, opened beside the page, or asked something, from wherever the work is. */
 export function useWorkChat() {
   const chatOf = useMutation(api.workChats.open);
   const renewChat = useMutation(api.workChats.renew);
@@ -59,12 +59,13 @@ export function useWorkChat() {
         if (chat) show(chat.threadId);
         return chat;
       },
-      /** Puts words in its field, or says them at once. */
-      ask: async (workId: string, text: string, send = false) => {
+      /** Says something in it at once: a suggestion pressed is asked, not left in the field. */
+      ask: async (workId: string, text: string) => {
         const chat = await find(workId);
-        if (!chat) return;
+        if (!chat) return null;
         show(chat.threadId);
-        spectraBus.emit("island.compose", { text, send, thread: chat });
+        spectraBus.emit("island.compose", { text, send: true, thread: chat });
+        return chat;
       },
       /** A fresh chat for the work; what was said stays with its earlier chats. */
       renew: async (workId: string) => {

@@ -1,6 +1,7 @@
 import { normalizeCodeNetworkOrigins } from "./network-policy";
 import {
   codeRuntimeVersion,
+  normalizeCodeContent,
   type CodeContent,
   type CodeFile,
   type CodeParameter,
@@ -19,7 +20,9 @@ export type PublishedCodeAsset = {
   dataUrl: string;
 };
 
-export function runtimeSourceDescriptor(content: CodeContent) {
+/** In one shape first: the page and the server hold the same settings with their keys in another order. */
+export function runtimeSourceDescriptor(given: CodeContent) {
+  const content = normalizeCodeContent(given);
   return {
     runtime: content.runtime,
     runtimeVersion: codeRuntimeVersion(content.runtime),
@@ -36,7 +39,9 @@ export function runtimeSourceDescriptor(content: CodeContent) {
       ),
     ),
     visualisation: content.visualisation,
-    accessibility: content.accessibility ?? null,
+    accessibility: content.accessibility
+      ? Object.fromEntries(Object.entries(content.accessibility).sort(([left], [right]) => (left < right ? -1 : 1)))
+      : null,
     networkPolicy: content.networkPolicy ?? { mode: "none" },
     parameters: content.parameters ?? [],
     assets: (content.assets ?? []).map((asset) => ({

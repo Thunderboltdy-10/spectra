@@ -6,6 +6,8 @@
  * without a provider.
  */
 
+import { replaceElements, withoutElements, withoutLineEnds, withoutTags } from "../../../shared/markup";
+
 export type MailRecipient = { address: string; name?: string };
 
 export type OutgoingEmail = {
@@ -24,23 +26,21 @@ const escapeHtml = (text: string) =>
 
 /** The words of an email's HTML, for the plain-text copy. Links keep their address. */
 export function plainText(html: string) {
-  return html
-    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, text: string) => {
-      const words = text.replace(/<[^>]+>/g, "").trim();
-      return words && words !== href ? `${words} (${href})` : href;
-    })
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+  const linked = replaceElements(withoutElements(html, ["style", "script", "head"]), ["a"], (attributes, inner) => {
+    const href = /\bhref="([^"]+)"/i.exec(attributes)?.[1];
+    const words = withoutTags(inner).trim();
+    return !href ? inner : words && words !== href ? `${words} (${href})` : href;
+  });
+  return withoutLineEnds(withoutTags(linked
+    .replace(/<br\s{0,9}\/?>/gi, "\n")
+    .replace(/<li(?![\w-])[^<>]*>/gi, "• ")
+    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr)>/gi, "\n"))
     .replace(/&nbsp;/g, " ")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/&amp;/g, "&"))
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -52,9 +52,8 @@ export function plainText(html: string) {
  */
 export function emailHtml(email: Pick<OutgoingEmail, "bodyHtml" | "attachments">, appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
-  let body = email.bodyHtml
-    .replace(/<(script|style|iframe|object|embed|form)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<(script|iframe|object|embed|input|button)[^>]*\/?>/gi, "")
+  let body = withoutElements(email.bodyHtml, ["script", "style", "iframe", "object", "embed", "form"])
+    .replace(/<(script|iframe|object|embed|input|button)(?![\w-])[^<>]*>/gi, "")
     .replace(/\son[a-z]+="[^"]*"/gi, "")
     .replace(/\s(data-[a-z0-9-]+|contenteditable|spellcheck|draggable)="[^"]*"/gi, "")
     .replace(/href="\/(?!\/)/gi, `href="${base}/`)

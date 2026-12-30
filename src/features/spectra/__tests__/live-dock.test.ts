@@ -41,6 +41,12 @@ describe("Live Dock V2", () => {
     }
   });
 
+  it.each(["queued", "running"])("asks nothing once it is answered and %s again", (status) => {
+    const model = deriveLiveDockTab(source({ run: { status, decision: "clarify" } }));
+    expect(model.inputRequest).toBeNull();
+    expect(model.state).toBe("working");
+  });
+
   it("keeps send and panel visibility independent", () => {
     expect(shouldAutoOpenConversationAfterSend()).toBe(false);
     const shell = read("src/features/spectra/pages/spectra-shell.tsx");
@@ -273,7 +279,7 @@ describe("Live Dock V2", () => {
     expect(fs.existsSync(path.join(root, "src/features/spectra/components/global-route-workbench.tsx"))).toBe(false);
     expect(fs.existsSync(path.join(root, "src/features/spectra/pages/workbench-dock-shell.tsx"))).toBe(false);
     const host = read("src/features/spectra/island/island-host.tsx");
-    expect(host).toContain('[HOME_PATH, "/workspace", "/library"]');
+    expect(host).toContain('[HOME_PATH, "/workspace", "/library", "/code"]');
     expect(host).toContain('EXACT_ROUTES_WITH_OWN_ENGINE = ["/agents"]');
   });
 

@@ -1220,8 +1220,8 @@ export function AgentFoundry({
         `"${label}" could not be read. Try a PDF, Word or text file, or paste its text.`,
         () =>
           extractSpectraFoundryEvidence(
-            attachment.handling === "text"
-              ? { agentId: artifactId, sourceId, kind, text: attachment.data! }
+            attachment.handling === "text" || attachment.words
+              ? { agentId: artifactId, sourceId, kind, text: attachment.words?.text ?? attachment.data! }
               : { agentId: artifactId, sourceId, kind, attachment: { name: attachment.name, mimeType: attachment.mimeType, size: attachment.size, handling: attachment.handling, data: attachment.data } },
           ),
       );

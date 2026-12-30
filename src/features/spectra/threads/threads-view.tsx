@@ -242,7 +242,8 @@ export const ThreadsBrowser = forwardRef<
                     asking={Boolean(work.threadId && askingIds.has(work.threadId))}
                     selected={Boolean(work.threadId) && work.threadId === selectedId}
                     onIsland={Boolean(work.threadId && islandIds.has(work.threadId))}
-                    onPoint={work.thread && onPoint ? () => onPoint(work.thread!) : undefined}
+                    // Every work shows something, also one whose chat isn't among the threads read so far, or is still empty.
+                    onPoint={onPoint ? () => onPoint(work.thread ?? foundThread(work.threadId ?? "", work.title, work.at)) : undefined}
                     onChoose={async (element) => {
                       if (work.thread) return onChoose(work.thread, element);
                       // Nothing was said in it yet: its chat is made now.

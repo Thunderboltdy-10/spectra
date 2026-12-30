@@ -15,6 +15,7 @@ vi.mock("@tiptap/react", async original => {
     const editor = actual.useEditor(...args); harness.editor = editor; return editor;
   } };
 });
+vi.mock("convex/react", async original => ({ ...await original<typeof import("convex/react")>(), useMutation: () => vi.fn() }));
 vi.mock("../components/artifact-studio", async original => ({
   ...await original<typeof import("../components/artifact-studio")>(), RichTextFormatBar: () => null,
 }));

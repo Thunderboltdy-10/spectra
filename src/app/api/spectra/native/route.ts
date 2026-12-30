@@ -1,3 +1,4 @@
+import { errorWords } from "@/lib/route-handler";
 import { withStagedBody } from "@/lib/staged-body";
 import { NextResponse } from "next/server";
 import * as z from "zod";
@@ -163,7 +164,7 @@ export async function GET(request: Request) {
     const fileName = `${safeBaseName(artifact.title.replace(/\.[^.]+$/, ""))}.${extension}`;
     return new NextResponse(Buffer.from(retained.payload), { headers: { "Content-Type": retained.truth.mediaType || mediaTypes[extension] || "application/octet-stream", "Content-Length": String(retained.payload.byteLength), "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, "X-Content-Type-Options": "nosniff", ETag: `"${retained.truth.hash}"`, "Cache-Control": "private, no-cache" } });
   } catch (error) {
-    return NextResponse.json({ error: "NATIVE_DOWNLOAD_FAILED", message: error instanceof Error ? error.message : "The retained native file is unavailable." }, { status: 400 });
+    return NextResponse.json({ error: "NATIVE_DOWNLOAD_FAILED", message: errorWords(error, "The retained native file is unavailable.") }, { status: 400 });
   }
 }
 
@@ -214,7 +215,7 @@ async function handlePost(request: Request) {
     >("replicas:createLocalReplica", { workId, mountId: mount._id, relativePath, payloadRef: retained.truth.payloadRef, contentHash: retained.truth.hash, nativeFormat: extension, fidelityMap: {} });
     return NextResponse.json({ relativePath, ...result });
   } catch (error) {
-    return NextResponse.json({ error: "NATIVE_MATERIALIZATION_FAILED", message: error instanceof Error ? error.message : "The file could not be saved to the selected Bridge folder." }, { status: 400 });
+    return NextResponse.json({ error: "NATIVE_MATERIALIZATION_FAILED", message: errorWords(error, "The file could not be saved to the selected Bridge folder.") }, { status: 400 });
   }
 }
 

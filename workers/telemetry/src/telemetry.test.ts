@@ -304,6 +304,18 @@ describe("page samples", () => {
     expect(pageSampleOf({ page: "/library", device: "fast" })).toBeNull();
   });
 
+  it("stops an address that floods it, before anything is written", async () => {
+    const { default: worker } = await import("./index");
+    const asked: string[] = [];
+    const env = { PAGE_LIMIT: { limit: async ({ key }: { key: string }) => (asked.push(key), { success: false }) } };
+    const reply = await worker.fetch(
+      new Request("https://telemetry.test/pages", { method: "POST", headers: { "CF-Connecting-IP": "192.0.2.7" }, body: JSON.stringify({ page: "/library", device: "low", loadMs: 1 }) }),
+      env as never,
+    );
+    expect(reply.status).toBe(429);
+    expect(asked).toEqual(["192.0.2.7"]);
+  });
+
   it("refuses a body far bigger than a sample before reading it as one", async () => {
     const sample = { page: "/library", device: "low", loadMs: 1, padding: "x".repeat(20_000) };
     const { default: worker } = await import("./index");

@@ -129,12 +129,22 @@ events also in another calendar" hides its copy. Nothing is ever deleted because
 - **The window**: Spectra keeps outside events from 30 days back to 180 days ahead. Going further than that in the
   page fetches the range live from the browser, straight from Google or Microsoft with a short-lived token (03), and
   keeps it only in the browser.
-- **Changes**: each switched-on calendar has a push channel (Google watch, Graph subscription) in `providerChannels`
-  (03). A ping marks the calendar changed; the worker fetches only what changed with the provider's incremental sync
+- **Both ways**: a calendar that can be written to is changed from Spectra as if it were Spectra's own. A new event, a move,
+  new words or a deletion goes to Google or Outlook first and then shows here as the provider has it.
+  - Changed on both sides at once: fields that differ are joined; the same field changed twice keeps the calendar's own version, and
+    the person is told.
+  - A repeating event is changed as **this one** or **every one**. Moving a whole series to another day is left to the calendar itself.
+  - An event with guests is only changed in its own calendar, since a change there writes to other people.
+  - The AI asks before it removes an outside event, always.
+- **Changes**: each switched-on calendar has a push channel (Google watch per calendar, one Graph subscription for all of an
+  account's) in `providerChannels` (03). A ping marks the calendar changed; the worker fetches only what changed with the provider's incremental sync
   token (Google's sync token, Graph's delta link). When a token expires (Google answers 410), the window is fetched
   again in full.
-- **Without pushes** (local development, calendar links): the page checks for changes when it opens if the last check
-  was over 5 minutes ago, and Sync now is on each layer.
+- **Without pushes** (local development, a channel that lapsed): each calendar is looked at every 30 minutes, every 6 hours when
+  its channel works, and whenever Spectra is opened if the last look was over 5 minutes ago. Sync now is on each layer.
+- **What follows from a change**: suggestions are looked at again before the person usually comes, or at once when it is about
+  the next 24 hours. An event taken off the calendar takes its suggestion along
+  ([PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in)).
 - **Repeating events**: Google gives series (the rule and its exceptions); Spectra keeps the series once and the
   browser expands it into occurrences for the range on screen, with one shared expander also used by the server (the
   AI, reminders, the brief) so both agree. Outlook's delta gives occurrences already expanded; Spectra keeps those as
@@ -207,8 +217,8 @@ app it came from and when. Copying the same event again updates it rather than a
 
 - **Time zones.** Events keep their own time zone and are shown in the person's. All-day events never shift a day.
   Daylight-saving changes are handled by the expander.
-- **Editing a repeating event.** "This event · This and following · All events", for Spectra's series and for outside
-  ones.
+- **Editing a repeating event.** "This event · This and following · All events" for Spectra's series; this one or every one
+  for outside ones.
 - **A calendar deleted at the provider.** Its layer goes, its cache is removed, an activity line says so. Artifacts the
   person attached or made as notes stay where they are in the Library; only the link to the event goes.
 - **A calendar link that stops answering.** The layer shows No access; its cached events stay until the window

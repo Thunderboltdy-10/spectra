@@ -169,6 +169,14 @@ consent). Nothing already granted is asked again.
   own edits (the connection's bot). Notion allows about three requests a second; Spectra spaces calls 340 ms apart.
 - Notion Calendar and Notion Mail have no API. Notion Calendar shows Google calendars, which Spectra reads directly.
 
+### GitHub
+
+- For code projects only, and there while the Code page is ([12-code.md](12-code.md#github)). One account each. Nothing of
+  it is a file in the Library, so it has no folders, no sync and no Skipped files.
+- Its row says who it is, how many repositories they chose, the way to choose others on GitHub, and the switch **Add
+  Spectra to commits and pull requests**.
+- Connecting shows a code to type on github.com. Disconnecting deletes the keys at once.
+
 ### Computers
 
 - Spectra for desktop, paired as today. Its page is today's Devices content for that computer.
@@ -220,8 +228,13 @@ provider goes through the same steps:
 7. **Results** update the link's state, add an activity line and, when needed, a Needs you row. Pages see them through
    their live queries of the rows on screen; nothing is pushed to pages that aren't looking.
 
-Mail and calendar pings use steps 1 to 4 and then only bump a version on the mailbox or calendar row (04, 05), so a
-busy inbox costs at most one Convex write every 10 s.
+Mail and calendar pings use steps 1 to 4. A mailbox's row gets a new version and its new emails are read (05); a calendar is
+read again from its sync token (04). So a busy inbox costs at most one Convex write every 10 s. Each says that there is
+news, and thinking about it waits for a good moment ([06](06-data.md#background-work)).
+
+**When no push comes.** A calendar or inbox with a working channel is still looked at every 6 hours, and one without (Gmail
+until its Pub/Sub topic exists, local development) every 30 minutes, for people who were around in the last three days.
+Opening Spectra looks at once.
 
 **Calls to providers.** Wherever the provider allows it, the browser calls it directly: Spectra's server hands the
 browser a short-lived access token (Google and Microsoft allow browser calls; their access tokens last about an hour),
@@ -292,6 +305,8 @@ and resumes. It never disconnects, and never switches on an ability without the 
 - **The provider refuses the account** (a school Google or Microsoft account whose IT hasn't allowed outside apps).
   The plain message above, with "Connect a personal account instead".
 - **The sign-in email is not the account's email.** Normal; nothing ties them.
+- **The sign-in ends in a browser with another Spectra account.** Nothing is connected: the browser that comes back must be
+  signed in to the Spectra account that started it (`src/lib/connectors/sign-in.ts`), also when the desktop app started it.
 - **An account deleted at the provider.** No access, then 02's 30-day rule.
 - **The Worker or Durable Object is down.** Providers retry their pushes (Drive and Graph for hours, Notion for a
   day); the version check on open and the 6-hourly channel job catch anything missed.

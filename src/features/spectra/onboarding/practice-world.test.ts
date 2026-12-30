@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSpectraThreads, keptSpectraThreads } from "../data/api";
+import { practiceHelping } from "../data/practice";
 import { cachedThread, readThread } from "../data/thread-cache";
 import { spectraBus } from "../events";
+import { LESSON } from "./practice-replies";
 import { PracticeWorld, practiceRead, startPractice } from "./practice-world";
 
 const own = { threads: [{ _id: "own", title: "My essay" }], hasMore: false, nextCursor: null };
@@ -43,6 +45,30 @@ describe("what Setup practises with", () => {
     world.readAll();
     expect((await tabs())[0]!.seenRunId).toBe(before!.runId);
     practiceRead();
+  });
+
+  it("has a work's chat where a helper works beside the reply and comes back to it", async () => {
+    const changed = vi.fn();
+    const world = new PracticeWorld(changed);
+    const { threadId, title } = world.withWork();
+    const ask = async (query: string) => (await world.answer(new URL(`http://x/api/spectra?${query}`), "GET", null, null)!.json()) as { runTabs: { threadId: string; workUnitId?: string; seenRunId?: string; runId: string }[]; thread: { workRole?: string }; messages: { role: string; metadata?: { helper?: { name: string } } }[] };
+    // Something was said in it before, and all of it is read.
+    const [tab] = (await ask("action=runTabs")).runTabs;
+    expect(tab).toMatchObject({ threadId, seenRunId: tab!.runId });
+    expect(tab!.workUnitId).toBeTruthy();
+    expect((await ask(`action=thread&threadId=${threadId}`)).thread.workRole).toBe("main");
+    expect(world.withWork()).toEqual({ threadId, title });
+
+    const reading = world.answer(new URL("http://x/api/spectra/run"), "POST", { action: "run", prompt: LESSON, threadId }, null)!.text();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(practiceHelping(threadId).map((helper) => helper.name)).toEqual(["Sources"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await reading;
+    expect(practiceHelping(threadId)).toEqual([]);
+    expect(changed).toHaveBeenCalledOnce();
+    const { messages } = await ask(`action=thread&threadId=${threadId}`);
+    expect(messages.map((message) => message.metadata?.helper?.name ?? message.role)).toEqual(["user", "assistant", "user", "assistant", "Sources", "assistant"]);
+    expect((await ask("action=runTabs")).runTabs).toHaveLength(1);
   });
 
   it("forgets a practised thread it had read", async () => {

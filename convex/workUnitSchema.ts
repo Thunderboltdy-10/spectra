@@ -22,9 +22,16 @@ export const workUnitRole = v.union(v.literal("draft"), v.literal("evidence"), v
 export const workUnitLink = v.object({
   artifactId: v.id("spectraArtifacts"),
   role: workUnitRole,
+  /** Who put it there, when it wasn't the work's owner. */
+  by: v.optional(v.id("accounts")),
+  /** In a shared work: only for whoever put it there. */
+  private: v.optional(v.boolean()),
 });
 
 /** Where the person left it: what was open, how it was laid out and the thread beside it. */
+/** The last edits made through an assistant, by the key each came with. */
+export const workReceipts = v.array(v.object({ key: v.string(), digest: v.string(), revision: v.number(), changed: v.array(v.string()) }));
+
 export const workArrangement = v.object({
   open: v.array(v.id("spectraArtifacts")),
   /** The tiles as the workbench keeps them, written and checked by the page. */
@@ -34,7 +41,12 @@ export const workArrangement = v.object({
   side: v.optional(v.array(v.object({ kind: v.string(), ref: v.string(), title: v.string() }))),
 });
 
-export const workUnitDecision = v.object({ choice: v.string(), reason: v.optional(v.string()) });
+export const workUnitDecision = v.object({
+  choice: v.string(),
+  reason: v.optional(v.string()),
+  /** Who decided it, in a shared work. */
+  by: v.optional(v.id("accounts")),
+});
 
 export const workUnitFields = {
   title: v.string(),

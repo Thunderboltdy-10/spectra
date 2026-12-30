@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { spectraBus } from "../events";
@@ -129,8 +129,15 @@ export function SideToggle() {
   const tabs = tabsBeside(side, page);
   const front = frontBeside({ side, sideActive }, page);
   // A phone shows one thing at a time: there is no beside.
-  if (!tabs.length || phone) return null;
+  const shown = tabs.length > 0 && !phone;
   const open = Boolean(front) && !sideTucked;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    // "corner": nothing stands beside, so the button lies over the page's own top corner.
+    document.documentElement.setAttribute("data-side-toggle", open ? "" : "corner");
+    return () => document.documentElement.removeAttribute("data-side-toggle");
+  }, [shown, open]);
+  if (!shown) return null;
   return (
     <IconButton
       icon="sidePanel"
@@ -151,10 +158,10 @@ export function SideToggle() {
 }
 
 /** A page that sits beside: an account from Connections, for now. */
-export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onWidthChange: (width: number) => void }) {
+export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onWidthChange: (width: number, fitted?: boolean) => void }) {
   const [, kind, id] = tab.ref.split(":");
   return (
-    <section className="pane-side-page" style={{ width: Math.max(380, Math.min(width, 560)) } as CSSProperties} aria-label={tab.title}>
+    <section className="pane-side-page" style={{ width } as CSSProperties} aria-label={tab.title}>
       <div className="pane-side-page-body">{kind === "account" && id ? <SideAccount connectionId={id} onClose={() => closePaneTab("side", tab.id)} /> : null}</div>
     </section>
   );

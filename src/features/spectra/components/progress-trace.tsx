@@ -13,6 +13,8 @@ import type { AnsweredInput } from "../ai/harness-exchange";
 import { InlineEmphasis } from "./inline-emphasis";
 import { failedProgressTitle, pastTenseProgressTitle, progressGlyph } from "./progress-title";
 import { Icon } from "@/components/icons/icon";
+import type { Answerer } from "../../../../shared/model-switch";
+import { RanStep } from "../device-jobs/ran-details";
 
 const groupOpenByKey = new Map<string, boolean>();
 // When a trace saw its run finish, so a remount still says how long it worked.
@@ -23,21 +25,13 @@ export function openTraceWhenShown(persistKey: string) {
   groupOpenByKey.set(persistKey, true);
 }
 
-/** Who answered, by its maker's mark alone; the name is there on hover and for a screen reader. */
-function FinishedWith({ label }: { label: string }) {
-  const name = label.replace(/^(Finished|Continued) with /, "");
-  const provider = /claude/i.test(name) ? "claude" : /codex|chatgpt|openai/i.test(name) ? "codex" : /spectra/i.test(name) ? "spectra" : null;
-  if (!provider) return <>{name}</>;
+/** Who answered, by its maker's mark alone; the model is there on hover and for a screen reader. */
+function AnsweredBy({ by }: { by: Answerer }) {
   return (
-    <span role="img" aria-label={name} title={name} className="inline-flex align-[-2px]">
-      <RuntimeLogo provider={provider} size={15} />
+    <span role="img" aria-label={by.name} title={by.name} className="inline-flex align-[-2px]">
+      <RuntimeLogo provider={by.maker} size={15} />
     </span>
   );
-}
-
-export function finishedWithLabel(steps: ReadonlyArray<{ id: string; title: string }>) {
-  const moved = [...steps].reverse().find((step) => step.id.startsWith("runtime-move:"));
-  return moved ? moved.title.replace(/^Continued with /, "Finished with ") : undefined;
 }
 
 /** "8s", "1m 20s", "1h 4m": how long Spectra has been at it. */
@@ -75,14 +69,17 @@ export function thinkingBlocks(text: string) {
  * count, and something that failed on the way to a later success is left out: the
  * work went on past it, and the reply says if anything is still not done.
  */
-export function visibleTraceSteps<T extends { id: string; kind?: string; title?: string; status?: string; added?: number; removed?: number }>(steps: T[], active: boolean) {
+export function visibleTraceSteps<T extends { id: string; kind?: string; title?: string; status?: string; added?: number; removed?: number; output?: string; ran?: string }>(steps: T[], active: boolean) {
   const shown: Array<T & { repeats?: number }> = [];
   steps.forEach((step, index) => {
-    const recovered = step.status === "error"
+    // Begun but not done: an email that waits for the person's Send was never sent, so no line may say so.
+    if (!active && step.status === "running" && step.kind !== "thinking") return;
+    // What ran by itself stays, also when it failed: its line says why.
+    const recovered = step.status === "error" && !step.ran
       && (active || steps.slice(index + 1).some((later) => later.kind !== "thinking" && later.status !== "error"));
     if (recovered) return;
     const last = shown[shown.length - 1];
-    if (last && step.kind !== "thinking" && last.kind !== "thinking" && last.title === step.title && last.status === step.status) {
+    if (last && step.kind !== "thinking" && last.kind !== "thinking" && last.title === step.title && last.status === step.status && !step.output && !last.output && !step.ran && !last.ran) {
       const added = (last.added ?? 0) + (step.added ?? 0);
       const removed = (last.removed ?? 0) + (step.removed ?? 0);
       shown[shown.length - 1] = { ...last, id: step.id, repeats: (last.repeats ?? 1) + 1, ...(added ? { added } : {}), ...(removed ? { removed } : {}) };
@@ -135,7 +132,15 @@ function TraceMark({ title, tone }: { title?: string; tone: "thinking" | "runnin
   );
 }
 
-/** One stretch of the model's thinking, written out as it comes. */
+/** What a folded stretch of thinking says in its one line: what it is on now while it goes on, how it began afterwards. */
+export function thinkingLine(blocks: ReturnType<typeof thinkingBlocks>, streaming: boolean) {
+  const heading = streaming ? blocks.findLast((block) => block.heading) : blocks.find((block) => block.heading);
+  const block = heading ?? (streaming ? blocks.at(-1) : blocks[0]);
+  if (!block) return null;
+  return { heading: block.heading, text: block.heading ? pastTenseProgressTitle(block.text, !streaming) : block.text.replace(/\s+/g, " ") };
+}
+
+/** One stretch of the model's thinking: one line, also while it is being written. A press opens the rest. */
 function ThinkingPart({
   step,
   streaming,
@@ -143,18 +148,48 @@ function ThinkingPart({
   step: SpectraLiveExchange["steps"][number];
   streaming: boolean;
 }) {
-  const all = thinkingBlocks(step.summary ?? "");
-  // Thinking folds after its first paragraph (a heading above it stays with it); the rest is a press away.
-  const firstParagraph = all.findIndex((block) => !block.heading);
-  const cut = firstParagraph < 0 ? all.length : firstParagraph + 1;
-  const [more, setMore] = useState(false);
-  const hidden = more ? 0 : Math.max(0, all.length - cut);
-  const blocks = hidden ? all.slice(0, cut) : all;
-  if (!blocks.length) return null;
+  const blocks = thinkingBlocks(step.summary ?? "");
+  const line = thinkingLine(blocks, streaming);
+  const [open, setOpen] = useState(false);
+  const words = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const element = words.current;
+    if (!element) return;
+    const measure = () => setCut(element.scrollWidth > element.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [line?.text, open]);
+  if (!line) return null;
+  if (!open) {
+    const more = blocks.length > 1 || cut;
+    const shown = (
+      <>
+        <TraceMark tone="thinking" />
+        <span
+          ref={words}
+          className={cn("min-w-0 truncate", line.heading ? "text-ui font-medium leading-5 text-[var(--text-secondary)]" : "spectra-thinking-line", streaming && "thinking-wave")}
+        >
+          <InlineEmphasis text={line.text} />
+        </span>
+      </>
+    );
+    return more ? (
+      <button type="button" aria-expanded={false} title="Show all the thinking" className="spectra-trace-line spectra-thinking-fold" onClick={() => setOpen(true)}>
+        {shown}
+        <ChevronDown className="spectra-thinking-chevron" />
+      </button>
+    ) : (
+      <div className="spectra-trace-line">{shown}</div>
+    );
+  }
   return (
     <div className="space-y-1">
       {blocks.map((block, index) => {
-        const last = index === blocks.length - 1 && !hidden;
+        const last = index === blocks.length - 1;
         if (block.heading)
           return (
             <div key={index} className="spectra-trace-line">
@@ -171,15 +206,59 @@ function ThinkingPart({
           </div>
         );
       })}
-      {all.length > cut ? (
-        <div className="spectra-trace-line">
-          <span aria-hidden className="spectra-thinking-indent" />
-          <button type="button" className="spectra-thinking-more" aria-expanded={more} onClick={() => setMore((open) => !open)}>
-            {more ? "Show less" : "Show more thinking"}
-          </button>
-        </div>
-      ) : null}
+      <div className="spectra-trace-line">
+        <span aria-hidden className="spectra-thinking-indent" />
+        <button type="button" className="spectra-thinking-more" aria-expanded onClick={() => setOpen(false)}>
+          Show less
+        </button>
+      </div>
     </div>
+  );
+}
+
+/** What a command on the person's computer printed at its end. All of it stays there. */
+function StepOutput({ output }: { output: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, []);
+  return (
+    <pre ref={ref} tabIndex={0} aria-label="What it printed" className="spectra-trace-output">
+      {output.trim()}
+    </pre>
+  );
+}
+
+/** Under a step's line: what ran by itself, or what a command printed. */
+function StepOpened({ step }: { step: SpectraLiveExchange["steps"][number] }) {
+  const printed = step.output ? <StepOutput output={step.output} /> : null;
+  return step.ran ? <RanStep ranKey={step.ran} otherwise={printed} /> : printed;
+}
+
+/** One thing it did, in a line; what ran or was printed opens under it. */
+function PlainStep({ step, active }: { step: SpectraLiveExchange["steps"][number] & { repeats?: number }; active: boolean }) {
+  const [open, setOpen] = useState(false);
+  const running = active && step.status === "running";
+  const line = (
+    <>
+      <TraceMark title={step.title} tone={running ? "running" : step.status === "error" ? "error" : "done"} />
+      <span title={step.summary} className={cn("min-w-0 truncate text-ui font-medium leading-5 text-[var(--text-secondary)]", running && "thinking-wave")}>
+        {step.status === "error" ? failedProgressTitle(step.title) : pastTenseProgressTitle(step.title, step.status !== "running")}
+        {step.repeats ? <span className="ml-1 font-normal text-[var(--text-tertiary)]">{step.repeats} times</span> : null}
+      </span>
+      {step.status === "done" ? <ChangeCount added={step.added} removed={step.removed} /> : null}
+    </>
+  );
+  if (!step.output && !step.ran) return <div className="spectra-trace-line">{line}</div>;
+  const shows = step.ran ? "what ran" : "what it printed";
+  return (
+    <>
+      <button type="button" aria-expanded={open} title={`${open ? "Hide" : "Show"} ${shows}`} className="spectra-trace-line spectra-thinking-fold" onClick={() => setOpen((now) => !now)}>
+        {line}
+        <ChevronDown className="spectra-thinking-chevron" />
+      </button>
+      {open ? <StepOpened step={step} /> : null}
+    </>
   );
 }
 
@@ -194,7 +273,7 @@ export function ProgressTrace({
   startedAt,
   endedAt,
   workedMs,
-  finishedWith = finishedWithLabel(steps),
+  by,
   continuation = false,
   current = true,
 }: {
@@ -215,8 +294,8 @@ export function ProgressTrace({
   endedAt?: number;
   /** The time it actually worked, waits for the person left out, once the run has saved it. */
   workedMs?: number;
-  /** "Finished with Claude Code" when the run moved to another runtime. */
-  finishedWith?: string;
+  /** Who wrote it, once it is done. */
+  by?: Answerer | null;
   /** Work done after the reply began: sits among the words and carries no clock. */
   continuation?: boolean;
   /** False once the reply has moved on past this work, so it folds where it is. */
@@ -274,7 +353,9 @@ export function ProgressTrace({
   if (continuation && !visibleSteps.length) return null;
   // A group of one plain step already says it all in its header: opening it would only repeat the line.
   const sole = continuation && visibleSteps.length === 1 ? visibleSteps[0]! : undefined;
-  const saysAll = Boolean(sole && sole.kind !== "thinking" && !sole.repeats && !sole.added && !sole.removed && sole.status !== "error");
+  const saysAll = Boolean(sole && !sole.output && !sole.ran && sole.kind !== "thinking" && !sole.repeats && !sole.added && !sole.removed && sole.status !== "error");
+  // One whose line would open opens from the header: what ran is one press away.
+  const opened = sole && (sole.ran || sole.output) ? <StepOpened step={sole} /> : null;
   const expandable = steps.length > 0 && !saysAll;
   const showTraceToggle = active || expandable || timed || saysAll;
   // The header says what Spectra is doing now, then what it did.
@@ -292,7 +373,7 @@ export function ProgressTrace({
       ? "Worked for"
       : "Working for"
     : finished
-      ? steps.length ? pastTenseProgressTitle(steps.at(-1)!.title, true) : "Done"
+      ? visibleSteps.length ? pastTenseProgressTitle(visibleSteps.at(-1)!.title, true) : "Done"
       : pastTenseProgressTitle(runningStep?.title || steps.at(-1)?.title || "Thinking", false);
   const elapsed = timed
     ? workedDuration(!active && workedMs !== undefined ? workedMs : (active ? Math.max(now, startedAt!) : settledAt!) - startedAt!)
@@ -325,7 +406,7 @@ export function ProgressTrace({
             {/* Present tense becomes past tense with a quick cross-fade. */}
             <CrossfadeText value={headline} primitive="completion" />
             {elapsed ? <span className="tabular-nums"> {elapsed}</span> : null}
-            {finished && timed && finishedWith ? <span> · <FinishedWith label={finishedWith} /></span> : null}
+            {finished && timed && by ? <span> · <AnsweredBy by={by} /></span> : null}
           </span>
           {expandable ? (
             <ChevronDown
@@ -359,7 +440,7 @@ export function ProgressTrace({
               }
               className={cn("relative pr-1", compact && "spectra-trace-list spectra-live-dock-progress max-h-40 overflow-y-auto")}
             >
-              {visibleSteps.map((step, index) => (
+              {opened ?? visibleSteps.map((step, index) => (
                 <motion.div
                   key={step.id}
                   initial={reduceMotion || !active ? false : { opacity: 0, y: 4 }}
@@ -370,20 +451,7 @@ export function ProgressTrace({
                   {step.kind === "thinking" ? (
                     <ThinkingPart step={step} streaming={active && step.status === "running" && index === visibleSteps.length - 1} />
                   ) : (
-                    <div className="spectra-trace-line">
-                      <TraceMark title={step.title} tone={active && step.status === "running" ? "running" : step.status === "error" ? "error" : "done"} />
-                      <span
-                        title={step.summary}
-                        className={cn(
-                          "min-w-0 truncate text-ui font-medium leading-5 text-[var(--text-secondary)]",
-                          active && step.status === "running" && "thinking-wave",
-                        )}
-                      >
-                        {step.status === "error" ? failedProgressTitle(step.title) : pastTenseProgressTitle(step.title, step.status !== "running")}
-                        {step.repeats ? <span className="ml-1 font-normal text-[var(--text-tertiary)]">{step.repeats} times</span> : null}
-                      </span>
-                      {step.status === "done" ? <ChangeCount added={step.added} removed={step.removed} /> : null}
-                    </div>
+                    <PlainStep step={step} active={active} />
                   )}
                 </motion.div>
               ))}
@@ -428,13 +496,13 @@ export function ProgressTrace({
  */
 export function WorkedForReveal({
   durationMs,
-  finishedWith,
+  by,
   loading,
   error,
   onReveal,
 }: {
   durationMs: number;
-  finishedWith?: string;
+  by?: Answerer | null;
   loading: boolean;
   error?: string;
   onReveal: () => void;
@@ -451,7 +519,7 @@ export function WorkedForReveal({
         className="mb-1.5 flex min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left"
       >
         <span className={cn("min-w-0 truncate text-body font-medium tracking-[-0.01em] text-[var(--text-secondary)]", loading && "thinking-wave")}>
-          {error ? "The steps did not load. Try again" : <>Worked for <span className="tabular-nums">{workedDuration(durationMs)}</span>{finishedWith ? <> · <FinishedWith label={finishedWith} /></> : null}</>}
+          {error ? "The steps did not load. Try again" : <>Worked for <span className="tabular-nums">{workedDuration(durationMs)}</span>{by ? <> · <AnsweredBy by={by} /></> : null}</>}
         </span>
         <ChevronDown className="h-3.5 w-3.5 text-[var(--text-tertiary)] opacity-70" />
       </button>

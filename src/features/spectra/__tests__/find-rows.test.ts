@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IndexRow } from "../library-index/index-query";
 import { placesFor } from "../find/find-places";
+import { understand } from "../library-index/understand";
 import { destinationRows, findGroups, flatRows, scopedGroups, type FindAction, type FindInput } from "../find/find-rows";
 
 const node = (partial: Partial<IndexRow> & Pick<IndexRow, "nodeId" | "name" | "kind">): IndexRow =>
@@ -8,6 +9,7 @@ const node = (partial: Partial<IndexRow> & Pick<IndexRow, "nodeId" | "name" | "k
 
 const places = placesFor({ schoolAdmin: false, operator: false });
 const actions: FindAction[] = [{ id: "new:document", label: "New document", glyph: "document", words: ["create"] }];
+const noon = new Date(2026, 11, 29, 12).getTime();
 const input = (patch: Partial<FindInput>): FindInput => ({
   query: "",
   places,
@@ -22,6 +24,31 @@ const input = (patch: Partial<FindInput>): FindInput => ({
 });
 
 describe("Ctrl+K rows", () => {
+  it("shows things chosen by kind and day, and says what it looked for", () => {
+    const query = "slides from last week";
+    const groups = findGroups(input({ query, asked: understand(query, { now: noon }), indexRows: [node({ nodeId: "n1", name: "Waves", kind: "work", sourceId: "w1", typeKey: "presentation" })] }));
+    expect(groups[0]).toMatchObject({ title: "In your Library: Slides, Last week", rows: [{ label: "Waves" }] });
+  });
+
+  it("keeps a search that was wholly understood a search, however long it is", () => {
+    const query = "my slides from the last week";
+    const rows = flatRows(findGroups(input({ query, asked: understand(query, { now: noon }) })));
+    expect(rows.at(-1)).toMatchObject({ kind: "ask" });
+  });
+
+  it("finds a work by its name, before the artifacts that only share a word", () => {
+    const rows = flatRows(
+      findGroups(
+        input({
+          query: "biology test",
+          works: [{ id: "u1", name: "Biology test", artifactIds: [] }],
+          indexRows: [node({ nodeId: "n1", name: "Old biology test", kind: "work", sourceId: "w1", typeKey: "quiz" })],
+        }),
+      ),
+    );
+    expect(rows[0]).toMatchObject({ label: "Biology test", within: "Works", thing: { type: "unit", workUnitId: "u1" } });
+  });
+
   it("opens on recent things, then what to do, then the pages", () => {
     const groups = findGroups(input({ recent: [node({ nodeId: "n1", name: "Essay", kind: "work", sourceId: "w1", typeKey: "document" })] }));
     expect(groups.map((group) => group.key)).toEqual(["recent", "do", "places"]);

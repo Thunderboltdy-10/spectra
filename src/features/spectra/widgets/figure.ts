@@ -1,4 +1,5 @@
-import { WIDGET_HUES, WIDGET_TOKENS } from "./widget-document";
+import { withoutComments } from "../../../../shared/markup";
+import { WIDGET_HUES, WIDGET_LIMITS, WIDGET_TOKENS } from "./widget-document";
 
 /*
  * A figure as one still drawing: the SVG a visual is made of, with the theme's
@@ -66,13 +67,22 @@ const THEME: ReadonlyMap<string, string> = (() => {
   return names;
 })();
 
+/** The most a drawing may come to once its own names are written out: names made of names can grow without end. */
+const MOST_WRITTEN = 1_000_000;
+
 /** var(--name, fallback) and color-mix() as the plain values they come to. */
 function writtenOut(source: string) {
-  const own = new Map([...source.matchAll(/--([\w-]+)\s*:\s*([^;}"']+)/g)].map((match) => [match[1]!, match[2]!.trim()]));
+  // Only where a name starts, so a long run of dashes is read once and not again from each of them.
+  const own = new Map([...source.matchAll(/(?<![\w-])--([\w-]+)\s*:\s*([^;}"']+)/g)].map((match) => [match[1]!, match[2]!.trim()]));
   let text = source;
+  let written = 0;
+  const put = (value: string) => {
+    if ((written += value.length) > MOST_WRITTEN) throw new FigureError("The drawing's own colour names stand for each other too many times over. Write the values out.");
+    return value;
+  };
   // The innermost first, so one inside another is a value by the time the outer one is read.
   for (let turn = 0; turn < 8 && /var\(/i.test(text); turn += 1)
-    text = text.replace(/var\(\s*--([\w-]+)\s*(?:,([^()]*))?\)/gi, (_whole, name: string, fallback?: string) => own.get(name) ?? THEME.get(name) ?? (fallback?.trim() || THEME.get("ink")!));
+    text = text.replace(/var\(\s*--([\w-]+)\s*(?:,([^()]*))?\)/gi, (_whole, name: string, fallback?: string) => put(own.get(name) ?? THEME.get(name) ?? (fallback?.trim() || THEME.get("ink")!)));
   return text.replace(/color-mix\(\s*in\s+\w+\s*,\s*(#[0-9a-f]{3,6})\s*([\d.]+%)?\s*,\s*(#[0-9a-f]{3,6}|white|black|transparent)\s*([\d.]+%)?\s*\)/gi,
     (_whole, first: string, one: string | undefined, second: string, two: string | undefined) => {
       const other = { white: PAPER, transparent: PAPER, black: "#000000" }[second.toLowerCase()] ?? second;
@@ -102,11 +112,32 @@ function withScripts(svg: string) {
 const attribute = (tag: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag)?.slice(1).find((value) => value !== undefined);
 const lengthOf = (value: string | undefined) => (value && /^\s*[\d.]+\s*(?:px)?\s*$/i.test(value) ? parseFloat(value) : undefined);
 
+const SHAPE = /^(?:circle|ellipse|rect|path|polygon|polyline)$/i;
+const FILLED = /\s(?:fill|class)\s*=|\sstyle\s*=\s*(?:"[^"]*\bfill\s*:|'[^']*\bfill\s*:)/i;
+
+/**
+ * A shape with an outline and no word anywhere about its inside is drawn as an outline: SVG itself would fill it
+ * black, over what is in it. The same for a figure in the thread: widgetThemeCss in widget-document.ts.
+ */
+function withoutBlackInsides(svg: string) {
+  const open: boolean[] = [];
+  return svg.replace(/<\/[\w:-]+\s*>|<([\w:-]+)([^<>]*)>/g, (piece, name: string | undefined, rest: string | undefined) => {
+    if (!name) {
+      open.pop();
+      return piece;
+    }
+    const filled = FILLED.test(rest!) || Boolean(open.at(-1));
+    if (!/\/\s*$/.test(rest!)) open.push(filled);
+    return !filled && SHAPE.test(name) && /\sstroke\s*=/i.test(rest!) ? `<${name} fill="none"${rest}>` : piece;
+  });
+}
+
 /** Reads a visual as one still SVG on white paper. Throws a FigureError that says what to draw instead. */
 export function plainFigure(html: string): PlainFigure {
+  if (html.length > WIDGET_LIMITS.maxHtmlChars) throw new FigureError(`The drawing is ${html.length.toLocaleString("en")} characters; the limit is ${WIDGET_LIMITS.maxHtmlChars.toLocaleString("en")}. Draw less in it.`);
   const source = html.trim();
   const styles: string[] = [];
-  const bare = source.replace(/<!--[^]*?-->/g, "").replace(/^(?:\s*<style[^>]*>([^]*?)<\/style>)+/i, (block) => { styles.push(...[...block.matchAll(/<style[^>]*>([^]*?)<\/style>/gi)].map((match) => match[1]!)); return ""; }).trim();
+  const bare = withoutComments(source).replace(/^(?:\s*<style[^>]*>([^]*?)<\/style>)+/i, (block) => { styles.push(...[...block.matchAll(/<style[^>]*>([^]*?)<\/style>/gi)].map((match) => match[1]!)); return ""; }).trim();
   const still = "In a Word file a figure is kept as a picture: draw one <svg> with a viewBox and nothing outside it";
   if (!/^<svg[\s>]/i.test(bare) || !/<\/svg>$/i.test(bare) || (bare.match(/<svg[\s>]/gi) ?? []).length !== 1)
     throw new FigureError(`${still}. For a layout of words use a table or a list, and for a graph of numbers a \`\`\`chart fence.`);
@@ -125,5 +156,5 @@ export function plainFigure(html: string): PlainFigure {
     .replace(/<(animate|animateTransform|animateMotion|set)\b[^>]*?(?:\/>|>[^]*?<\/\1>)/gi, "");
   const root = `${kept} xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"${/\sviewBox\s*=/i.test(kept) ? "" : ` viewBox="0 0 ${width} ${height}"`}${/\sfont-family\s*=/i.test(kept) ? "" : ' font-family="sans-serif"'}${/\scolor\s*=/i.test(kept) ? "" : ` color="${THEME.get("ink")}"`}>`;
   const drawn = `${root}${styles.length ? `<style>${styles.join("\n")}</style>` : ""}${inner}</svg>`;
-  return { svg: withScripts(writtenOut(drawn)), width, height };
+  return { svg: withScripts(writtenOut(withoutBlackInsides(drawn))), width, height };
 }

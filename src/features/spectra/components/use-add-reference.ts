@@ -10,10 +10,10 @@ import type { ReferenceNode } from "../references";
 import type { ArtifactEmbedInteraction } from "../../../../shared/artifact-embed";
 import { isArtifactTypeKey } from "../artifacts/identity";
 import { getWorkReferenceContract } from "../references";
-import { getWorkDefinition } from "../work/registry";
 import { withEmbedShown, type EmbedShown } from "../../../../shared/embed-sections";
 import { embedCapabilitiesFor } from "../capabilities";
 import { spectraBus } from "../events";
+import { TEXT_HOLDS_EMBEDS } from "../../../../shared/text-embeds";
 
 export type AddReferenceOptions = {
   containerRegionId?: string;
@@ -27,7 +27,19 @@ export type AddReferenceOptions = {
   shown?: EmbedShown;
   /** Lay it on this embed's card as another tab. */
   stackOnto?: string;
+  /** Where in the page: at the caret when not said. */
+  at?: "end" | { x: number; y: number };
+  /** Puts it in the page itself, instead of asking the page's editor to. */
+  place?: (reference: ReferenceNode) => void | Promise<void>;
 };
+
+/** What can stand in another artifact: every kind Spectra makes, and any file in the Library. */
+export function embeddable(type: string) {
+  return isArtifactTypeKey(type) || type === "resource";
+}
+
+/** The kinds of artifact with a place for others beside their words. In a quiz, cards and a task they go among the words (shared/text-embeds.ts). */
+export const HOLDS_EMBEDS: ReadonlySet<string> = new Set(["document", "whiteboard", "presentation"]);
 
 /** Whether an embedded work of this type can be used where it sits (answered, turned, run). */
 export function referenceSupportsInteraction(type: string) {
@@ -56,9 +68,8 @@ export function useAddReference({
   return async function addReference(source: SpectraArtifact, options: AddReferenceOptions = {}) {
     if (compatibilityProfile === "strict-native")
       throw new Error("An Office file holds only what Office can, so artifacts can't be embedded in it.");
-    if (!isArtifactTypeKey(source.blueprintKey)) throw new Error("This kind of artifact cannot be shown here.");
-    const contract = getWorkReferenceContract(source.blueprintKey);
-    const view = options.view ?? contract.targets[0]?.views[0];
+    if (!embeddable(source.blueprintKey)) throw new Error("This kind of artifact cannot be shown here.");
+    const view = options.view ?? (isArtifactTypeKey(source.blueprintKey) ? getWorkReferenceContract(source.blueprintKey).targets[0]?.views[0] : undefined);
     const mode = options.mode ?? "compact";
     const interaction = options.interaction ?? (referenceSupportsInteraction(source.blueprintKey) ? "interact" : "read");
     const versionPolicy = options.versionPolicy ?? "live";
@@ -68,7 +79,9 @@ export function useAddReference({
       : view
         ? { view }
         : undefined;
-    const placementOperationId = containerType === "artifact" ? crypto.randomUUID() : undefined;
+    // Words hold only which embed it is, so nothing in them could confirm a placement later.
+    const inText = Boolean(containerWorkType && TEXT_HOLDS_EMBEDS.has(containerWorkType));
+    const placementOperationId = containerType === "artifact" && !inText ? crypto.randomUUID() : undefined;
     const result = await createReference({
       containerType,
       containerId,
@@ -83,7 +96,7 @@ export function useAddReference({
       displayPreferences,
       placementOperationId,
     });
-    if (containerType !== "artifact" || (containerWorkType !== "document" && containerWorkType !== "whiteboard"))
+    if (!options.place && (containerType !== "artifact" || !containerWorkType || (!inText && !HOLDS_EMBEDS.has(containerWorkType))))
       return result.embedId;
     try {
       const reference: ReferenceNode = {
@@ -101,19 +114,16 @@ export function useAddReference({
         displayPreferences,
         state: "ready",
       };
+      if (options.place) {
+        await options.place(reference);
+        return result.embedId;
+      }
       const listeners = await spectraBus.commandAsync("reference.insert", {
         hostWorkId: containerId,
         reference,
         stackOnto: options.stackOnto,
-        target: {
-          workId: source._id,
-          workType: source.blueprintKey,
-          kind: contract.targets[0]?.kind ?? "work:root",
-          path: ["work", "root"],
-          stableIds: { workId: source._id },
-          fallbackExcerpt: source.title,
-          schemaVersion: getWorkDefinition(source.blueprintKey).model.schemaVersion,
-        },
+        source: { workId: source._id, type: source.blueprintKey, title: source.title },
+        place: options.at,
       });
       if (listeners === 0) throw new Error("The page is not ready for an embed yet.");
       return result.embedId;

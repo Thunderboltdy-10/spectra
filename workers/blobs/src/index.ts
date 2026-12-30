@@ -26,11 +26,17 @@ export type Bucket = {
 export interface Env {
   BLOBS: Bucket;
   BLOB_SIGNING_KEY: string;
-  /** Pages that may read bytes straight from the browser, comma separated. */
+  /** Pages that may read bytes straight from the browser, comma separated. `https://*.host` stands for any one name before that host. */
   ALLOWED_ORIGINS?: string;
 }
 
 const METHODS: Record<string, BlobMethod> = { PUT: "PUT", POST: "PUT", GET: "GET", HEAD: "GET", DELETE: "DELETE" };
+
+/** An address on the list, or one name in front of a host listed with `*.`: ChatGPT and Claude give Spectra's view an address of its own there. */
+function mayRead(origin: string, allowed: string[]) {
+  const host = /^https:\/\/[a-z0-9-]+\.([a-z0-9.-]+)$/.exec(origin)?.[1];
+  return allowed.includes(origin) || (host !== undefined && allowed.includes(`https://*.${host}`));
+}
 
 function cors(request: Request, env: Env) {
   const origin = request.headers.get("Origin");
@@ -38,7 +44,7 @@ function cors(request: Request, env: Env) {
   // Always, or a picture shown on a page (which sends no origin) is kept by the
   // browser without the leave to read it, and reading it later is refused.
   const headers = new Headers({ Vary: "Origin" });
-  if (origin && (allowed.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
+  if (origin && (mayRead(origin, allowed) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
     headers.set("Access-Control-Allow-Origin", origin);
     // Browsers read bytes, and upload desktop backups (a signed PUT/POST address).
     headers.set("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST");
@@ -154,7 +160,11 @@ export async function handle(request: Request, env: Env, now = Date.now(), waite
     ? await env.BLOBS.head(key)
     : await env.BLOBS.get(key, range ? { range: request.headers } : {});
   if (!object) return reply(404, { error: "not-found" }, headers);
-  headers.set("Content-Type", object.httpMetadata?.contentType ?? "application/octet-stream");
+  const type = object.httpMetadata?.contentType ?? "application/octet-stream";
+  headers.set("Content-Type", type);
+  headers.set("X-Content-Type-Options", "nosniff");
+  // Whoever put it here chose what it is. Opened by itself, a page or a drawing runs nothing at this address.
+  if (/html|xml|svg/i.test(type)) headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
   headers.set("ETag", object.httpEtag);
   headers.set("Accept-Ranges", "bytes");
   // Cloudflare drops Content-Length from some HEAD answers; this one it keeps.

@@ -182,7 +182,11 @@ export const ThreadView = forwardRef<
               icon: "readOnly",
               label: watchLabel,
               active: watching,
-              onSelect: () => toggleWatchRef.current(),
+              // The page is what they came to see: the chat folds out of its way.
+              onSelect: () => {
+                toggleWatchRef.current();
+                if (!watching) onMinimise();
+              },
             } satisfies BarCommand,
           ]
         : []),
@@ -224,7 +228,7 @@ export const ThreadView = forwardRef<
       }}
       style={{ transform: `translateX(${offset}px)`, "--island-thread-w": `${size.width}px`, "--island-thread-h": `${size.height}px` } as React.CSSProperties}
       className={cn(
-        "group/card relative box-border flex max-h-[calc(72vh+64px)] w-[min(var(--island-thread-w),calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] flex-col rounded-surface border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)]",
+        "group/card relative box-border flex max-h-[calc(72vh+64px)] w-[min(var(--island-thread-w),calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-var(--island-margins,32px)))] flex-col rounded-surface border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)]",
         "transition-[opacity,transform] duration-200 ease-[var(--ease-standard)]",
         visible ? "opacity-100 delay-[110ms]" : "pointer-events-none opacity-0",
       )}

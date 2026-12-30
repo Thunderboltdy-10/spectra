@@ -7,19 +7,17 @@ import { throwIfAborted } from "./abort";
 import { executeRegisteredCalendarMutation } from "./calendar-command";
 import { normalizeCalendarCommand } from "@/features/spectra/calendar/domain/command";
 import { normalizeApplicationCommand, parseApplicationCommand } from "./application-commands";
-import { resolveShown, type EmbedShow } from "../../../../../../shared/embed-sections";
+import { embedSize, resolveShown, type EmbedShow, type EmbedSize } from "../../../../../../shared/embed-sections";
 import { executeReferenceInsertion } from "./reference-command";
 import { executeEmbedCommand } from "./embed-command";
 import type { RestoreRequest } from "@/lib/artifact-restore-server";
 import { act, mutate, query } from "./io";
+import { organizeMail } from "./mail-command";
+import { removeOutside, writeOutsideEvent, type OutsideWrite } from "./outside-calendar";
+import { mailChangeWords, type MailChange } from "../../../../../../shared/mail-changes";
 import { readPlaces } from "./environment";
 
 const DEVICE_WORK_TYPES = new Set(["document", "flashcard_deck", "quiz", "presentation", "sheets", "code", "whiteboard"]);
-import {
-  authorityPublicMessage,
-  authorityRequiresNotice,
-} from "@/features/spectra/ai/authority-execution";
-import { evaluateCommandAuthority, recordAuthorityDecision } from "./authority";
 import { resolveLibraryDestinationId } from "@/features/spectra/ai/library-operation-context";
 import {
   isNativeContentRegion,
@@ -45,8 +43,9 @@ import { smartCompletionValue, type UiObservationFence } from "@/features/spectr
 import type { WorkUnitRead } from "../../../../../../convex/workUnits";
 import { answeredResult, proposedResult, type ProposalAnswered, type ProposalOfferAnswer } from "./proposals";
 import { WORK_CHAT_WAYS } from "@/features/spectra/ai/harness/prompt";
-import { WORK_NOTES, workLine, workRecord } from "./works";
+import { WORK_NOTES, workLine, workRecord, type WorkOthers } from "./works";
 import { waitForSettingsAction } from "./ui-observation";
+import type { AskBuild } from "@/features/spectra/code/build-for-run";
 import { describeDevicesForAi, type CloudOverview } from "@/features/spectra/devices/devices-model";
 import { aiRefreshRequest } from "../../../../../../shared/school-sync";
 
@@ -103,6 +102,7 @@ export async function executeApplicationCommand(
   }) => void,
   signal?: AbortSignal,
   operationId?: string,
+  askBuild?: AskBuild,
 ) {
   throwIfAborted(signal);
   command = normalizeApplicationCommand(command);
@@ -117,7 +117,7 @@ export async function executeApplicationCommand(
       signal,
       operationId,
     );
-  const { args: parsed, authority: authorityTarget } = parseApplicationCommand(command, args);
+  const { args: parsed } = parseApplicationCommand(command, args);
   if (!catalogCommandForApplicationCommand(command))
     throw new Error(`APP_COMMAND_REGISTRY_DRIFT:${command}`);
   let uiObservation: UiObservationFence | undefined;
@@ -133,40 +133,6 @@ export async function executeApplicationCommand(
       ...(derived ? { derived } : {}),
     });
   };
-  if (authorityTarget) {
-    const authority = await evaluateCommandAuthority({
-      actorClerkId,
-      command,
-      args: parsed,
-      authorityTarget,
-    });
-    throwIfAborted(signal);
-    await recordAuthorityDecision({
-      actorClerkId,
-      runId,
-      executionId,
-      command,
-      decision: authority.decision,
-      target: authority.target,
-      reason: authority.reason,
-      consequence: authority.consequence,
-      localFileCount:
-        typeof parsed.localFileCount === "number"
-          ? parsed.localFileCount
-          : undefined,
-    });
-    if (authority.decision === "prohibited")
-      throw new Error(`AUTHORITY_PROHIBITED:${authority.reason}`);
-    if (authorityRequiresNotice(authority.decision) && authority.notice)
-      onUiEvent?.({
-        key: "authority_notice",
-        payload: {
-          note: authority.notice,
-          command,
-          message: authorityPublicMessage(authority),
-        },
-      });
-  }
   // Application operations are the server-side semantic path shared by AI
   // and the human-facing Convex actions. Keep this dispatch small and typed;
   // adding a command requires adding its schema and one handler here.
@@ -218,6 +184,7 @@ export async function executeApplicationCommand(
     const overview = await query<Record<string, never>, CloudOverview | null>("bridge:overview", {});
     return { devices: describeDevicesForAi(overview, Date.now()) };
   }
+  if (command === "read_shared_with_me") return { items: await query<object, unknown[]>("sentCopies:sharedWithMe", {}) };
   if (command === "read_computer_names") {
     return await readComputerNames({ path: typeof parsed.path === "string" ? parsed.path : "", ...(typeof parsed.query === "string" ? { query: parsed.query } : {}) });
   }
@@ -243,7 +210,8 @@ export async function executeApplicationCommand(
       onUiEvent?.({ key: "work_opened", payload: { workUnitId: unit.workUnitId, title: unit.title, changeId: `${executionId}:${operationId ?? "open"}` } });
       return { ok: true, status: "requested", title: unit.title, message: "Opening it as it was left, where the user has Spectra open." };
     }
-    return workRecord(unit);
+    const others = unit.shared ? await query<{ workUnitId: string }, WorkOthers>("sharedPlaces:others", { workUnitId: String(unit.workUnitId) }).catch(() => null) : null;
+    return workRecord(unit, others);
   }
   if (command === "change_works") {
     const result = await applyMutation<object, Record<string, unknown>>("workUnits:update", parsed);
@@ -476,7 +444,7 @@ export async function executeApplicationCommand(
       return result;
     }
     if (action === "move") {
-      const result = await applyMutation("orgTree:move", {
+      const result = await applyMutation<object, { keptPrivate?: string[] }>("orgTree:move", {
         actorClerkId,
         nodeIds: targetIds,
         parentId: destinationId,
@@ -489,6 +457,8 @@ export async function executeApplicationCommand(
           note: `Moved ${targetIds.length} item${targetIds.length === 1 ? "" : "s"}`,
         },
       });
+      if (result?.keptPrivate?.length)
+        return { ...result, message: "That place is shared with other people. What you moved there stays the user's alone until they press Share it here on it: say so." };
       return result;
     }
     if (action === "link") {
@@ -555,6 +525,7 @@ export async function executeApplicationCommand(
       actorClerkId, runId, executionId, operationId, artifactId, embedId: String(parsed.embedId), action,
       ...(typeof parsed.mode === "string" ? { mode: parsed.mode } : {}),
       ...(typeof parsed.versionId === "string" ? { versionId: parsed.versionId } : {}),
+      ...askedSize(parsed),
       ...askedShow(parsed),
       signal, applyMutation,
     });
@@ -563,16 +534,16 @@ export async function executeApplicationCommand(
   }
   if (command === "show_work") {
     const asked = askedShow(parsed);
-    if (asked.sections) {
-      const work = await query<{ actorClerkId: string; artifactId: string }, { blueprintKey: string; content?: unknown }>(
+    if (asked.sections || asked.chart || asked.range) {
+      const work = await query<{ actorClerkId: string; artifactId: string }, { blueprintKey: string; content?: unknown; storageHome?: string }>(
         "spectraArtifacts:get", { actorClerkId, artifactId: String(parsed.artifactId) });
-      resolveShown(work.blueprintKey, work.content, asked);
+      resolveShown(work.blueprintKey, work.content, asked, work.storageHome);
     }
     const result = await applyMutation<typeof parsed, { embedId?: string }>("artifactEmbeds:create", parsed);
     return { ok: true, embedId: result?.embedId };
   }
   if (command === "publish_code")
-    return publishCode({ artifactId: String(parsed.artifactId), action: parsed.action === "unpublish" ? "unpublish" : "publish", signal, onUiEvent });
+    return publishCode({ artifactId: String(parsed.artifactId), action: parsed.action === "unpublish" ? "unpublish" : "publish", signal, onUiEvent, askBuild });
   if (command === "respond_share_invitation") {
     const accept = parsed.response === "accept";
     const result = await applyMutation(accept ? "authority:acceptShareInvitation" : "authority:declineShareInvitation", parsed);
@@ -635,6 +606,28 @@ export async function executeApplicationCommand(
     if (!operationId) throw new Error("RESTORE_OPERATION_ID_REQUIRED");
     return restoreVersion({ runId, operationId, artifactId: String(parsed.artifactId), versionId: String(parsed.versionId), onUiEvent });
   }
+  if (command === "write_outside_event" || command === "remove_outside_event") {
+    const { timezone, ...input } = parsed as OutsideWrite & { itemId?: string; timezone?: string };
+    const done = command === "write_outside_event"
+      ? await writeOutsideEvent(input, timezone ?? "UTC", operationId ?? crypto.randomUUID())
+      : await removeOutside({ itemId: String(input.itemId), ...(input.everyDate ? { everyDate: true } : {}) });
+    onUiEvent?.({ key: "calendar_changed", payload: { note: done.note, ...("at" in done && done.at !== undefined ? { at: done.at } : {}) } });
+    return { ok: true, ...done };
+  }
+  if (command === "manage_schedule") {
+    const done = await applyMutation<object, { name: string; nextAt?: number; started?: boolean }>("schedules:change", parsed);
+    return {
+      ok: true, ...done,
+      ...(parsed.action === "run" ? { message: done.started ? "It has started. Its result will be on Home; don't wait for it here." : "It is already running." } : {}),
+    };
+  }
+  if (command === "organize_mail") {
+    const change = parsed.change as MailChange;
+    const name = typeof parsed.name === "string" ? parsed.name : undefined;
+    const result = await organizeMail({ ids: parsed.ids as string[], change, ...(name ? { name } : {}) });
+    onUiEvent?.({ key: "mail_changed", payload: { note: mailChangeWords(change, result.changed, name) } });
+    return { ok: true, ...result };
+  }
   if (command === "draft_email" || command === "send_email") {
     const result = await applyMutation<object, unknown>(command === "draft_email" ? "mail:createEmail" : "mail:sendNew", parsed);
     const id = typeof result === "string" ? result : result && typeof result === "object" && typeof (result as { id?: unknown }).id === "string" ? (result as { id: string }).id : undefined;
@@ -647,16 +640,32 @@ export async function executeApplicationCommand(
     });
     return result ?? { ok: true };
   }
-  if (command === "complete_calendar_block" || command === "remove_calendar_event") {
-    const itemId = String(parsed.itemId);
-    const result = await applyMutation(
-      command === "complete_calendar_block" ? "calendar:completeWorkBlock" : "calendar:removePersonalItem",
-      parsed,
-    );
-    onUiEvent?.({
-      key: "calendar_changed",
-      payload: { targetId: itemId, note: command === "complete_calendar_block" ? "Marked a work block done" : "Removed a Calendar event" },
-    });
+  if (command === "remove_calendar_event") {
+    const result = await applyMutation("calendar:removePersonalItem", parsed);
+    onUiEvent?.({ key: "calendar_changed", payload: { targetId: String(parsed.itemId), note: "Removed a Calendar event" } });
+    return result;
+  }
+  if (command === "complete_calendar_block" || command === "edit_calendar_item" || command === "plan_calendar_item") {
+    const [name, note] = command === "edit_calendar_item" ? ["aiCalendar:edit", "Changed a task"]
+      : command === "plan_calendar_item" ? ["aiCalendar:makePlan", "Made a plan for a task"]
+        : ["aiCalendar:markDone", parsed.done === false ? "Marked a task as not done" : "Ticked off a task"];
+    const result = await applyMutation(name!, parsed);
+    onUiEvent?.({ key: "calendar_changed", payload: { targetId: String(parsed.itemId), note } });
+    return result;
+  }
+  if (command === "show_calendars") {
+    const { calendars } = await applyMutation<object, { calendars: unknown }>("aiCalendar:showCalendars", parsed);
+    onUiEvent?.({ key: "calendar_changed", payload: { note: "Changed which calendars show" } });
+    return { calendars };
+  }
+  if (command === "sync_linked_artifact") {
+    const { sent } = await applyMutation<object, { sent: number }>("cloudConnections:syncNow", parsed);
+    if (sent === 0) throw new Error("CONNECTION_NOT_LINKED: This artifact isn't linked to Notion, Google or Microsoft. The user links it in its Connections menu.");
+    return { message: "Asked for now. It takes up to a minute; its Connections menu says when it is done." };
+  }
+  if (command === "answer_sent_copy") {
+    const result = await applyMutation<object, { artifactId?: string }>(parsed.action === "keep" ? "sentCopies:keep" : "sentCopies:removeFromShared", parsed);
+    onUiEvent?.({ key: "library_changed", payload: { ...(result?.artifactId ? { targetId: result.artifactId } : {}), note: parsed.action === "keep" ? "Kept a copy that was sent" : "Took a copy out of Shared with me" } });
     return result;
   }
   if (command === "change_sync_policy") {
@@ -845,7 +854,12 @@ export async function executeApplicationCommand(
       label: typeof parsed.label === "string" ? parsed.label : undefined,
       after: typeof parsed.after === "string" ? parsed.after : undefined,
       before: typeof parsed.before === "string" ? parsed.before : undefined,
-      at: parsed.at === "start" || parsed.at === "end" ? parsed.at : undefined, ...askedShow(parsed), signal,
+      at: parsed.at === "start" || parsed.at === "end" ? parsed.at : undefined,
+      ...(typeof parsed.item === "string" ? { item: parsed.item } : {}),
+      ...(typeof parsed.field === "string" ? { field: parsed.field } : {}),
+      ...(typeof parsed.slide === "string" ? { slide: parsed.slide } : {}),
+      ...(typeof parsed.x === "number" && typeof parsed.y === "number" ? { x: parsed.x, y: parsed.y } : {}),
+      ...askedSize(parsed), ...askedShow(parsed), signal,
     });
     onUiEvent?.({ key: "reference_insert", payload: {
       ...result, note: "Embedded", phase: result.receipt.phase,
@@ -907,6 +921,21 @@ export async function newWorkHome(blueprintKey: string): Promise<NewWorkHome> {
   return storeId ? { storeId } : { away: settings.hasDevice ? "closed" : "missing" };
 }
 
+/** A new artifact's row, before anything is written in it. */
+export type PendingWork = { artifactId: string; nodeId?: string; keptOnDevice?: boolean };
+
+export function beginWork(
+  run: { actorClerkId: string; runId: string; executionId: string; threadId?: string },
+  work: { blueprintKey: string; title: string; workspaceId?: string; storeId?: string; visual?: boolean },
+) {
+  const { storeId, ...named } = work;
+  return mutate<unknown & object, PendingWork>("spectraArtifacts:createPending", {
+    ...run,
+    ...named,
+    ...(storeId ? { storageStoreId: storeId } : {}),
+  });
+}
+
 async function restoreVersion(input: {
   runId: string;
   operationId: string;
@@ -957,6 +986,7 @@ async function publishCode(input: {
   action: "publish" | "unpublish";
   signal?: AbortSignal;
   onUiEvent?: (event: { key: string; payload?: Record<string, unknown> }) => void;
+  askBuild?: AskBuild;
 }) {
   const runtime = await import("@/features/spectra/code/runtime-publish-server");
   const { normalizeCodeContent } = await import("@/features/spectra/code/model");
@@ -973,7 +1003,10 @@ async function publishCode(input: {
     ? live.content
     : (await query<{ artifactId: string }, { content: unknown }>("spectraArtifacts:get", { artifactId: input.artifactId })).content;
   throwIfAborted(input.signal);
-  const result = await runtime.publishRuntime(input.artifactId, runtime.hashSource(normalizeCodeContent(source)));
+  const result = await runtime.publishRuntime(input.artifactId, runtime.hashSource(normalizeCodeContent(source)), async (content) => {
+    const { programForRun } = await import("@/features/spectra/code/build-for-run");
+    return programForRun(content, input.askBuild);
+  });
   if (!result.ok)
     return {
       state: "build_failed",
@@ -1164,7 +1197,9 @@ const AGENT_RELEASE_NOTES: Record<string, string> = {
 };
 
 /** Which of a work's parts an embed was asked to show. */
-function askedShow(parsed: Record<string, unknown>): { show?: EmbedShow; sections?: string[] } {
+function askedShow(parsed: Record<string, unknown>): { show?: EmbedShow; sections?: string[]; chart?: string; range?: string } {
+  if (typeof parsed.graph === "string") return { chart: parsed.graph };
+  if (typeof parsed.cells === "string") return { range: parsed.cells };
   const sections = Array.isArray(parsed.sections) ? parsed.sections.filter((entry): entry is string => typeof entry === "string") : [];
   return {
     ...(parsed.show === "one" || parsed.show === "all" ? { show: parsed.show } : {}),
@@ -1172,7 +1207,11 @@ function askedShow(parsed: Record<string, unknown>): { show?: EmbedShow; section
   };
 }
 
+/** The size an embed was asked to take. */
+const askedSize = (parsed: Record<string, unknown>): EmbedSize => embedSize({ width: parsed.width, height: parsed.height });
+
 const EMBED_NOTES: Record<string, string> = {
+  show: "Chose what an embed shows",
   resize: "Resized an embed",
   follow_live: "An embed now follows the live artifact",
   pin: "Pinned an embed to a version",
@@ -1214,9 +1253,15 @@ export type EffectContext = {
   assistantName?: string;
   /** Where a new work goes, settled before its operation is recorded (newWorkHome). */
   home?: NewWorkHome;
+  /** A new one is a visual: kept as code, and only itself. */
+  visual?: boolean;
+  /** The row a new work was given while its words were still being written. */
+  pending?: PendingWork;
   /** The content an artifact edit was worked out on, so what anyone wrote since then stays. */
   read?: unknown;
   onUiEvent?: UiEventSink;
+  /** Asks the person's device to build code. */
+  askBuild?: AskBuild;
 };
 
 type Affected = Array<{ type: string; id: string }>;
@@ -1287,19 +1332,10 @@ export async function executeOperation(
     const summary = (input.summary ?? "").trim() || input.title;
     const { storeId: storageStoreId, away } = context.home ?? (await newWorkHome(input.blueprintKey));
     if (away) throw new Error("Their artifacts are kept on their computer, and it can't be reached. Nothing was made.");
-    const pending = await mutate<unknown & object, { artifactId: string; nodeId?: string; keptOnDevice?: boolean }>(
-      "spectraArtifacts:createPending",
-      {
-        actorClerkId,
-        blueprintKey: input.blueprintKey,
-        title: input.title,
-        workspaceId: input.workspaceId ?? undefined,
-        runId,
-        threadId: context.threadId,
-        executionId: context.executionId,
-        ...(storageStoreId ? { storageStoreId } : {}),
-      },
-    );
+    const pending = context.pending ?? (await beginWork(
+      { actorClerkId, runId, executionId: context.executionId, threadId: context.threadId },
+      { blueprintKey: input.blueprintKey, title: input.title, workspaceId: input.workspaceId ?? undefined, storeId: storageStoreId, ...(context.visual ? { visual: true } : {}) },
+    ));
     await mutate("spectraOperations:attachPendingArtifact", {
       actorClerkId,
       operationId,
@@ -1508,6 +1544,7 @@ export async function executeOperation(
       context.onUiEvent,
       context.signal,
       operationId,
+      context.askBuild,
     )) ?? {}) as Record<string, unknown>;
     affected =
       operation.input.command === "insert_reference"

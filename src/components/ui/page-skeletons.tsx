@@ -30,7 +30,7 @@ export function SectionSkeleton({ children, width = "w-40", className }: { child
   );
 }
 
-/** The sheet of large counts over the admin and analytics pages. */
+/** The sheet of large counts over the admin pages. */
 export function TallySkeleton({ count = 6, label }: { count?: number; label?: string }) {
   return (
     <div data-life-ghost role={label ? "status" : undefined} aria-label={label} className="admin-sheet">
@@ -58,17 +58,6 @@ export function LedgerSkeleton({ rows = 5, face = false, label, className }: { r
           </span>
           <Skeleton bar className={cn("h-3 w-16 shrink-0", line)} />
         </div>
-      ))}
-    </div>
-  );
-}
-
-/** A chart by day: its columns standing on their line. */
-export function ChartSkeleton({ className }: { className?: string }) {
-  return (
-    <div data-life-ghost aria-hidden className={cn("flex h-44 items-end gap-2", className)}>
-      {[34, 52, 28, 70, 46, 88, 60, 38, 74, 50, 64, 42].map((height, index) => (
-        <Skeleton bar key={index} className="min-w-0 flex-1 rounded-t-chip rounded-b-none" style={{ height: `${height}%` }} />
       ))}
     </div>
   );
@@ -151,24 +140,6 @@ export function AdminSkeleton({ label, tallies = 4 }: { label: string; tallies?:
       <TallySkeleton count={tallies} />
       <SectionSkeleton>
         <LedgerSkeleton rows={6} />
-      </SectionSkeleton>
-    </div>
-  );
-}
-
-export function AnalyticsSkeleton({ label = "Loading your analytics" }: { label?: string }) {
-  return (
-    <div role="status" aria-label={label} className="flex flex-col gap-11">
-      <div data-life-ghost className="max-w-2xl">
-        <Skeleton bar className={cn("h-7 w-full", line)} />
-        <Skeleton bar className={cn("mt-3 h-7 w-3/5", line)} />
-      </div>
-      <TallySkeleton count={6} />
-      <SectionSkeleton>
-        <ChartSkeleton />
-      </SectionSkeleton>
-      <SectionSkeleton>
-        <LedgerSkeleton rows={4} />
       </SectionSkeleton>
     </div>
   );

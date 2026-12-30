@@ -7,6 +7,8 @@
  * heading). These helpers read all of them; each studio decides what they
  * point at in its own content.
  */
+import { withoutTags } from "../../../../shared/markup";
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
 import type { SemanticResult } from "../semantic/types";
 
 /** A place inside a work: the region id, and what the semantic layer knew about it. */
@@ -213,8 +215,7 @@ export function itemInPassage<T>(items: readonly T[], start: number, textOf: (it
 /** Text of stored rich text (HTML or plain), for comparing with a passage. */
 export function plainOfMarkup(value: unknown): string {
   if (typeof value !== "string") return "";
-  return value
-    .replace(/<[^>]*>/g, " ")
+  return withoutTags(wordsWithoutEmbeds(value), " ")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")

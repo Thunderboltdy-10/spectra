@@ -13,6 +13,8 @@
  * writing new presence UI.
  */
 
+import { signatureInk, signatureOf } from "./signature";
+
 /** Control primitives. Choreography is defined per primitive, never per artifact. */
 export const CONTROL_PRIMITIVES = [
   /** Single-line value: input, plain field. */
@@ -239,6 +241,8 @@ export type InteractionState = {
   note?: string;
   /** The toolbar button being pressed for what is selected, by its name. */
   press?: string;
+  /** The rest of what a person has selected, when it runs over several blocks. Worked out here, never sent. */
+  alsoSelected?: ReadonlyArray<{ path: string; span: TextSpan }>;
   /** Regions this actor currently owns, for lock/queue affordances. */
   heldRegionIds?: string[];
   at: number;
@@ -573,31 +577,6 @@ export function actorLabel(actor: ActorIdentity): string {
  * ------------------------------------------------------------------ */
 
 /**
- * Spectra's presence palette, taken from the reference interfaces. Deliberately
- * excludes the paper and hairline families so a cursor never disappears into
- * the page, and excludes pure red so presence is never mistaken for an error.
- */
-export const PRESENCE_PALETTE = [
-  "#7c3aed",
-  "#159b76",
-  "#2e8fd4",
-  "#d89a28",
-  "#ef684f",
-  "#8b5cf6",
-  "#0f766e",
-  "#c2410c",
-] as const;
-
-function hashString(value: string): number {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash << 5) - hash + value.charCodeAt(index);
-    hash |= 0;
-  }
-  return Math.abs(hash);
-}
-
-/**
  * Stable colour for an actor. An AI resolves to its *owner's* colour, so
  * "Nadia" and "Nadia's AI" are visibly the same person's presence rather than
  * two unrelated participants.
@@ -607,7 +586,7 @@ export function presenceColor(actor: ActorIdentity): string {
     actor.kind === "ai"
       ? actor.ownerAccountId || actor.ownerName || actor.accountId || actor.clientId
       : actor.accountId || actor.name || actor.clientId;
-  return PRESENCE_PALETTE[hashString(seed) % PRESENCE_PALETTE.length]!;
+  return signatureInk(signatureOf(seed));
 }
 
 /* ------------------------------------------------------------------ *

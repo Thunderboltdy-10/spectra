@@ -387,6 +387,11 @@ export function exportCloud(input: { kind: CloudKind; connectionId: string; work
   );
 }
 
+/** A place in Google Drive or OneDrive for one exported file; the browser puts it there itself (files/send-file.ts). */
+export function openCloudUpload(input: { service: "google" | "onedrive"; name: string; mediaType: string; size: number; connectionId?: string }) {
+  return post<{ uploadUrl: string }>("/api/spectra/connectors/send", input, `${input.service === "google" ? "Google Drive" : "OneDrive"} didn't answer. Try again.`);
+}
+
 /* ------------------------------------------------------------ Google Picker */
 
 type PickerConfig = { accessToken: string; developerKey: string; appId: string; browse?: { offered: boolean; allowed: boolean } };

@@ -454,16 +454,117 @@
   transition: width var(--motion-base) var(--ease-standard);
 }
 
+/* What the search was understood to say, in front of the words. The box grows
+   with its labels, and scrolls them once there is no more room. */
+.surface-bar-search:has(.search-label) {
+  width: 420px;
+}
+.surface-bar-search:has(.search-label ~ .search-label ~ .search-label) {
+  width: 480px;
+}
+.search-labels {
+  display: flex;
+  min-width: 0;
+  max-width: calc(100% - 84px);
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.search-label {
+  display: inline-flex;
+  height: 22px;
+  max-width: 150px;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px 0 8px;
+  border-radius: var(--radius-chip);
+  background: color-mix(in oklab, var(--brand-primary) 12%, var(--bg-elevated));
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  animation: search-label-in var(--motion-fast) var(--ease-standard);
+}
+.search-label svg { color: var(--text-tertiary); }
+.search-label:hover svg { color: var(--text-primary); }
+.search-label:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -2px; }
+@keyframes search-label-in {
+  from { opacity: 0; transform: scale(0.94); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-label { animation: none; }
+}
+
+/* The work a search named, above the artifacts in it. */
+.library-found-work {
+  display: flex;
+  height: 42px;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  text-align: left;
+}
+.library-found-work > svg { color: var(--text-secondary); }
+.library-found-work:hover { background: var(--bg-hover); }
+.library-found-work:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -2px; }
+.library-found-work-open { color: var(--text-secondary); font-size: var(--text-caption); }
+
+/* A filter that is on, out in the bar: which one, and the cross that takes it off. */
+.surface-filter {
+  display: inline-flex;
+  height: 30px;
+  max-width: 190px;
+  flex: none;
+  align-items: center;
+  border-radius: var(--radius-control);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.surface-filter-name {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+}
+.surface-filter-clear {
+  display: grid;
+  width: 26px;
+  height: 100%;
+  flex: none;
+  place-items: center;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  color: var(--text-tertiary);
+}
+.surface-filter :is(.surface-filter-name, .surface-filter-clear):hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+.surface-filter :is(.surface-filter-name, .surface-filter-clear):focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
 @container surface-bar (max-width: 960px) {
   /* Search is an icon until it is pressed, or holds something. */
-  .surface-bar-search:not(:focus-within, :has(input:not(:placeholder-shown))) {
+  .surface-bar-search:not(:focus-within, :has(input:not(:placeholder-shown), .search-label)) {
     width: 32px;
     gap: 0;
     padding-inline: 7px;
     overflow: hidden;
     cursor: pointer;
   }
-  .surface-bar-search:not(:focus-within, :has(input:not(:placeholder-shown))) input {
+  .surface-bar-search:not(:focus-within, :has(input:not(:placeholder-shown), .search-label)) input {
     flex: none;
     width: 1px;
     opacity: 0;
@@ -471,7 +572,12 @@
   .surface-bar-search {
     width: 200px;
   }
-
+  .surface-bar-search:has(.search-label) {
+    width: 300px;
+  }
+  .surface-bar-search:has(.search-label ~ .search-label ~ .search-label) {
+    width: 430px;
+  }
   .surface-bar-label {
     position: absolute;
     width: 1px;
@@ -489,6 +595,31 @@
 
   .surface-bar-tools > * {
     flex-shrink: 0;
+  }
+}
+
+/* The arrows and where one is keep their place: the labels scroll instead. */
+@container surface-bar (max-width: 760px) {
+  .surface-bar-search:has(.search-label ~ .search-label ~ .search-label) {
+    width: 300px;
+  }
+}
+
+/* Narrower still, a filter is its sign and its cross; its name is in what its button says. */
+@container surface-bar (max-width: 720px) {
+  .surface-filter { max-width: 150px; }
+  .surface-bar-tools:has(.surface-filter ~ .surface-filter) .surface-filter-name > span { display: none; }
+}
+@container surface-bar (max-width: 600px) {
+  .surface-filter-name > span { display: none; }
+}
+@container surface-bar (max-width: 520px) {
+  .surface-bar-tools:has(.surface-filter) .surface-make-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -3110,9 +3241,8 @@ button.add-sheet-row:hover:not(:disabled) {
   object-fit: cover;
   background: var(--bg-secondary);
 }
-/* A picture whose address failed leaves no empty frame. Only picture
-   figures: a drawn figure or a document visual has no <img> and must stay. */
-.spectra-prose figure.reply-picture:not(:has(img)) {
+/* A picture that waits until the reply is written leaves no empty frame. */
+.spectra-prose figure.reply-picture:not(:has(img, button, .reply-picture-missing)) {
   display: none;
 }
 

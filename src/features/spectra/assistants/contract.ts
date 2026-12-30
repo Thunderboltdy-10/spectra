@@ -60,7 +60,7 @@ export type AskedInput = HarnessInputView & { runId: string };
 export type LiveToken = { token: string; session: string; expiresInMs: number };
 
 /** What the ticket buys, sent straight to the view and never to the model. */
-export type ViewSession = LiveToken & { grantId: string; viewer: { accountId: string; displayName: string; assistantName: string } };
+export type ViewSession = LiveToken & { grantId: string; viewer: { accountId: string; displayName: string; assistantName: string; /** This connection may only read, and so may the view. */ looking?: true } };
 
 export type RoomSession = {
   token: string;

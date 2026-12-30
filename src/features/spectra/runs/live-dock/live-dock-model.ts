@@ -188,7 +188,8 @@ export function deriveLiveDockTab(source: LiveDockTabSource) {
             source.card?.summary ||
             "Review the proposed changes before they are applied.",
         }
-      : source.run.decision === "clarify"
+      : // Answered and going on again, it asks nothing.
+        source.run.decision === "clarify" && source.run.status !== "queued" && source.run.status !== "running"
         ? /\b(?:attach|upload|file|pdf|document|image|spreadsheet|presentation)\b/i.test(
             clarification,
           )

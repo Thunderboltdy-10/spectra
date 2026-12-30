@@ -228,6 +228,8 @@ export function howShowcase(world: HowWorld): ShowcaseWorld {
     },
     // A piece of work asks what else belongs in it; this one already has everything.
     mutations: {
+      // Each work has one chat, which a suggestion is asked in.
+      [fn("workChats", "open")]: ({ workUnitId }) => ({ threadId: `chat-${String(workUnitId)}`, title: world.units.find((unit) => unit.workUnitId === workUnitId)?.title ?? "" }),
       [fn("semantic", "related")]: () => ({ results: [], mode: "keyword", cached: false, tookMs: 0 }),
       [fn("workUnits", "update")]: (args) => {
         world.editUnit(String(args.workUnitId), args.edits as UnitEdit[]);

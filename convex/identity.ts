@@ -1,4 +1,5 @@
 import { mutation, query } from "./functions";
+import { programsMark } from "./devicePrograms";
 import { v } from "convex/values";
 import { getAccountByClerkId, getAuthenticatedAccount, getAuthenticatedActor, getAuthenticatedIdentity, isPlatformOperatorEmail } from "./identityShared";
 import { writeAuditEvent } from "./auditShared";
@@ -96,6 +97,8 @@ export const session = query({
       memberships,
       catalog,
       hasDevice: device !== null,
+      /** Another text whenever Codex or Claude Code on their computer is another version, or is being updated. */
+      programs: programsMark(device?.programs),
     };
   },
 });

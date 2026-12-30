@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { arrangeSections, type PageSection } from "@/components/ui/arrange-sections";
 import { useSpectraPreferences } from "../settings/preference-store";
 import type { SpectraPreferences } from "../settings/schema/preferences";
 
@@ -12,7 +13,7 @@ import type { SpectraPreferences } from "../settings/schema/preferences";
  * greeting alone with the island under it, as a plain chat page.
  */
 
-export type HomeSectionId = "brief" | "continue" | "week" | "shortcuts" | "works" | "threads";
+export type HomeSectionId = "brief" | "continue" | "week" | "shortcuts" | "schedules" | "works" | "threads";
 export type HomeShortcut = SpectraPreferences["appearance"]["homeShortcuts"][number];
 
 export const HOME_SECTIONS: readonly { id: HomeSectionId; label: string; detail: string; shown: boolean }[] = [
@@ -20,36 +21,23 @@ export const HOME_SECTIONS: readonly { id: HomeSectionId; label: string; detail:
   { id: "week", label: "This week", detail: "Your calendar, seven days at a glance", shown: true },
   { id: "continue", label: "Continue work", detail: "Works in progress, each at its next step", shown: true },
   { id: "shortcuts", label: "Shortcuts", detail: "Pages, spaces and folders you pin", shown: true },
+  { id: "schedules", label: "Schedules", detail: "What Spectra does for you at a set time", shown: true },
   { id: "works", label: "Pick up where you left off", detail: "The work you opened last", shown: false },
   { id: "threads", label: "Threads", detail: "Your latest conversations with Spectra", shown: false },
 ];
 
-const KNOWN = new Set<string>(HOME_SECTIONS.map((section) => section.id));
+export type HomeSection = PageSection<HomeSectionId>;
 
-export type HomeSection = { id: HomeSectionId; label: string; detail: string; shown: boolean };
-
-/** The saved arrangement applied to the sections there are: saved ones in their order, any new one where Spectra puts it. */
 export function resolveHomeSections(saved: readonly { id: string; shown: boolean }[]): HomeSection[] {
-  const savedById = new Map(saved.filter((entry) => KNOWN.has(entry.id)).map((entry) => [entry.id, entry.shown]));
-  const ordered = saved.filter((entry, index) => KNOWN.has(entry.id) && saved.findIndex((other) => other.id === entry.id) === index).map((entry) => entry.id as HomeSectionId);
-  const result: HomeSectionId[] = [...ordered];
-  HOME_SECTIONS.forEach((section, index) => {
-    if (result.includes(section.id)) return;
-    // A section this person has not seen yet goes after the one it follows in Spectra's order.
-    const after = HOME_SECTIONS.slice(0, index).reverse().find((earlier) => result.includes(earlier.id));
-    result.splice(after ? result.indexOf(after.id) + 1 : 0, 0, section.id);
-  });
+  const result = arrangeSections(HOME_SECTIONS, saved);
   // The day and the week read together: with both on, the later one stands beside the earlier.
-  const shownAt = (id: HomeSectionId) => ((savedById.get(id) ?? HOME_SECTIONS.find((section) => section.id === id)!.shown) ? result.indexOf(id) : -1);
+  const shownAt = (id: HomeSectionId) => result.findIndex((section) => section.id === id && section.shown);
   const [day, week] = [shownAt("brief"), shownAt("week")];
   if (day >= 0 && week >= 0) {
     const [first, second] = day < week ? [day, week] : [week, day];
     result.splice(first + 1, 0, ...result.splice(second, 1));
   }
-  return result.map((id) => {
-    const base = HOME_SECTIONS.find((section) => section.id === id)!;
-    return { ...base, shown: savedById.get(id) ?? base.shown };
-  });
+  return result;
 }
 
 /** Home with nothing on but the greeting: the island comes up to meet it. */

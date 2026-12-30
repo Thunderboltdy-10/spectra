@@ -15,6 +15,7 @@ import {
   summariseActivity,
 } from "../shared/activity";
 import { noteHere } from "./awayShared";
+import { countHere } from "./activityCounts";
 
 /*
  * Whether people are here. An open page that is being used says so every few
@@ -24,6 +25,7 @@ import { noteHere } from "./awayShared";
  */
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 /** Two pages saying so together count once. */
 const BEAT_GAP_MS = 2 * 60_000;
 
@@ -42,6 +44,8 @@ export const beat = mutation({
       if (row.day === next.day && dayAreas(row.days[0] ?? 0) === dayAreas(next.days[0]!)) return null;
     }
     await noteHere(ctx, account, now);
+    // The person's own counts move once an hour (activityCounts.ts).
+    if (!row || Math.floor(row.seenAt / HOUR_MS) !== Math.floor(now / HOUR_MS)) await countHere(ctx, account._id, now);
     if (!row) {
       const membership = await getActiveMembership(ctx, account._id);
       await ctx.db.insert("accountActivity", {

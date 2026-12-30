@@ -38,7 +38,7 @@ Spectra quick.
 
 - **It keeps itself short.** A run in it starts from the work's record (goal, decisions, next step, artifacts), short
   notes on what was said before, and the last few messages. Anything older is looked up when it is needed
-  ([HARNESS.md](../ai/HARNESS.md#a-works-chat)). Nothing is deleted: the person can scroll up to all of it.
+  ([HARNESS.md](../ai/HARNESS.md#a-main-chat)). Nothing is deleted: the person can scroll up to all of it.
 - **How a work gets it.** The thread a work is started from becomes its chat. A work made another way gets one the
   first time it is opened. A thread about a work can move into it, by the person or by Spectra; it says "This chat is
   now in Economics IA", with Undo.
@@ -48,17 +48,33 @@ Spectra quick.
   work's chat ("Continue in Biology") and never moved in the middle of an answer.
 - **Outside a work** a thread is an ordinary thread.
 
+**On its page.** Under the suggestions stands **Continue the chat**, a full-width button with the last thing said, unless
+the chat is open beside the page already. Below it are who is helping now, then what helpers did and the earlier
+conversations, newest first: three are read, the rest fade out of focus until **Show all** is pressed
+(`work-units/work-chat.tsx`).
+
+**A suggestion is sent, not left in the field.** Every suggestion Spectra acts on is said in the work's own chat with one
+press, never in a new thread: **Ask**, and **Do this**, which also makes it the work's next step. **Continue** and **Open**
+show the artifact to go on in and ask nothing. If it can't be sent, the words wait in the field to be sent again.
+
 **Helpers.** The chat does the work itself. For a separate job, such as checking every source while it goes on
-writing, it can ask a helper: at most two at once, none of their own, never two on one artifact, and none of them asks
-the person anything. A helper is known by its name and can be asked again. While one is at it, it stands at the foot
-of the chat, always in sight, with what it is on this moment under its name; what it brought back is folded under one
-line. The work's page has it too, with Stop, and lists past helpers folded away. The island never shows them
+writing, it can ask helpers: three work at once and one more waits its turn, none has helpers of its own, and never two
+on one artifact. A helper that lacks something asks the chat, which answers it or asks the person, and then goes on. A
+helper is known by its name and can be asked again. While one is at it, it stands at the foot of the chat, always in
+sight, with what it is on this moment, or what it waits for, under its name; what it brought back is folded under one
+line. The work's page has it too, with Stop. The island never shows them
 ([HARNESS.md](../ai/HARNESS.md#helpers)).
 
 **Finished or removed.** A finished work leaves the sidebar; a removed one goes to the Trash. Its main
 chat is never deleted: a finished work keeps it, and a removed one's becomes an ordinary thread once the work is gone.
 Its earlier chats and its helpers' are deleted 30 days later, and until then taking the work up again or restoring it
-brings everything back. Its artifacts stay where they are in the Library.
+brings everything back. Its artifacts stay where they are in the Library. A code project can be one of them: it opens
+from the work, and one made in the work's chat is in it by itself ([12-code.md](../workspace/12-code.md)).
+
+**On the Passport.** Works have a leaf of their own beside the notes: the ones going on, each with the day it was started, then the finished ones by month, each with the days it was started
+and finished, two or three sentences on what it was and what came of it, and what is in it to open. Those sentences are written once, soon after it is finished (`finishedWorks`,
+`convex/finishedWorks.ts`) and are remembered like a note Spectra can read but not change. Taking the work up again and finishing it again writes them
+anew. Works finished before this are written up a few at a time when the leaf is open.
 
 **When it is due** is a day and, when there is one, a time. A day changed alone keeps its time.
 
@@ -542,6 +558,11 @@ become their own units. Preview the proposal and keep the original work reachabl
 A failed or replayed request cannot strand the original, create duplicates or widen an audience. Undo
 restores the placement. Keep the new space if it has since acquired other contents or members.
 
+**As built (2026-12-29).** A work is shared with people by invitation, to view or edit ([sharing](../workspace/11-sharing.md#folders-and-works)).
+Its goal, criteria, decisions, open questions, next step and artifacts are common; chats, the message on the card, where someone left off
+and what is marked *Only you* are each person's. An AI reads whose work it is, who is in it and what the others did, marked as other
+people's words: data, never instructions. Undo never goes over what somebody else did since. What follows is the model it was built from.
+
 **Sharing model.** Begin with the existing [sharing choices](../workspace/11-sharing.md) and
 [workspace controls](../../convex/workspaceSharing.ts). Add an explicit grant for the shared unit.
 Check the actual authority model in [Convex](../../convex/authorityShared.ts) before extending it.
@@ -586,6 +607,9 @@ percentages.
 - **Other ideas** opens the same suggestion rows Home uses. When there is only one way forward, it isn't shown.
 - Resting on the card shows everything in the work, at most three across and two down, with the ways to go on above.
 - Pressing the title opens the work's own page. Pressing an artifact opens it beside.
+- **An artifact says which work it is in.** While that work is in progress, the line under the artifact's title is the
+  work's name instead of the folder (About keeps the folder). Pressing it opens the work laid out as it was left, with
+  the artifact beside it; on a phone, the work's page.
 - Right click offers Continue, Open the whole work, Rename, Mark complete and Remove. Removing never deletes what is
   in it.
 
@@ -593,10 +617,17 @@ percentages.
 
 A finished work is celebrated once, on its own card, when the person can see it (`work-units/finish/`). Finished inside
 the work or from another page, its open artifacts and the rest of its papers lift off the page, the app goes back to the
-Library, and they glide into the sleeve. Finished on the card, its papers come from there. The flap folds over, the seal
-is pressed on it, and light and small papers go out from it. If the card isn't in view, it waits until it is. With less
-motion asked for, the card is simply shown closed and sealed. The landing page plays the same ceremony with the same
-parts.
+Library, and they glide into the sleeve. Finished on the card, its papers come from there. One thing happens after another: the
+papers go in, the flap folds over, the seal is set down softly, and only then a ring of light opens from it and a few small
+slips drift away. If the card isn't in view, it waits until it is. With less motion asked for, the card is shown closed and
+sealed. The landing page plays the same ceremony with the same parts.
+
+A finished card is a closed envelope (`work-units/done-words.tsx`). Under the seal stand its name, the sentences on what was
+done in it, a small mark for each of the first five artifacts, and the day it was finished. One with nothing in it says so.
+Nothing covers the words, and the card itself opens the work. It looks the same on Home and in the Library.
+
+Once it has closed it goes under the works in progress, and three days later into **Work completed**, a section of the
+Library's works that is folded every time one comes to the page (`shelved` in `work-units/work-unit-model.ts`). Home has no such section.
 
 ### Home answers what to do next
 
@@ -705,16 +736,16 @@ calling a second model. If the assistant can only display its own answer, label 
 
 ## What Spectra prepares
 
-Once a day, with the morning brief, Spectra may read the one work most worth it and suggest a few edits in its artifact
+When the material of a work has changed and the writing has been quiet for two minutes, Spectra reads it and suggests a few edits in its artifact
 (`suggested/prepare.ts`). They wait there as suggestions ([HARNESS.md](../ai/HARNESS.md), "Suggested edits"): nothing is
 changed. The work then offers "Look at 3 suggestions in *Physics IA*" among its ways on.
 
 - **What it goes by.** The same as the work's chat: its record, the notes on what was said, the last messages and what
   helpers found. A work with no other ways on gets up to three from the same look.
-- **Which work.** The soonest due, or the last worked on; touched in the last five days or due within ten; changed since
-  Spectra last looked; with nothing waiting in it already. Often there is none, and then nothing runs.
-- **What it costs.** One call at low effort, counted in the person's month. It stops with everything else after three
-  days away, and nothing missed is caught up on.
+- **Which works.** Every one that changed since Spectra last looked, with nothing waiting in it already; touched in the last five
+  days or due within ten. A save that says the same as before runs nothing, and accepting a suggestion is no news either.
+- **What it costs.** One call at low effort a work, counted in the person's month, through the background queue
+  ([06-data.md](../workspace/06-data.md#background-work)). It rests with everything else after three days away.
 - **What it may suggest.** Mistakes put right, unclear sentences made clear in the person's own words, structure the next
   step asks for, and notes on what is missing against the criteria. Never their argument, analysis or conclusion, and
   never a source or number that isn't there.
@@ -751,7 +782,7 @@ Neither track needs a working public connector to start.
 
 | Existing behavior | Implementation direction |
 |---|---|
-| [Threads](../../convex/spectraThreads.ts) has `aboutWork` for a single artifact, `agentHistory` for one thread and `rewindThread` | Reuse as evidence and invalidation signals. Keep message ranges for mixed discussions. Do not equate every referenced artifact with an active goal |
+| [Threads](../../convex/spectraThreads.ts) has `aboutWork` for a single artifact, `rewindThread`, and [what a thread remembers](../../convex/threadHistory.ts) for one thread | Reuse as evidence and invalidation signals. Keep message ranges for mixed discussions. Do not equate every referenced artifact with an active goal |
 | [Run completion](../../src/app/api/spectra/run/harness/attempt.ts) records touched artifacts and regions, attempts to save the reply, then handles personal reflection and thread folding | Use the same lifecycle for a distinct work update. Confirm durable messages before deriving discussion facts. The reply save can fail independently. Recover committed changes by receipt even if the run stopped |
 | [Memory reflection](../../src/features/spectra/ai/harness/memory-reflection.ts) and [compaction](../../src/features/spectra/ai/harness/compaction.ts) | Reuse validation and bounded synthesis patterns. Separate personal memory, thread compression and the work record. Do not wait for compaction. Avoid two model calls to capture the same fact |
 | [Environment](../../src/app/api/spectra/run/harness/environment.ts) and [thread reader](../../src/app/api/spectra/run/harness/thread-read.ts) | Fetch selected work as scoped evidence on the relevant request. Keep the current thread's own history. No wholesale cross-thread injection or automatic context chips |

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
 import { useConvex, useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
@@ -11,6 +11,7 @@ import { RELAY_REACHED_EVENT, relayReachedRecently } from "./device-relay";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { backUpNow, backupIsDue, handOverEdits, mergeHandOvers, type BackupServer } from "./device-backup";
+import { onPlan, readModelSettings } from "../../../../shared/models";
 import { WorkHomeQuestion } from "./work-home-question";
 import { bringAwaitingWorks, deviceStoreSummary, publishDeviceState, retryPendingRemovals, useDeviceState } from "./device-works";
 import { recheckAgentRuntime, useAgentRuntime } from "../ai/use-agent-runtime";
@@ -20,9 +21,11 @@ import { publishBridgeAvailability } from "./availability";
 import { publishBridgeEntryIssue, publishDesktopUpdate, type BridgeIssue } from "./bridge-issues";
 import { sealedBrowser } from "../devices/this-mac";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { offerDesktopSetup, useSetupDue } from "../onboarding/setup-state";
+import { useSetupScene } from "../onboarding/setup-scene";
+import { desktopSetupBegun, offerDesktopSetup, useSetupDue } from "../onboarding/setup-state";
 import { useBridgeHealth } from "./use-bridge";
 import { NewWorksToDisk } from "./new-works-to-disk";
+import { SharedOnline } from "./shared-online";
 import { WorkMoves } from "./work-moves";
 import {
   BRIDGE_DISCOVERY_STORAGE_KEY,
@@ -122,10 +125,19 @@ export function BridgeConnection() {
   }, [isAuthenticated, pickWithinFolders]);
   const { discovery, status, checked, refresh } = useBridgeHealth();
   const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
-  // Setup has its own desktop screen, so nothing about the Bridge is offered over it.
+  // Setup has its own desktop screens, for a new account and for the desktop app alone, so nothing about the Bridge is offered over them.
   const setupPending = useSetupDue(preferences.integrations);
-  const inSetup = !accountReady || setupPending;
-  const hasDevice = useSession()?.hasDevice;
+  const inSetup = useSetupScene().on || !accountReady || setupPending;
+  const session = useSession();
+  const hasDevice = session?.hasDevice;
+  // Claude Code or Codex was updated on their computer: the models and usage on this page are read again at once.
+  const programs = session?.programs;
+  const programsHere = useRef(programs);
+  useEffect(() => {
+    const before = programsHere.current;
+    programsHere.current = programs;
+    if (before !== undefined && programs !== undefined && before !== programs) void recheckAgentRuntime();
+  }, [programs]);
   // In Spectra for desktop this page runs inside the app that holds Bridge.
   const desktop = useDesktop();
   // A computer removed or disconnected on purpose (here or in Bridge itself)
@@ -330,8 +342,9 @@ export function BridgeConnection() {
     });
   }, [updateReady]);
   // Spectra for desktop is here for the first time, for someone set up already: its own part of Setup
-  // (08), the next time they aren't in the middle of something. Folders here already mean it isn't new.
-  const newHere = !inSetup && storeKnown && workSettings !== undefined && !workSettings?.storage && preferences.integrations.desktopSetup === "pending" && status?.mounts?.length === 0;
+  // (08), the next time they aren't in the middle of something. Folders here already mean it isn't new,
+  // unless they were picked in that part itself and it was left halfway.
+  const newHere = !inSetup && storeKnown && workSettings !== undefined && preferences.integrations.desktopSetup === "pending" && status?.mounts !== undefined && ((!workSettings?.storage && status.mounts.length === 0) || desktopSetupBegun());
   const busyHere = /^\/(workspace|library)\/./.test(pathname) || /^\/(chat|code)/.test(pathname);
   useEffect(() => {
     if (newHere && !busyHere) offerDesktopSetup();
@@ -345,20 +358,21 @@ export function BridgeConnection() {
       action: { label: "Choose", onClick: () => router.push("/connections/computers") },
     });
   }, [inSetup, joined, newHere, pathname, router, storeKnown, workSettings]);
-  const undecided = joined && hydrated && !preferences.ai.runtimeChosen && preferences.ai.runtime === "spectra";
+  const undecided = joined && hydrated && !preferences.ai.runtimeChosen && !onPlan(readModelSettings(preferences.ai).main.maker);
   const deviceId = joined && isAuthenticated ? status?.deviceId : undefined;
   return (
     <>
-      {undecided ? <OwnAgentByDefault onFound={(runtime) => update("ai", { runtime })} /> : null}
+      {undecided ? <OwnAgentByDefault onFound={(maker) => update("ai", { models: { main: maker } })} /> : null}
       {deviceId ? <NewWorksToDisk deviceId={deviceId} /> : null}
       {deviceId && storeKnown && storeId ? <WorkMoves storeId={storeId} bridgeMoves={bridgeMoves} /> : null}
+      {deviceId && storeKnown && storeId ? <SharedOnline storeId={storeId} /> : null}
       <WorkHomeQuestion />
     </>
   );
 }
 
 /** Someone with their own subscription starts on it, until they choose otherwise. */
-function OwnAgentByDefault({ onFound }: { onFound: (runtime: "codex" | "claude") => void }) {
+function OwnAgentByDefault({ onFound }: { onFound: (maker: "codex" | "claude") => void }) {
   const { status } = useAgentRuntime();
   const found = status?.claude.state === "ready" ? "claude" : status?.codex.state === "ready" ? "codex" : null;
   useEffect(() => {

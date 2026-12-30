@@ -388,7 +388,7 @@ towards the source always needs approval" becomes "a delete towards the source n
 folder, and always passes the mass-change guard". Deletes are never permanent: they go to a trash on the side that
 receives them.
 
-Changes made by the AI or an agent follow the same rules and the person's AI permissions (07): a delete or move out
+Changes made by the AI or an agent follow the same rules and the person's permissions (07): unless they chose otherwise, a delete or move out
 asked of the AI always shows an approval card.
 
 Changes made by other people (people editing together, 11, or a shared space that contains the person's synced

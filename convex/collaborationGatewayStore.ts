@@ -303,6 +303,8 @@ export const authorize = internalQuery({
     // A cross-school read grant must not become modify via an owner shortcut.
     const canModify =
       decision.capabilities.includes("modify");
+    // An assistant that may only read opens a room to read, whoever owns the artifact.
+    const looking = Boolean(grant && !grant.scopes.includes("work.write"));
     if (
       loaded.resource.blueprintKey === "quiz" &&
       decision.allowed &&
@@ -329,8 +331,7 @@ export const authorize = internalQuery({
     }
     return {
       allowed: true as const,
-      level: decision.level,
-      canModify,
+      ...(looking ? { level: "read" as const, canModify: false } : { level: decision.level, canModify }),
       roomId: room._id,
       schoolId: actor.schoolId,
       displayName: actor.name || actor.email,

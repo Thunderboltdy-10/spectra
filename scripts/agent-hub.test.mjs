@@ -1,8 +1,9 @@
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
-import { NO_BRIDGE_CLOSE, PIPE_TIMEOUT_CLOSE, installAgentHub, readAgentHubTicket, signAgentHubTicket } from "./agent-hub.mjs";
+import { createAppHosts } from "./agent-hub-apps.mjs";
+import { NO_APPS_CLOSE, NO_BRIDGE_CLOSE, OLD_BRIDGE_CLOSE, PIPE_TIMEOUT_CLOSE, TICKET_OVER_CLOSE, holdFrame, installAgentHub, readAgentHubTicket, signAgentHubTicket } from "./agent-hub.mjs";
 
 const serverKey = "s".repeat(40);
 const bridgeKey = "b".repeat(40);
@@ -68,6 +69,23 @@ describe("agent hub tickets", () => {
 });
 
 describe("agent hub", () => {
+  it("has a computer show its ticket again after a while, and leaves what is open alone", async () => {
+    const { url } = await hub({ bridgeStaysMs: 300 });
+    const ticket = await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey);
+    const control = connect(`${url}/bridge`, ticket);
+    await once(control, "open");
+    const server = connect(`${url}/server?provider=codex`, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey));
+    const { open } = await nextOpen(control, "codex");
+    const pipe = connect(`${url}/pipe?sid=${open}`);
+    await once(pipe, "open");
+    expect(await closed(control)).toBe(1012);
+    server.send("still here");
+    expect(await nextFrame(pipe)).toBe("still here");
+    // A removed computer gets no new ticket, and its old one has run out.
+    const late = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: Date.now() - 1 }, bridgeKey));
+    expect(await refused(late)).toBe(401);
+  });
+
   it("pipes the server to the account's Bridge and keeps frames sent before the pipe opened", async () => {
     const { url } = await hub();
     const control = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
@@ -90,12 +108,57 @@ describe("agent hub", () => {
     await ended;
   });
 
+  it("weighs what it keeps for a Bridge that hasn't answered, not only counts it", () => {
+    const ends = [];
+    const ws = { close: (code) => ends.push(code) };
+    const frames = [];
+    holdFrame(ws, frames, Buffer.alloc(60), true, 100);
+    holdFrame(ws, frames, Buffer.alloc(40), true, 100);
+    expect([frames.length, ends]).toEqual([2, []]);
+    holdFrame(ws, frames, Buffer.alloc(1), true, 100);
+    expect([frames.length, ends]).toEqual([0, [1009]]);
+    for (let n = 0; n < 65; n += 1) holdFrame(ws, frames, Buffer.alloc(0), true, 100);
+    expect(ends).toEqual([1009, 1009]);
+  });
+
   it("says so when the account has no Bridge, and never reaches another account's", async () => {
     const { url } = await hub();
     const control = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "someone-else", exp: soon() }, bridgeKey));
     await once(control, "open");
     const server = connect(`${url}/server?provider=claude`, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey));
     expect(await closed(server)).toBe(NO_BRIDGE_CLOSE);
+  });
+
+  it("waits for a Bridge whose line just broke, and keeps what was said meanwhile", async () => {
+    const { url } = await hub({ backSoonMs: 2_000 });
+    const bridge = async () => {
+      const control = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
+      await once(control, "open");
+      return control;
+    };
+    const first = await bridge();
+    first.close();
+    await closed(first);
+    const server = connect(`${url}/server?provider=claude`, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey));
+    await once(server, "open");
+    server.send("hello");
+    const back = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
+    const { open: sid } = await nextOpen(back, "claude");
+    const pipe = connect(`${url}/pipe?sid=${sid}`);
+    expect(await nextFrame(pipe)).toBe("hello");
+    pipe.send("hi");
+    expect(await nextFrame(server)).toBe("hi");
+  });
+
+  it("says a Bridge is off once it has not come back", async () => {
+    const { url } = await hub({ backSoonMs: 60 });
+    const control = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
+    await once(control, "open");
+    control.close();
+    await closed(control);
+    const ask = async () => closed(connect(`${url}/server?provider=claude`, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey)));
+    expect(await ask()).toBe(NO_BRIDGE_CLOSE);
+    expect(await ask()).toBe(NO_BRIDGE_CLOSE);
   });
 
   it("gives up when the Bridge does not answer", async () => {
@@ -197,5 +260,186 @@ describe("agent hub", () => {
     const room = connect(`ws://127.0.0.1:${port}/some-room`);
     await closed(room);
     expect(roomUpgrades).toEqual(["/some-room"]);
+  });
+});
+
+describe("one computer of the person, for its code", () => {
+  const page = "http://localhost:3000";
+  const bridge = async (url, device, afar = true, sub = "acct") => {
+    const control = connect(`${url}/bridge${afar ? "?afar=1" : ""}`, await signAgentHubTicket({ sub, device, exp: soon() }, bridgeKey));
+    await once(control, "open");
+    return control;
+  };
+  const browser = (extra = {}) => signAgentHubTicket({ sub: "acct", exp: soon(), use: "browser", ...extra }, serverKey);
+
+  it("goes to the computer that is named, says why when it can't, and never reaches another account's", async () => {
+    const { url } = await hub({ browserOrigins: [page] });
+    const [pc] = [await bridge(url, "pc"), await bridge(url, "laptop"), await bridge(url, "old", false), await bridge(url, "bens", true, "ben")];
+    const asked = nextOpen(pc, "code");
+    const line = connect(`${url}/browser?provider=code&computer=pc`, await browser(), { Origin: page });
+    const pipe = connect(`${url}/pipe?sid=${(await asked).open}`);
+    await once(pipe, "open");
+    pipe.send('{"is":"hello"}');
+    expect(await nextFrame(line)).toBe('{"is":"hello"}');
+    for (const [computer, code] of [["gone", NO_BRIDGE_CLOSE], ["bens", NO_BRIDGE_CLOSE], ["old", OLD_BRIDGE_CLOSE]])
+      expect(await closed(connect(`${url}/browser?provider=code&computer=${computer}`, await browser(), { Origin: page }))).toBe(code);
+    // Without an address for apps, none is shown.
+    expect(await closed(connect(`${url}/browser?provider=app&computer=pc&project=p`, await browser(), { Origin: page }))).toBe(NO_APPS_CLOSE);
+  });
+
+  it("takes what the server has for one computer to that one or to none", async () => {
+    const { url } = await hub({ browserOrigins: [page], backSoonMs: 200 });
+    const [pc, laptop] = [await bridge(url, "pc"), await bridge(url, "laptop")];
+    const server = async (query) => connect(`${url}/server?provider=${query}`, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey));
+    // Another of the same person's answers for one that is away, but never where only that one will do.
+    const instead = Promise.race([nextOpen(pc, "store"), nextOpen(laptop, "store")]);
+    await server("store&computer=away");
+    expect((await instead).open).toBeTruthy();
+    const nobody = [];
+    for (const control of [pc, laptop]) control.on("message", (data) => nobody.push(JSON.parse(String(data)).provider));
+    expect(await closed(await server("store-at&computer=away"))).toBe(NO_BRIDGE_CLOSE);
+    expect(nobody.filter((provider) => provider === "store")).toEqual([]);
+    const asked = nextOpen(pc, "store");
+    await server("store-at&computer=pc");
+    expect((await asked).open).toBeTruthy();
+    expect(await refused(await server("store-at"))).toBe(400);
+    expect(await refused(connect(`${url}/browser?provider=store-at&computer=pc`, await browser(), { Origin: page }))).toBe(400);
+  });
+
+  it("isn't for other pages, the server's own tickets, or Spectra inside an assistant", async () => {
+    const { url } = await hub({ browserOrigins: [page] });
+    await bridge(url, "pc");
+    const at = `${url}/browser?provider=terminal&computer=pc`;
+    expect(await refused(connect(at, await browser(), { Origin: "https://evil.example" }))).toBe(403);
+    expect(await refused(connect(at, await browser()))).toBe(403);
+    expect(await refused(connect(at, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey), { Origin: page }))).toBe(401);
+    expect(await refused(connect(at, await browser({ view: true }), { Origin: page }))).toBe(401);
+    expect(await refused(connect(`${url}/browser?provider=terminal`, await browser(), { Origin: page }))).toBe(400);
+  });
+
+  it("ends when the ticket does, unless the page shows a newer one of the same person", async () => {
+    const { url } = await hub({ browserOrigins: [page] });
+    const pc = await bridge(url, "pc");
+    const open = async () => {
+      const asked = nextOpen(pc, "code");
+      const line = connect(`${url}/browser?provider=code&computer=pc`, await browser({ exp: Date.now() + 500 }), { Origin: page });
+      const pipe = connect(`${url}/pipe?sid=${(await asked).open}`);
+      await once(pipe, "open");
+      return { line, pipe };
+    };
+    const left = await open();
+    left.line.send(JSON.stringify({ ticket: await signAgentHubTicket({ sub: "ben", exp: soon(), use: "browser" }, serverKey) }));
+    expect(await closed(left.line)).toBe(TICKET_OVER_CLOSE);
+    const kept = await open();
+    const heard = nextFrame(kept.pipe);
+    kept.line.send(JSON.stringify({ ticket: await browser() }));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    kept.line.send('{"id":1}');
+    // The ticket itself never reaches the computer.
+    expect(await heard).toBe('{"id":1}');
+  });
+});
+
+describe("a running app's own address", () => {
+  const page = "http://localhost:3000";
+  /** A computer whose app answers with what it was asked. */
+  const open = async (options = {}) => {
+    const made = await hub({ browserOrigins: [page], ...options });
+    const port = made.port;
+    return { ...made, port };
+  };
+  const frame = (id, kind, rest = "") => {
+    const head = Buffer.alloc(5);
+    head.writeUInt32BE(id);
+    head[4] = kind;
+    return Buffer.concat([head, Buffer.from(rest)]);
+  };
+  const ask = (method, port, address, headers, words) => new Promise((resolve, reject) => {
+    const url = new URL(address);
+    httpRequest({ method, host: "127.0.0.1", port, path: url.pathname + url.search, headers: { host: url.host, ...headers } }, (response) => {
+      let body = "";
+      response.on("data", (piece) => (body += piece));
+      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body }));
+    }).on("error", reject).end(words);
+  });
+  const get = (port, address, headers = {}) => ask("GET", port, address, headers);
+  const post = (port, address, words, headers = {}) => ask("POST", port, address, headers, words);
+
+  it("opens once with its key, answers only who opened it, and is gone with the page", async () => {
+    const { url, port, installed } = await open({ appsAt: "http://localhost:4999" });
+    const control = connect(`${url}/bridge?afar=1`, await signAgentHubTicket({ sub: "acct", device: "pc", exp: soon() }, bridgeKey));
+    await once(control, "open");
+    const asked = nextOpen(control, "app");
+    const line = connect(`${url}/browser?provider=app&computer=pc&project=p1&pass=word`, await signAgentHubTicket({ sub: "acct", exp: Date.now() + 1_500, use: "browser" }, serverKey), { Origin: page });
+    const told = nextFrame(line);
+    const { open: sid, project, pass } = await asked;
+    // The computer decides by the word it gave this device.
+    expect([project, pass]).toEqual(["p1", "word"]);
+    const pipe = connect(`${url}/pipe?sid=${sid}`);
+    await once(pipe, "open");
+    const heads = [];
+    pipe.on("message", (data, isBinary) => {
+      if (!isBinary) return;
+      const [id, kind] = [data.readUInt32BE(0), data[4]];
+      if (kind !== 1) return;
+      heads.push(JSON.parse(data.subarray(5).toString()));
+      pipe.send(frame(id, 1, JSON.stringify({ status: 200, headers: [["content-type", "text/html"], ["x-frame-options", "DENY"], ["content-security-policy", "frame-ancestors 'none'; img-src *"]] })));
+      pipe.send(frame(id, 2, "hello"));
+      pipe.send(frame(id, 3));
+    });
+    pipe.send(JSON.stringify({ is: "app", path: "/start?x=1" }));
+    const { address, key } = JSON.parse(await told);
+    expect(address).not.toContain(key);
+    const own = new URL(address).origin;
+    // The name alone is worth nothing.
+    expect((await get(port, `${own}/`)).status).toBe(403);
+    const tab = { "sec-fetch-dest": "document" };
+    expect((await get(port, `${own}/__spectra/open?key=wrong`, tab)).status).toBe(403);
+    // In a frame an address with the key opens nothing: a shared visual could lead its frame there. It asks the page around it.
+    for (const headers of [{ "sec-fetch-dest": "iframe" }, {}]) {
+      const framed = await get(port, `${address}?key=${key}`, headers);
+      expect(framed.headers["set-cookie"]).toBeUndefined();
+      expect(framed.body).toContain(`const spectra = ["${page}"]`);
+      expect(framed.body).not.toContain(key);
+    }
+    for (const [origin, given] of [["https://evil.example", key], [own, "wrong"]]) {
+      const no = await post(port, address, given, { origin });
+      expect(no.status).not.toBe(204);
+      expect(no.headers["set-cookie"]).toBeUndefined();
+    }
+    const entered = await post(port, address, key, { origin: own });
+    expect(entered.status).toBe(204);
+    const [cookie] = entered.headers["set-cookie"][0].split(";");
+    expect(entered.headers["set-cookie"][0]).toMatch(/HttpOnly.*Partitioned/);
+    // A key opens it once.
+    expect((await post(port, address, key, { origin: own })).status).toBe(403);
+    expect((await get(port, `${address}?key=${key}`, tab)).status).toBe(403);
+    // A tab of its own gets another, in its address.
+    const again = nextFrame(line);
+    line.send('{"again":true}');
+    const another = JSON.parse(await again).key;
+    expect((await get(port, `${address}?key=${another}`, tab)).status).toBe(302);
+    expect((await get(port, `${own}/__spectra/in`, { cookie })).headers.location).toBe("/start?x=1");
+    expect((await get(port, `${own}/__spectra/in`)).body).toContain("own-tab");
+    const seen = await get(port, `${own}/a?b=1`, { cookie: `mine=1; ${cookie}` });
+    expect(seen).toMatchObject({ status: 200, body: "hello" });
+    expect(seen.headers["x-frame-options"]).toBeUndefined();
+    expect(seen.headers["content-security-policy"]).toBe(`img-src *, frame-ancestors ${page}`);
+    expect(heads[0].path).toBe("/a?b=1");
+    // Our cookie stays with us; the app gets its own.
+    expect(heads[0].headers.find(([name]) => name.toLowerCase() === "cookie")).toEqual(["cookie", "mine=1"]);
+    // Another site's page can't act with the person's cookie.
+    expect((await get(port, `${own}/a`, { cookie, origin: "https://evil.example" })).status).toBe(403);
+    expect((await get(port, `http://${"a".repeat(40)}.localhost:4999/`, { cookie })).status).toBe(404);
+    line.close();
+    await closed(pipe);
+    expect((await get(port, `${own}/a`, { cookie })).status).toBe(404);
+    expect(installed.bridgeConnected("acct")).toBe(true);
+  });
+
+  it("never gives one on Spectra's own site, or without a certificate", async () => {
+    for (const [at, spectra] of [["https://apps.spectra.example", "https://spectra.example"], ["http://apps.example", "https://spectra.example"], ["nonsense", page]])
+      expect(createAppHosts(createServer(), { at, spectra: [spectra] }), at).toBeNull();
+    expect(createAppHosts(createServer(), { at: "https://other.example", spectra: ["https://spectra.test"] })).not.toBeNull();
   });
 });

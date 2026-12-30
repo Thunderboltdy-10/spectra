@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { convexPublicMutation } from "@/lib/convex-server";
+import { landingKey } from "../../../../shared/landing-key";
 import { EMAIL_INK, EMAIL_SANS, emailPage, escapeHtml } from "@/lib/email-layout";
 
 /*
@@ -116,7 +117,7 @@ export async function POST(request: NextRequest) {
   }
   try {
     const kept = await convexPublicMutation<Record<string, unknown>, { status: "sent" | "already" }>("landingRequests:submit", {
-      key,
+      key: await landingKey(key),
       email: safeEmail,
       name: safeName,
       school: safeSchool,
@@ -166,7 +167,7 @@ ${safeMessage}` : safeMessage,
       }),
     });
 
-    if (!response.ok) console.error("[contact] Resend error:", await response.text());
+    if (!response.ok) console.error("[contact] Resend refused the message:", response.status); // Its words can repeat the address.
   } catch (error) {
     console.error("[contact] Send error:", error);
   }

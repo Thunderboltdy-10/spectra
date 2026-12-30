@@ -1,10 +1,10 @@
-import { embedShowProperties, parseEmbedShow, type EmbedShowArgs } from "./embed-show";
+import { embedShowProperties, embedSizeProperties, parseEmbedShow, parseEmbedSize, type EmbedShowArgs, type EmbedSizeArgs } from "./embed-show";
 import { BENCH_LIMITS } from "../../../agents/foundry/bench";
 import { formatAgentBench } from "../agent-bench";
 import { approveCompiledSkills } from "../agent-compilation";
 import { formatAgentReleases } from "../agent-releases";
 import { formatEmbeds } from "../embeds";
-import { formatIncomingInvitations, formatSharing } from "../sharing";
+import { formatIncomingInvitations, formatSharing, SHARED_KINDS, type SharedKind } from "../sharing";
 import { formatVersions } from "../versions";
 import { ToolInputError, type AnyHarnessTool, type HarnessTool } from "../types";
 import { commandTool } from "./app";
@@ -72,23 +72,23 @@ function readEmbedsTool(session: HarnessSession): HarnessTool<EmbedsArgs> {
   };
 }
 
-type SharingArgs = { resourceType: "workspace" | "artifact" | "agent"; resourceId: string };
+type SharingArgs = { resourceType: SharedKind; resourceId: string };
 
 function readSharingTool(session: HarnessSession): HarnessTool<SharingArgs> {
   return {
     name: "read_sharing",
     description:
-      "Read who can open an artifact, space or agent: people invited (pending or accepted, with the invitation and grant ids share takes), members of shared spaces it sits in and any exception, and its public links by id. Use it before share. A public link's address is never shown to you.",
+      "Read who can open an artifact, space, agent, folder or work: people invited (pending or accepted, with the invitation and grant ids share takes), members of shared spaces it sits in and any exception, and its public links by id. Use it before share. A public link's address is never shown to you.",
     parameters: {
       type: "object",
-      properties: { resourceType: { type: "string", enum: ["space", "artifact", "agent"] }, resourceId: { type: "string" } },
+      properties: { resourceType: { type: "string", enum: ["space", "artifact", "agent", "folder", "work"] }, resourceId: { type: "string" } },
       required: ["resourceType", "resourceId"],
       additionalProperties: false,
     },
     effect: "read",
     label: (args) => `Checking who can open ${titled(session, args.resourceId, "your artifact")}`,
     parse: (raw) => ({
-      resourceType: oneOf(raw, "resourceType", ["workspace", "artifact", "agent"] as const),
+      resourceType: oneOf(raw, "resourceType", SHARED_KINDS),
       resourceId: requireString(raw, "resourceId", 200),
     }),
     execute: async (args, ctx) => {
@@ -108,7 +108,7 @@ function readShareInvitationsTool(session: HarnessSession): HarnessTool<Record<s
   return {
     name: "read_share_invitations",
     description:
-      "Read the invitations other people sent the user (to an artifact, space or agent) that wait for an answer, with the invitation ids respond_to_share takes.",
+      "Read the invitations other people sent the user (to an artifact, space, agent, folder or work) that wait for an answer, with the invitation ids respond_to_share takes.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
     effect: "read",
     label: () => "Checking your invitations",
@@ -281,7 +281,7 @@ const RELEASE_LABELS: Record<ReleaseArgs["action"], [string, string]> = {
 type PublishArgs = { artifactId: string; action: "publish" | "unpublish" };
 
 const EMBED_ACTIONS = ["resize", "show", "follow_live", "pin", "recheck", "remove"] as const;
-type EmbedArgs = { artifactId: string; embedId: string; action: (typeof EMBED_ACTIONS)[number]; mode?: "compact" | "expanded"; versionId?: string } & EmbedShowArgs;
+type EmbedArgs = { artifactId: string; embedId: string; action: (typeof EMBED_ACTIONS)[number]; mode?: "compact" | "expanded"; versionId?: string } & EmbedShowArgs & EmbedSizeArgs;
 const EMBED_LABELS: Record<EmbedArgs["action"], [string, string]> = {
   resize: ["Resizing an embed", "Resized an embed"],
   show: ["Choosing what an embed shows", "Chose what an embed shows"],
@@ -339,7 +339,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "respond_to_share",
       description:
-        "Answer an invitation someone sent the user (invitationId from read_share_invitations): accept adds the shared artifact, space or agent to the user's Library at the invited level; decline turns it down. Only when the user asks; the user approves it unless they allowed sharing changes.",
+        "Answer an invitation someone sent the user (invitationId from read_share_invitations): accept adds the shared artifact, space, agent, folder or work to the user's Library at the invited level; decline turns it down. Only when the user asks; the user approves it unless they allowed sharing changes.",
       parameters: {
         type: "object",
         properties: { invitationId: { type: "string" }, response: { type: "string", enum: ["accept", "decline"] } },
@@ -535,7 +535,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "manage_embed",
       description:
-        "Change a live embed inside an artifact (embedId from read_embeds): resize {mode: compact|expanded}; show {show: one|all} or {sections} chooses which of the artifact's parts it shows; follow_live makes it show the source as it is now; pin {versionId} keeps it on one saved version of the source (ids from read_versions on the source artifact); recheck tries again to show a pinned embed whose source was deleted; remove takes it out of the artifact (the source artifact is untouched). To move an embed, move its block with edit_artifact. To add one, use insert_reference.",
+        "Change a live embed inside an artifact (embedId from read_embeds): resize {width, height?} in a document, a question, a card or a task (on a slide or board, change its box with edit_artifact), or {mode: compact|expanded} for how much of a long one shows; show {show: one|all}, {sections}, {graph} or {cells} chooses which of the artifact's parts it shows; follow_live makes it show the source as it is now; pin {versionId} keeps it on one saved version of the source (ids from read_versions on the source artifact); recheck tries again to show a pinned embed whose source was deleted; remove takes it out of the artifact (the source artifact is untouched). To move an embed, move its block (in a question, a card or a task, its [[embed:id]] mark) with edit_artifact. To add one, use insert_reference.",
       parameters: {
         type: "object",
         properties: {
@@ -544,6 +544,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
           action: { type: "string", enum: [...EMBED_ACTIONS] },
           mode: { type: "string", enum: ["compact", "expanded"] },
           versionId: { type: "string" },
+          ...embedSizeProperties,
           ...embedShowProperties,
         },
         required: ["artifactId", "embedId", "action"],
@@ -557,8 +558,10 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
         const action = oneOf(raw, "action", EMBED_ACTIONS);
         const parsed: EmbedArgs = { artifactId: requireString(raw, "artifactId", 200), embedId: requireString(raw, "embedId", 200), action };
         if (action === "resize") {
-          if (raw.mode === undefined) throw new ToolInputError("resize needs mode: compact or expanded.");
-          parsed.mode = oneOf(raw, "mode", ["compact", "expanded"] as const);
+          const size = parseEmbedSize(raw);
+          if (raw.mode === undefined && !Object.keys(size).length) throw new ToolInputError("resize needs width (and height), or mode: compact or expanded.");
+          if (raw.mode !== undefined) parsed.mode = oneOf(raw, "mode", ["compact", "expanded"] as const);
+          Object.assign(parsed, size);
         }
         if (action === "pin") {
           const versionId = optionalString(raw, "versionId", 200);
@@ -567,7 +570,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
         }
         if (action === "show") {
           const shown = parseEmbedShow(raw);
-          if (!shown.show && !shown.sections) throw new ToolInputError("show needs show (one or all) or sections.");
+          if (!Object.keys(shown).length) throw new ToolInputError("show needs show (one or all), sections, graph or cells.");
           Object.assign(parsed, shown);
         }
         return parsed;

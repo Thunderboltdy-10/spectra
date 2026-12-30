@@ -21,6 +21,7 @@ import { AppChoreographyMount } from "../collaboration/app-choreography-host";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("../settings/preference-store", async (original) => ({ ...(await original<typeof import("../settings/preference-store")>()), useSpectraPreferences: () => ({ preferences: { ai: {} } }) }));
 const reveal = vi.hoisted(() => ({ post: vi.fn(), success: vi.fn() }));
 vi.mock("../data/api", async (original) => ({ ...(await original<typeof import("../data/api")>()), postSpectra: reveal.post }));
 vi.mock("@/components/ui/toast", async (original) => {
@@ -177,14 +178,14 @@ describe("AI UI events", () => {
     __resetAppChoreographyHost();
   });
 
-  it("does not choreograph an internal authority notice", async () => {
+  it("does not choreograph an event it has no place for", async () => {
     const { getAppChoreographyCoordinator, __resetAppChoreographyHost } =
       await import("../collaboration/app-choreography-host");
     __resetAppChoreographyHost();
     setFollowingAi(true);
     handleSpectraAiUiEvent({
-      key: "authority_notice",
-      runId: "run-authority",
+      key: "unknown_notice",
+      runId: "run-unknown",
       payload: { note: "Approval is required." },
     });
     expect(getAppChoreographyCoordinator().snapshot()).toEqual([]);

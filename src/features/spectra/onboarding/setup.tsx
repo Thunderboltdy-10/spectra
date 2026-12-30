@@ -17,39 +17,41 @@ import { useDeviceState, type WorkStorage } from "../bridge/device-works";
 import { humanizePublicFailure } from "../bridge/humanize";
 import { pageOf } from "../components/page-sides";
 import { useSchoolOnboardingStatus } from "../data/shared-queries";
-import { devicePairing } from "../devices/pairing";
-import { PairingPanel } from "../devices/pairing-panel";
 import { spectraBus } from "../events";
 import { clearHighlight, highlight } from "../highlight/highlight";
 import { holdNavigation } from "../hooks/navigation-hold";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { somethingNew } from "../proposals/look-ahead";
+import { useModels } from "../ai/use-models";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { usePhone } from "../shell/phone";
 import { gainsOf, reach } from "./first-run";
 import { useFirstRunStatus } from "./first-run-mount";
 import { tourAdd } from "./add-tour";
 import { practiceRead, startPractice } from "./practice-world";
-import { AnswerGroup, BriefTime, DesktopApp, NewWorkspaces, Options, YourAccounts, YourClasses } from "./setup-answers";
-import { DesktopFolders, DesktopHello, DesktopPlans, DesktopReady } from "./desktop-setup";
+import { AnswerGroup, BriefTime, DesktopApp, NewWorkspaces, Options, YesOrNot, YourAccounts, YourClasses, YourPermissions } from "./setup-answers";
+import { DesktopFolders, DesktopHello, DesktopPlans, DesktopReady, YourModels } from "./desktop-setup";
 import { SetupFinish, useSetupGathering } from "./setup-finish";
-import { OtherAi, forgetTold } from "./setup-memory";
+import { OtherAi } from "./setup-memory";
 import { WorkPicture, WorkspacePicture } from "./setup-picture";
 import { SETUP_OPENS, setSetupScene, setupScene } from "./setup-scene";
-import { BRIEF_TIMES, DESKTOP_COMING, DESKTOP_ON, NO_BRIEF, PICTURE, SETUP_PLACES, namesOf, resumeStep, setupOptions, setupReplies, setupSays, setupSteps, type SetupAnswer, type SetupAnswers, type SetupContext, type SetupFlow, type SetupStepId } from "./setup-script";
-import { SetupStage } from "./setup-stage";
+import { BRIEF_TIMES, DESKTOP_COMING, DESKTOP_ON, NO_BRIEF, PICTURE, SETUP_PLACES, modelsKept, namesOf, resumeStep, setupOptions, setupReplies, setupSays, setupSteps, type SetupAnswer, type SetupAnswers, type SetupContext, type SetupFlow, type SetupStepId } from "./setup-script";
+import { HelloStage, IslandStage } from "./setup-stage";
 import { finishDesktopSetup, finishSetupHere, keepSetupProgress, readSetupProgress } from "./setup-state";
 import { SaidByYou, SpokenReply, ThreadScroll, useReadOut } from "./setup-thread";
+import { forgetTold } from "./setup-told";
+import { isProfile, readPermissions, storeProfile } from "../../../../shared/permissions";
 import { sendLater, withinReach } from "./setup-unsent";
 
 /*
  * Setup (08). Spectra says hello over the whole window, on its own background,
- * and brings the island out (setup-stage.tsx); then it goes to each place it
- * talks about, beside the real page, lights what it means and asks one thing;
- * then it has the window once more while everything comes in
+ * (setup-stage.tsx); then it goes to each place it talks about, beside the
+ * real page, lights what it means and asks one thing. Once there are works,
+ * the island has the window to itself, since a work's chat is what is in it.
+ * At the end it has the window once more while everything comes in
  * (setup-finish.tsx), and gives way to Home. Every answer changes something
  * real. While it runs the app goes only where Setup goes, and what is on the
- * page can be used. It carries on where it was after a reload, and nothing
+ * page can be used. It goes on where it was after a reload, and nothing
  * that fails can hold it up.
  */
 
@@ -61,7 +63,7 @@ const READ_MS = 1_100;
 const LOOK_MS = 2_000;
 /** New workspaces are seen arriving in the Library before Setup goes on, unless they take longer than this. */
 const LAND_MS = 9_000;
-const coversShown = () => document.querySelectorAll('[aria-labelledby="shelf-workspaces"] .space-cover').length;
+const coversShown = () => document.querySelectorAll('[aria-labelledby="shelf-workspaces"] .workspace-cover').length;
 async function workspacesLand() {
   const until = Date.now() + LAND_MS;
   let shown = coversShown();
@@ -77,6 +79,10 @@ async function workspacesLand() {
 }
 /** A page that hasn't opened by then doesn't keep the thread waiting. */
 const ARRIVE_MS = 3_500;
+/** Not on its page after this long: it goes there again. */
+const ARRIVE_AGAIN_MS = 6_000;
+/** Home that hasn't opened by then doesn't keep anyone in Setup. */
+const HOME_MS = 5_000;
 /** Workspaces take the inks in turn, so no two look alike. */
 const INKS = ["blue", "green", "orange", "violet", "red", "yellow"] as const;
 
@@ -104,10 +110,12 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
   const { user } = useUser();
   const { signOut } = useClerk();
   const { preferences, update, saveError } = useSpectraPreferences();
+  const models = useModels();
   const choose = useMutation(api.deviceWorks.choose);
   const offer = useMutation(api.proposals.offer);
   const accept = useMutation(api.proposals.answer);
   const { storeId } = useDeviceState();
+  const permissions = readPermissions(preferences.ai).profile;
   const gained = useFirstRunStatus();
   const bridge = useBridgeAvailability();
 
@@ -142,6 +150,8 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
   const index = Math.max(0, steps.indexOf(step));
   const place = SETUP_PLACES[step];
   const beside = place !== null;
+  /** The island is there once it has been shown, and from the start for whoever knows it. */
+  const islandOut = !steps.includes("talk") || index > steps.indexOf("talk");
   // Reads everything there is as soon as it is here, long before the end is reached.
   const gathering = useSetupGathering(answers, flow === "account" && steps.indexOf("ai") >= 0 && index > steps.indexOf("ai"), step === "finish");
 
@@ -151,10 +161,11 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
     if (!setupScene().on) setSetupScene(SETUP_OPENS);
     setSetupScene(
       place
-        ? { stage: false, page: true, island: true, wake: null, held: false, morning: step === "brief" ? morning : null, library: place.path !== "/library" ? null : step === "work" || step === "ai" ? "works" : "top", rehearsal: step === "add" }
-        : { stage: true, page: false, morning: null, library: null, rehearsal: false },
+        ? { stage: false, page: true, island: islandOut, wake: null, held: false, morning: step === "brief" ? morning : null, library: place.path !== "/library" ? null : step === "work" ? "works" : "top", rehearsal: step === "add" }
+        // One prism on a stage. The one that shows the island brings it out itself, and the last brings it back with Home.
+        : { stage: true, page: false, island: false, wake: null, held: false, morning: null, library: null, rehearsal: false },
     );
-  }, [morning, place, step]);
+  }, [islandOut, morning, place, step]);
   useEffect(() => () => setSetupScene(null), []);
   // What is sent while Setup has the app is practice: no real thread can begin and lead away.
   useEffect(() => startPractice(), []);
@@ -180,18 +191,30 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
     [place, step],
   );
   // Each step goes to its place once; after that, the browser's Back is the only way to stray, and it is brought back.
-  const went = useRef<string | null>(null);
+  const reached = useRef<string | null>(null);
   const here = !place || pageOf(pathname) === pageOf(place.path);
   useEffect(() => {
     if (!place) return;
+    if (pathname === place.path) reached.current = step;
+    const there = () => reached.current === step && here;
     const go = () => {
-      if (went.current === step && here) return;
-      if (pathname !== place.path && router.push(place.path) === false) return;
-      went.current = step;
+      if (!there()) router.push(place.path);
     };
     go();
+    if (there()) return;
+    // The page being left can write its own address in the same moment, which drops the way here. Asked again until it
+    // is there, each time after a longer wait, so a slow connection gets to finish.
+    let wait = ARRIVE_AGAIN_MS;
+    let timer = window.setTimeout(function again() {
+      go();
+      wait *= 2;
+      timer = window.setTimeout(again, wait);
+    }, wait);
     window.addEventListener("online", go);
-    return () => window.removeEventListener("online", go);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", go);
+    };
   }, [here, pathname, place, router, step]);
 
   // It starts to speak once the page is there, or after a moment when it can't open.
@@ -271,14 +294,24 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
           if (value === "later") return answer;
           const storage = value as WorkStorage;
           await sendLater({ storage, ...(storeId ? { storeId } : {}) }, () => choose({ storage, ...(storeId ? { storeId } : {}) }));
-          update("integrations", { desktopSetup: "done" });
+          // The desktop part has a question after this one: it is done when it is left.
+          if (flow === "account") update("integrations", { desktopSetup: "done" });
+          return answer;
+        }
+        case "permissions":
+          // The one that holds already is only confirmed: single choices made in Settings stay.
+          if (isProfile(value) && value !== permissions) update("ai", storeProfile(value));
+          return answer;
+        case "model": {
+          const chosen = modelsKept(value);
+          if (chosen) models.setDefaults(chosen);
           return answer;
         }
         default:
           return answer;
       }
     },
-    [accept, choose, hasSchool, offer, storeId, update],
+    [accept, choose, flow, hasSchool, models, offer, permissions, storeId, update],
   );
 
   const settle = (answer: SetupAnswer) => {
@@ -314,7 +347,7 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
   };
 
   /** Something that keeps failing never keeps anyone here: the answer stands, and the setting is where it was. */
-  const carryOn = () => {
+  const goOn = () => {
     if (!problem) return;
     setProblem(null);
     settle(step === "library" ? { value: "", label: problem.answer.label } : problem.answer);
@@ -347,6 +380,25 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
     // Folders and calendars go on coming in: they are looked through once they have.
     if (answers.accounts?.value) window.setTimeout(() => somethingNew("connection"), 0);
   };
+
+  // The app comes out from under the last stage once Home is there, not over the page Setup was on before.
+  const [leaving, setLeaving] = useState(false);
+  const atHome = pageOf(pathname) === "home";
+  const [homeSlow, setHomeSlow] = useState(false);
+  const latestLeave = useRef(leave);
+  latestLeave.current = leave;
+  useEffect(() => {
+    if (!leaving) return;
+    if (!atHome) router.push("/home");
+    const timer = window.setTimeout(() => setHomeSlow(true), HOME_MS);
+    return () => window.clearTimeout(timer);
+  }, [atHome, leaving, router]);
+  useEffect(() => {
+    if (!leaving || !(atHome || homeSlow)) return;
+    setSetupScene({ page: true, island: true });
+    const timer = window.setTimeout(() => latestLeave.current(), 700);
+    return () => window.clearTimeout(timer);
+  }, [atHome, homeSlow, leaving]);
 
   const said = () => {
     if (stage === "saying") {
@@ -388,8 +440,6 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
 
   const [room, setRoom] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setRoom(document.querySelector<HTMLElement>("[data-shell-sheet]")), []);
-  const pairing = devicePairing();
-  const joining = useSyncExternalStore(pairing.subscribe, pairing.get, pairing.get);
   const options = setupOptions(step);
   const busy = stage === "answering" ? (given?.value ?? "") : null;
   const asking = stage === "asking" || stage === "answering";
@@ -418,23 +468,16 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
             <span className="setup-head-line" role="progressbar" aria-label="Setup" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={index + 1} style={{ "--done": (index + 1) / steps.length } as CSSProperties} />
             <FeedbackButton collapsed />
           </header>
-          {step === "hello" || step === "island" ? (
-            <SetupStage
-              step={step}
-              name={context.name}
-              account={user?.primaryEmailAddress?.emailAddress ?? null}
-              phone={phone}
-              again={step === "island"}
-              onSignOut={() => void signOut({ redirectUrl: "/sign-in" })}
-              onGo={() => onward({ value: "ok", label: "Let's go" })}
-              onIsland={onward}
-            />
+          {step === "hello" ? (
+            <HelloStage name={context.name} account={user?.primaryEmailAddress?.emailAddress ?? null} onSignOut={() => void signOut({ redirectUrl: "/sign-in" })} onGo={() => onward({ value: "ok", label: "Let's go" })} />
+          ) : step === "talk" ? (
+            <IslandStage phone={phone} onIsland={onward} />
           ) : step === "computer" ? (
             <DesktopHello computer={context.computer} onGo={() => onward({ value: "ok", label: "Let's go" })} />
           ) : step === "ready" ? (
-            <DesktopReady onHome={() => router.push("/home")} onDone={leave} />
+            <DesktopReady folders={Boolean(answers.folders?.value)} onHome={() => setLeaving(true)} />
           ) : step === "finish" ? (
-            <SetupFinish gathering={gathering} answers={answers} name={context.name} onHome={() => router.push("/home")} onDone={leave} />
+            <SetupFinish gathering={gathering} answers={answers} name={context.name} onHome={() => setLeaving(true)} />
           ) : (
             <ThreadScroll>
               {steps.slice(0, index + 1).map((id) => {
@@ -468,10 +511,10 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
                     hasSchool ? (
                       <YourClasses
                         phase={phase}
-                        onChosen={(choice, make) => {
+                        onChosen={(choice, make, names) => {
                           if (choice) update("integrations", choice);
                           const count = choice?.classShelfRecordIds.length ?? 0;
-                          void answer({ value: count ? "classes" : "", label: count === 1 ? "One class" : count ? `${count} classes` : "None for now", make });
+                          void answer({ value: count ? "classes" : "", label: count === 1 ? "One class" : count ? `${count} classes` : "None for now", make, names });
                         }}
                       />
                     ) : (
@@ -479,10 +522,14 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
                     )
                   ) : step === "ai" ? (
                     <OtherAi onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "permissions" ? (
+                    <YourPermissions now={permissions} busy={busy !== null} onAnswer={(picked) => void answer(picked)} />
                   ) : step === "folders" ? (
                     <DesktopFolders onAnswer={(picked) => void answer(picked)} />
                   ) : step === "plans" ? (
                     <DesktopPlans onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "model" ? (
+                    <YourModels plans={answers.plans?.value ?? ""} busy={busy} onAnswer={(picked) => void answer(picked)} />
                   ) : step === "accounts" ? (
                     <YourAccounts onAnswer={(picked) => void answer(picked)} />
                   ) : step === "desktop" ? (
@@ -491,20 +538,11 @@ function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform:
                   {problem ? (
                     <div className="setup-problem" role="alert">
                       <p>{problem.text}</p>
-                      <span>
-                        <Button variant="secondary" size="sm" onClick={() => void answer(problem.answer)}>
-                          Try again
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={carryOn}>
-                          Carry on
-                        </Button>
-                      </span>
+                      <YesOrNot yes="Try again" no="Continue" onYes={() => void answer(problem.answer)} onNo={goOn} />
                     </div>
                   ) : null}
                 </AnswerGroup>
               ) : null}
-              {/* Started on another step: what it asks to confirm is shown wherever they are. */}
-              {joining.phase === "confirming" && step !== "desktop" && step !== "storage" ? <PairingPanel state={joining} onCancel={() => pairing.cancel()} onRetry={() => undefined} /> : null}
               {problems}
             </ThreadScroll>
           )}

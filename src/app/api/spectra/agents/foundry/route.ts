@@ -16,6 +16,7 @@
  * shares.
  */
 
+import { errorWords } from "@/lib/route-handler";
 import { withStagedBody } from "@/lib/staged-body";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
@@ -55,7 +56,7 @@ export const maxDuration = 300;
 
 function errorResponse(error: unknown) {
   const message =
-    error instanceof Error ? error.message : "The request could not complete.";
+    errorWords(error, "The request could not complete.");
   const status = /not signed|AUTH_/i.test(message)
     ? 401
     : /permission|forbidden|not allowed/i.test(message)

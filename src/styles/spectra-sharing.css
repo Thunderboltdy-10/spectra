@@ -1217,172 +1217,124 @@ button.roster-row:hover {
 
 /* ---------------------------------------------------------------- export */
 
-.export-body {
-  display: grid;
+/* A file the AI made, in its reply. */
+.exported-file {
+  display: flex;
+  max-width: 520px;
+  align-items: center;
   gap: 14px;
-  padding: 18px 24px 20px;
-}
-.export-choices {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-.export-card {
-  display: grid;
-  justify-items: start;
-  gap: 2px;
-  padding: 14px 14px 12px;
+  margin: 8px 0 20px;
+  padding: 12px 14px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   background: var(--bg-primary);
-  text-align: left;
-  transition:
-    border-color var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-standard);
 }
-.export-card:hover {
-  border-color: var(--border-default);
+.exported-file > svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
 }
-.export-card:active {
-  transform: scale(0.985);
+.exported-file-words {
+  min-width: 0;
+  flex: 1;
 }
-.export-card[data-active] {
-  border-color: color-mix(in oklab, var(--brand-primary) 55%, transparent);
-  background: color-mix(in oklab, var(--brand-primary) 7%, var(--bg-primary));
-}
-.export-card-label {
-  margin-top: 10px;
+.exported-file-name {
   color: var(--text-primary);
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
-.export-card-detail {
+.exported-file-facts {
   color: var(--text-secondary);
   font-size: var(--text-caption);
 }
-/* The paper it becomes: one sheet per format, fanned out when there are several. */
-.export-paper {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 70px;
-}
-.export-sheet {
-  --sheet-ink: var(--type-document);
-  position: absolute;
-  top: 4px;
-  left: calc(6px + var(--sheet-index) * 44px);
-  display: flex;
-  width: 52px;
-  height: 62px;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 8px 6px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text-primary) 8%, transparent);
-  transform: rotate(calc((var(--sheet-index) - 1) * 4deg));
-  transition: transform var(--motion-base) var(--motion-spring, var(--ease-out-expo));
-}
-.export-sheet[data-tag="pdf"] { --sheet-ink: var(--type-quiz); }
-.export-sheet[data-tag="pptx"] { --sheet-ink: var(--type-slides); }
-.export-sheet[data-tag="xlsx"] { --sheet-ink: var(--type-sheets); }
-.export-card[data-active] .export-sheet {
-  transform: translateY(-3px) rotate(calc((var(--sheet-index) - 1) * 7deg));
-}
-.export-card:not([data-active]) .export-sheet:only-child,
-.export-card:not([data-active]) .export-sheet {
-  filter: saturate(0.55);
-}
-.export-sheet-lines {
-  height: 18px;
-  background: repeating-linear-gradient(
-    to bottom,
-    color-mix(in oklab, var(--text-primary) 14%, transparent) 0 2px,
-    transparent 2px 6px
-  );
-}
-.export-sheet-tag {
-  align-self: flex-start;
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: var(--sheet-ink);
-  color: white;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
 .export-packing {
-  display: inline-flex;
+  margin: 6px 24px 8px;
   justify-self: start;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-secondary);
 }
-.export-pack {
-  display: inline-flex;
-  height: 30px;
+.export-list {
+  max-height: min(60dvh, 560px);
+  overflow-y: auto;
+  padding: 4px 12px 14px;
+  overscroll-behavior: contain;
+}
+.export-row {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
+  overflow: hidden;
+  border-radius: var(--radius-control);
+}
+.export-row > button:first-child {
+  display: flex;
+  min-width: 0;
+  min-height: 48px;
+  flex: 1;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 12px;
+  border-radius: inherit;
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.export-row > button:first-child:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.export-row:not([data-running]) > button:disabled {
+  opacity: 0.45;
+}
+.export-row svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.export-row-words {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.export-row-label {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-row-detail {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.export-row-connect,
+.export-row-stop {
+  flex-shrink: 0;
   color: var(--text-secondary);
   font-size: var(--text-caption);
   font-weight: 500;
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
 }
-.export-pack svg {
-  width: 14px;
-  height: 14px;
-}
-.export-pack[data-active] {
-  background: var(--bg-current);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text-primary) 10%, transparent);
+.export-row-stop {
+  position: relative;
+  min-height: 36px;
+  margin-right: 6px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
   color: var(--text-primary);
 }
-.export-pack:disabled {
-  opacity: 0.45;
+.export-row-stop:hover {
+  background: var(--bg-hover);
 }
-.export-note {
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-}
-/* The button fills as the works are written. */
-.export-go {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-}
-.export-go::before {
+/* The row fills as the works are written. */
+.export-row[data-running]::before {
   position: absolute;
-  z-index: -1;
   inset: 0;
-  border-radius: inherit;
-  background: color-mix(in oklab, var(--brand-primary) 14%, transparent);
+  background: color-mix(in oklab, var(--brand-primary) 10%, transparent);
   content: "";
   transform: scaleX(var(--export-fill, 0));
   transform-origin: left;
   transition: transform var(--motion-base) var(--ease-standard);
 }
-.export-go[data-finished] {
-  animation: export-done var(--motion-base) var(--motion-spring, var(--ease-out-expo));
-}
-@keyframes export-done {
-  40% { transform: scale(1.05); }
-}
 
 @media (prefers-reduced-motion: reduce) {
-  .export-sheet,
-  .export-go::before {
+  .export-row[data-running]::before {
     transition: none;
-  }
-  .export-go[data-finished] {
-    animation: none;
   }
   .shared-slips > li,
   .shared-slip,

@@ -7,6 +7,7 @@ import {
   query as generatedQuery,
 } from "./_generated/server";
 import { toWordedConvexError } from "../shared/convex-error.mjs";
+import { refuseLookingOnly } from "../shared/looking-only";
 import { withReadOnce } from "./readOnce";
 import { withUsageLine } from "./usageLog";
 
@@ -22,6 +23,10 @@ import { withUsageLine } from "./usageLog";
  * its words through an action's `ctx.runQuery`/`runMutation`/`runAction`.
  *
  * Each call also writes one usage line naming who it was for (usageLog.ts).
+ *
+ * A page that may only look (shared/looking-only.ts) gets no further than here with a
+ * mutation or an action. An action that only reads is made with
+ * `readingAction`, which lets it through.
  */
 
 type Handler = (ctx: unknown, ...args: unknown[]) => unknown;
@@ -47,6 +52,11 @@ function worded<Builder>(builder: Builder, wrap: (handler: Handler) => Handler =
     )) as Builder;
 }
 
+const changing = (handler: Handler): Handler => async (ctx, ...args) => {
+  await refuseLookingOnly(ctx);
+  return handler(ctx, ...args);
+};
+
 /** Functions with a database read each document once (see readOnce.ts). */
 const readingOnce = (visibility: "public" | "internal") => (handler: Handler): Handler =>
   withUsageLine(wordedHandler((ctx, ...args) => handler(withReadOnce(ctx as { db: unknown }), ...args)), visibility);
@@ -55,7 +65,8 @@ const acting = (visibility: "public" | "internal") => (handler: Handler): Handle
 
 export const query = worded(generatedQuery, readingOnce("public"));
 export const internalQuery = worded(generatedInternalQuery, readingOnce("internal"));
-export const mutation = worded(generatedMutation, readingOnce("public"));
+export const mutation = worded(generatedMutation, (handler) => readingOnce("public")(changing(handler)));
 export const internalMutation = worded(generatedInternalMutation, readingOnce("internal"));
-export const action = worded(generatedAction, acting("public"));
+export const action = worded(generatedAction, (handler) => acting("public")(changing(handler)));
+export const readingAction = worded(generatedAction, acting("public"));
 export const internalAction = worded(generatedInternalAction, acting("internal"));

@@ -12,9 +12,20 @@ use serde::de::DeserializeOwned;
 use super::backup::HeldFiles;
 use super::model::{Backup, Item, Project, Status, Thread};
 
+/// Something the person said not to ask about again.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Rule {
+    pub key: String,
+    pub label: String,
+    pub at: i64,
+}
+
 pub struct Store {
     db: Connection,
 }
+
+/// How long a run may go on with what it was given: longer than a plan's week, which it may wait for.
+const GO_AHEAD_MS: i64 = 14 * 24 * 60 * 60 * 1_000;
 
 const THREAD: &str = "id, project_id, agent, title, model, effort, mode, place, branch, status, created_at, updated_at, folder, native, base";
 
@@ -96,6 +107,28 @@ impl Store {
              CREATE TABLE IF NOT EXISTS terminals_allowed (
                project_id TEXT PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE
              );
+             CREATE TABLE IF NOT EXISTS apps_allowed (
+               project_id TEXT PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE
+             );
+             CREATE TABLE IF NOT EXISTS devices (
+               owner TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL,
+               PRIMARY KEY (owner, device)
+             );
+             CREATE TABLE IF NOT EXISTS go_aheads (
+               owner TEXT NOT NULL, id TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL,
+               PRIMARY KEY (owner, id)
+             );
+             CREATE TABLE IF NOT EXISTS rules (
+               project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+               key TEXT NOT NULL, label TEXT NOT NULL, at INTEGER NOT NULL,
+               PRIMARY KEY (project_id, key)
+             );
+             CREATE TABLE IF NOT EXISTS never_asks (
+               project_id TEXT PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE
+             );
+             CREATE TABLE IF NOT EXISTS full_access (
+               owner TEXT PRIMARY KEY
+             );
              CREATE TABLE IF NOT EXISTS items (
                ord INTEGER PRIMARY KEY AUTOINCREMENT,
                thread_id TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
@@ -175,6 +208,93 @@ impl Store {
 
     pub fn terminals_allowed(&self, project_id: &str) -> anyhow::Result<bool> {
         Ok(self.db.prepare_cached("SELECT 1 FROM terminals_allowed WHERE project_id = ?1")?.exists([project_id])?)
+    }
+
+    /// The person agreed, on this computer, to this project's own commands starting its app.
+    pub fn allow_app(&self, project_id: &str) -> anyhow::Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO apps_allowed (project_id) VALUES (?1)", [project_id])?;
+        Ok(())
+    }
+
+    pub fn app_allowed(&self, project_id: &str) -> anyhow::Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM apps_allowed WHERE project_id = ?1")?.exists([project_id])?)
+    }
+
+    /// The person let this device in, in this computer's own window (`afar.rs`).
+    pub fn trust_device(&self, owner: &str, device: &str, name: &str, now: i64) -> anyhow::Result<()> {
+        self.db.execute(
+            "INSERT INTO devices (owner, device, name, at, seen) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT (owner, device) DO UPDATE SET name = ?3, at = ?4, seen = ?4",
+            params![owner, device, name, now],
+        )?;
+        Ok(())
+    }
+
+    /// Whether it was let in and came back within `unused` since. Coming is noted, at most once an hour.
+    pub fn device_trusted(&self, owner: &str, device: &str, now: i64, unused: i64) -> anyhow::Result<bool> {
+        self.db.execute("DELETE FROM devices WHERE owner = ?1 AND seen < ?2", params![owner, now - unused])?;
+        self.db.execute("UPDATE devices SET seen = ?3 WHERE owner = ?1 AND device = ?2 AND seen < ?3 - 3600000", params![owner, device, now])?;
+        Ok(self.db.prepare_cached("SELECT 1 FROM devices WHERE owner = ?1 AND device = ?2")?.exists([owner, device])?)
+    }
+
+    pub fn devices(&self, owner: &str) -> anyhow::Result<Vec<super::afar::Device>> {
+        let mut asked = self.db.prepare_cached("SELECT device, name, at, seen FROM devices WHERE owner = ?1 ORDER BY seen DESC, device")?;
+        Ok(asked.query_map([owner], |row| Ok(super::afar::Device { id: row.get(0)?, name: row.get(1)?, at: row.get(2)?, seen: row.get(3)? }))?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn forget_device(&self, owner: &str, device: &str) -> anyhow::Result<()> {
+        self.db.execute("DELETE FROM devices WHERE owner = ?1 AND device = ?2", [owner, device])?;
+        self.db.execute("DELETE FROM go_aheads WHERE owner = ?1 AND device = ?2", [owner, device])?;
+        Ok(())
+    }
+
+    /// Something the person said from here or from a device that was let in: its run may work in a project.
+    pub fn go_ahead(&self, owner: &str, id: &str, device: &str, now: i64) -> anyhow::Result<()> {
+        self.db.execute("DELETE FROM go_aheads WHERE at < ?1", [now - GO_AHEAD_MS])?;
+        self.db.execute("INSERT OR IGNORE INTO go_aheads (owner, id, device, at) VALUES (?1, ?2, ?3, ?4)", params![owner, id, device, now])?;
+        Ok(())
+    }
+
+    pub fn may_go_ahead(&self, owner: &str, id: &str, now: i64) -> anyhow::Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM go_aheads WHERE owner = ?1 AND id = ?2 AND at >= ?3")?.exists(params![owner, id, now - GO_AHEAD_MS])?)
+    }
+
+    /// What isn't asked about any more in a project, the last one first.
+    pub fn rules(&self, project_id: &str) -> anyhow::Result<Vec<Rule>> {
+        let mut asked = self.db.prepare_cached("SELECT key, label, at FROM rules WHERE project_id = ?1 ORDER BY at DESC, key")?;
+        Ok(asked.query_map([project_id], |row| Ok(Rule { key: row.get(0)?, label: row.get(1)?, at: row.get(2)? }))?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn has_rule(&self, project_id: &str, key: &str) -> anyhow::Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM rules WHERE project_id = ?1 AND key = ?2")?.exists([project_id, key])?)
+    }
+
+    pub fn keep_rule(&self, project_id: &str, rule: &Rule) -> anyhow::Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO rules (project_id, key, label, at) VALUES (?1, ?2, ?3, ?4)", params![project_id, rule.key, rule.label, rule.at])?;
+        Ok(())
+    }
+
+    pub fn forget_rule(&self, project_id: &str, key: &str) -> anyhow::Result<()> {
+        self.db.execute("DELETE FROM rules WHERE project_id = ?1 AND key = ?2", [project_id, key])?;
+        Ok(())
+    }
+
+    pub fn never_asks(&self, project_id: &str) -> anyhow::Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM never_asks WHERE project_id = ?1")?.exists([project_id])?)
+    }
+
+    pub fn set_never_ask(&self, project_id: &str, on: bool) -> anyhow::Result<()> {
+        self.db.execute(if on { "INSERT OR IGNORE INTO never_asks (project_id) VALUES (?1)" } else { "DELETE FROM never_asks WHERE project_id = ?1" }, [project_id])?;
+        Ok(())
+    }
+
+    /// The person agreed, on this computer, to Full access where they choose it.
+    pub fn full_access(&self, owner: &str) -> anyhow::Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM full_access WHERE owner = ?1")?.exists([owner])?)
+    }
+
+    pub fn set_full_access(&self, owner: &str, on: bool) -> anyhow::Result<()> {
+        self.db.execute(if on { "INSERT OR IGNORE INTO full_access (owner) VALUES (?1)" } else { "DELETE FROM full_access WHERE owner = ?1" }, [owner])?;
+        Ok(())
     }
 
     pub fn remove_project(&self, owner: &str, id: &str) -> anyhow::Result<()> {

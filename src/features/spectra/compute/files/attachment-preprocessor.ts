@@ -10,15 +10,13 @@ export type AttachmentInput = {
   data?: string;
   /** A page of a PDF as a picture: the id of that PDF. */
   pageOf?: string;
+  /** Its words, read on the device it was sent from. */
+  words?: FileReading;
 };
 
-import { loadPdfjs } from "@/lib/pdfjs";
-import {
-  decodeBase64DataUrl,
-  OFFICE_ARCHIVE_LIMITS,
-  readBoundedArchive,
-  enforcePdfInput,
-} from "../../../../../shared/parser-limits";
+import { decodeBase64DataUrl } from "../../../../../shared/parser-limits";
+import { readApart } from "./read-apart";
+import { MESSAGE_CHARS, READABLE_KINDS, WHOLE_FILE_CHARS, type FileReading, type ReadableKind } from "./read-file";
 
 export type PreparedAttachment = {
   id?: string;
@@ -30,8 +28,9 @@ export type PreparedAttachment = {
   handling: "pdf" | "text" | "docx" | "xlsx" | "pptx" | "image";
   data?: string;
   extractedText?: string;
+  /** All that was read of it, before the files of one message share their room. */
+  words?: FileReading;
   pageCount?: number;
-  structuredRepresentation?: { kind: string; value: unknown };
   sourceMap?: Array<{
     kind: "page" | "slide" | "sheet" | "range" | "section";
     label: string;
@@ -54,131 +53,29 @@ export function attachmentBuffer(data: string, name: string, maxBytes = 25_000_0
   return decodeBase64DataUrl(data, name, maxBytes);
 }
 
-function decodePackageXmlText(value: string) {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/&#(\d+);/g, (_match, code: string) =>
-      String.fromCodePoint(Number(code)),
-    );
-}
-
-async function extractPdfText(buffer: Uint8Array, characterLimit: number) {
-  enforcePdfInput(buffer);
-  const pdfjs = await loadPdfjs();
-  const pdfOptions = { data: buffer, enableScripting: false };
-  const document = await pdfjs.getDocument(pdfOptions).promise;
-  const pages: string[] = [];
-  const sourceMap: NonNullable<PreparedAttachment["sourceMap"]> = [];
-  let characters = 0;
-  let processedPages = 0;
-  let truncated = false;
-  for (
-    let pageNumber = 1;
-    pageNumber <= document.numPages && characters < characterLimit;
-    pageNumber += 1
-  ) {
-    const page = await document.getPage(pageNumber);
-    processedPages = pageNumber;
-    const text = await page.getTextContent();
-    const pageText = text.items
-      .flatMap((item) =>
-        "str" in item && typeof item.str === "string" ? [item.str] : [],
-      )
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!pageText) continue;
-    const labelled = `Page ${pageNumber}\n${pageText}`;
-    const separatorLength = pages.length ? 2 : 0;
-    const remaining = Math.max(0, characterLimit - characters - separatorLength);
-    const retained = labelled.slice(0, remaining);
-    truncated ||= retained.length < labelled.length;
-    if (!retained) break;
-    const startOffset = characters + separatorLength;
-    pages.push(retained);
-    characters = startOffset + retained.length;
-    sourceMap.push({ kind: "page", label: `Page ${pageNumber}`, startOffset, endOffset: characters });
-  }
-  const pageCount = document.numPages;
-  await document.cleanup();
-  return { text: pages.join("\n\n"), pageCount, sourceMap, truncated: truncated || processedPages < pageCount };
-}
-
-async function extractXlsxText(buffer: Uint8Array, characterLimit: number) {
-  const checked = await readBoundedArchive(buffer, OFFICE_ARCHIVE_LIMITS);
-  const ExcelJS = await import("exceljs");
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(
-    checked.bytes as unknown as Parameters<typeof workbook.xlsx.load>[0],
-  );
-  const sections: string[] = [];
-  let characters = 0;
-  workbook.eachSheet((sheet) => {
-    if (characters >= characterLimit) return;
-    const rows: string[] = [];
-    sheet.eachRow({ includeEmpty: false }, (row) => {
-      if (characters >= characterLimit) return;
-      const values: string[] = [];
-      row.eachCell({ includeEmpty: true }, (cell) =>
-        values.push(cell.text.replace(/\u0000/g, "").trim()),
-      );
-      const line = values.join("\t").replace(/\t+$/g, "");
-      if (line.trim()) {
-        rows.push(line);
-        characters += line.length + 1;
-      }
-    });
-    sections.push(
-      `Worksheet: ${sheet.name}\n${rows.join("\n")}`.slice(
-        0,
-        Math.max(0, characterLimit),
-      ),
-    );
+/** Words that came with a file, as this server may take them: their sender's own, so only their shape and length are looked at. */
+function readingOf(value: unknown, most: number): FileReading | null {
+  const said = value as Partial<FileReading> | undefined;
+  if (!said || typeof said !== "object" || typeof said.text !== "string") return null;
+  const whole = (number: unknown) => (Number.isSafeInteger(number) && (number as number) >= 0 ? (number as number) : undefined);
+  const text = said.text.replace(/\u0000/g, "").slice(0, most);
+  const pages = (Array.isArray(said.pages) ? said.pages : []).slice(0, 3_000).flatMap((page) => {
+    const [startOffset, endOffset] = [whole(page?.startOffset), whole(page?.endOffset)];
+    return typeof page?.label === "string" && startOffset !== undefined && endOffset !== undefined ? [{ kind: "page" as const, label: page.label.slice(0, 40), startOffset, endOffset }] : [];
   });
-  return sections.join("\n\n").slice(0, characterLimit);
-}
-
-async function extractPptxText(buffer: Uint8Array, characterLimit: number) {
-  const archive = (await readBoundedArchive(buffer, OFFICE_ARCHIVE_LIMITS)).entries;
-  const decoder = new TextDecoder();
-  const names = Object.keys(archive)
-    .filter((name) => /^ppt\/(?:slides|notesSlides)\/[^/]+\.xml$/i.test(name))
-    .sort((left, right) => {
-      const leftNumber = Number(left.match(/(\d+)\.xml$/)?.[1] ?? 0);
-      const rightNumber = Number(right.match(/(\d+)\.xml$/)?.[1] ?? 0);
-      const leftNotes = left.includes("notesSlides") ? 1 : 0;
-      const rightNotes = right.includes("notesSlides") ? 1 : 0;
-      return leftNotes - rightNotes || leftNumber - rightNumber;
-    });
-  const sections: string[] = [];
-  let characters = 0;
-  for (const name of names) {
-    if (characters >= characterLimit) break;
-    const text = [...decoder.decode(archive[name]).matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/gi)]
-      .map((match) => decodePackageXmlText(match[1] ?? ""))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!text) continue;
-    const number = Number(name.match(/(\d+)\.xml$/)?.[1] ?? 0);
-    const section = `${name.includes("notesSlides") ? "Speaker notes" : "Slide"} ${number}\n${text}`;
-    sections.push(section);
-    characters += section.length;
-  }
-  return sections.join("\n\n").slice(0, characterLimit);
+  const total = whole(said.total);
+  const pageCount = whole(said.pageCount);
+  return { text, ...(total === undefined ? {} : { total }), ...(pageCount === undefined ? {} : { pageCount }), ...(pages.length ? { pages } : {}) };
 }
 
 /** Files of one message, with the page pictures of its PDFs. */
 const MAX_FILES = 24;
 /** All attachments of one request share this much extracted text. */
 const EXTRACTED_TEXT_BUDGET = 80_000;
-/** How much of one file read_attachment can page through. */
-const WHOLE_FILE_CHARS = 1_000_000;
 const count = (value: number) => value.toLocaleString("en-US");
+
+/** Megabytes of one file, by its kind. */
+const LARGEST: Record<ReadableKind, number> = { pdf: 10, docx: 8, xlsx: 12, pptx: 20 };
 
 type Extraction = {
   attachment: PreparedAttachment;
@@ -227,7 +124,6 @@ export async function prepareAttachments(
   options: { whole?: boolean } = {},
 ): Promise<PreparedAttachment[]> {
   const textCap = options.whole ? WHOLE_FILE_CHARS : 40_000;
-  const tableCap = options.whole ? WHOLE_FILE_CHARS : 60_000;
   const rows = Array.isArray(input) ? input.slice(0, MAX_FILES) : [];
   const extractions: Extraction[] = [];
   for (const row of rows) {
@@ -254,17 +150,6 @@ export async function prepareAttachments(
       });
       continue;
     }
-    if (row.handling === "pdf") {
-      if (size > 10 * 1024 * 1024 || typeof row.data !== "string" || !row.data.startsWith("data:application/pdf;base64,"))
-        throw new Error(`Invalid PDF attachment: ${name}`);
-      const local = await extractPdfText(attachmentBuffer(row.data, name, 10 * 1024 * 1024), tableCap);
-      extractions.push({
-        attachment: { name, mimeType: "application/pdf", size, handling: "pdf", data: row.data, extractedText: local.text, pageCount: local.pageCount, sourceMap: local.sourceMap },
-        totalCharacters: local.truncated ? undefined : local.text.length,
-        stoppedEarly: local.truncated,
-      });
-      continue;
-    }
     if (row.handling === "text") {
       if (size > 2 * 1024 * 1024 || typeof row.data !== "string") throw new Error(`Invalid text attachment: ${name}`);
       const full = row.data.replace(/\u0000/g, "");
@@ -275,33 +160,24 @@ export async function prepareAttachments(
       });
       continue;
     }
-    if (row.handling === "docx") {
-      if (size > 8 * 1024 * 1024 || typeof row.data !== "string") throw new Error(`Invalid DOCX attachment: ${name}`);
-      const buffer = attachmentBuffer(row.data, name, 8 * 1024 * 1024);
-      const checked = await readBoundedArchive(buffer, OFFICE_ARCHIVE_LIMITS);
-      const mammoth = await import("mammoth");
-      // The Node build of mammoth opens a Buffer; it has no arrayBuffer option.
-      const docx = { buffer: Buffer.from(checked.bytes) };
-      const result = await mammoth.extractRawText(docx);
-      const html = await mammoth.convertToHtml(docx);
-      const full = result.value.replace(/\u0000/g, "");
+    if (row.handling && READABLE_KINDS.has(row.handling)) {
+      const kind = row.handling as ReadableKind;
+      const most = options.whole ? WHOLE_FILE_CHARS : MESSAGE_CHARS[kind];
+      const bytes = LARGEST[kind] * 1024 * 1024;
+      if (size > bytes || typeof row.data !== "string" || (kind === "pdf" && !row.data.startsWith("data:application/pdf;base64,")))
+        throw new Error(`Invalid ${kind.toUpperCase()} attachment: ${name}`);
+      const given = readingOf(row.words, most);
+      // Read in full, only words that are all of the file will do.
+      const enough = given && (!options.whole || given.total === given.text.length);
+      const read = enough ? given : await readApart(kind, attachmentBuffer(row.data, name, bytes), most);
       extractions.push({
-        attachment: { name, mimeType, size, handling: "docx", data: row.data, extractedText: full.slice(0, textCap), structuredRepresentation: { kind: "docx", value: { html: html.value, messages: [...result.messages, ...html.messages].map((message) => message.message) } } },
-        totalCharacters: full.length,
-        stoppedEarly: false,
-      });
-      continue;
-    }
-    if (row.handling === "xlsx" || row.handling === "pptx") {
-      const maximum = row.handling === "xlsx" ? 12 : 20;
-      if (size > maximum * 1024 * 1024 || typeof row.data !== "string") throw new Error(`Invalid ${row.handling.toUpperCase()} attachment: ${name}`);
-      const buffer = attachmentBuffer(row.data, name, maximum * 1024 * 1024);
-      // One character past the cap tells a complete file from a cut one.
-      const probe = await (row.handling === "xlsx" ? extractXlsxText(buffer, tableCap + 1) : extractPptxText(buffer, tableCap + 1));
-      extractions.push({
-        attachment: { name, mimeType, size, handling: row.handling, data: row.data, extractedText: probe.slice(0, tableCap) },
-        totalCharacters: probe.length > tableCap ? undefined : probe.length,
-        stoppedEarly: probe.length > tableCap,
+        attachment: {
+          name, mimeType: kind === "pdf" ? "application/pdf" : mimeType, size, handling: kind, data: row.data, extractedText: read.text, words: read,
+          ...(read.pageCount === undefined ? {} : { pageCount: read.pageCount }),
+          ...(kind === "pdf" ? { sourceMap: read.pages ?? [] } : {}),
+        },
+        totalCharacters: read.total,
+        stoppedEarly: read.total === undefined,
       });
       continue;
     }
@@ -350,11 +226,6 @@ export async function prepareAttachments(
     return {
       ...attachment,
       id: originalFileId,
-      structuredRepresentation:
-        attachment.structuredRepresentation ??
-        (attachment.extractedText
-          ? { kind: attachment.handling, value: { text: attachment.extractedText } }
-          : undefined),
       sourceMap,
       warnings: attachment.warnings ?? (
         attachment.handling === "pdf" && !attachment.extractedText
@@ -373,7 +244,7 @@ export async function prepareAttachments(
   });
 }
 
-const HANDLINGS = new Set(["pdf", "text", "docx", "xlsx", "pptx", "image"]);
+const HANDLINGS = new Set(["text", "image", ...READABLE_KINDS]);
 
 /** A file of a message that could not be read, and why. */
 export type UnreadFile = { name: string; size: number; handling: PreparedAttachment["handling"]; reason: string };

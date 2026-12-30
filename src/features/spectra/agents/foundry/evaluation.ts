@@ -8,6 +8,7 @@
  * on its own: when no external truth exists, the report says so.
  */
 
+import { SlowExpressionError, testedWithin } from "@/lib/timed-regexp";
 import type { AgentMission } from "./mission";
 import { gradeBenchChecks } from "./bench";
 import type { EvidenceBinding } from "./evidence";
@@ -505,12 +506,12 @@ export function gradeDeterministically(
     case "matches": {
       let matched = false;
       try {
-        matched = new RegExp(expectation.pattern, "i").test(response);
-      } catch {
+        matched = testedWithin(expectation.pattern, "i", [response])[0]!;
+      } catch (error) {
         return {
           passed: false,
           score: 0,
-          reason: "The expected pattern is not a valid expression.",
+          reason: error instanceof SlowExpressionError ? "The expected pattern takes too long to try." : "The expected pattern is not a valid expression.",
         };
       }
       return {

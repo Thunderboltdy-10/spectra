@@ -27,7 +27,7 @@ import {
 } from "../bridge/client";
 import { useBridgeHealth } from "../bridge/use-bridge";
 import { spectraBus } from "../events";
-import { areaChoicePatch } from "../settings/schema/ai-permissions";
+import { readPermissions, storeRow } from "../../../../shared/permissions";
 import { useSpectraPreferences } from "../settings/preference-store";
 import type { LocalDeviceRequest } from "./actions";
 import { AddMenu } from "./add-menu";
@@ -141,8 +141,8 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
   const downloadUrl = bridgeDownloadUrl(platform);
   // Spectra for desktop is the app itself: nothing to download from inside it.
   const desktop = useDesktop();
-  const stored = { permissionAskFirst: preferences.ai.permissionAskFirst, permissionReadOff: preferences.ai.permissionReadOff };
-  const nativeWrites = nativeWritesChoice(policy?.contentDirection, stored);
+  const permissions = readPermissions(preferences.ai);
+  const nativeWrites = nativeWritesChoice(policy?.contentDirection, permissions);
   const queue = useMemo(
     () => buildQueue({ model, status: local.status, reachability: local.reachability, backlog, cloud: cloudHub, online, now }),
     [backlog, cloudHub, local.reachability, local.status, model, now, online],
@@ -354,7 +354,7 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
           idempotencyKey: `devices:native-writes:${choice}:${Date.now()}`,
         });
       if (!accountStorageMatches(revision)) return;
-      if (plan.permission) update("ai", areaChoicePatch(stored, "desktop", plan.permission));
+      if (plan.permission) update("ai", storeRow(permissions, "desktop", plan.permission));
       setNotice(choice === "never" ? "Desktop files stay as they are." : choice === "ask" ? "Spectra AI asks before changing your desktop files." : "Spectra saves changes to your desktop files.");
     } catch (error) {
       if (accountStorageMatches(revision)) setNotice(failureSentence(error));

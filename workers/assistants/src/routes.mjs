@@ -24,6 +24,8 @@ const PAGE_API_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 /** Live data and files, as any browser signed in to Spectra reaches them. Nothing else of the database's own API. */
 const LIVE_DATA = /^\/_spectra\/convex(\/api\/[\w.-]+\/sync)$/;
 const LIVE_FILE = /^\/_spectra\/convex(\/api\/storage\/[\w-]+)$/;
+/** One question to the database without the open connection, with the page's own token (data/direct-reads.ts). */
+const LIVE_QUESTION = "/_spectra/convex/api/query";
 const ASSET = /^\/view\/assets\/([\w-][\w.-]*)$/;
 
 export function routeFor(method, address) {
@@ -38,6 +40,7 @@ export function routeFor(method, address) {
   }
   const file = LIVE_FILE.exec(path);
   if (file) return ["GET", "POST", "OPTIONS"].includes(method) ? { liveData: query ? `${file[1]}?${query}` : file[1] } : null;
+  if (path === LIVE_QUESTION) return ["POST", "OPTIONS"].includes(method) ? { liveData: "/api/query", signedIn: true } : null;
   if (PAGE_API.test(path)) return PAGE_API_METHODS.includes(method) ? { path: `/api/assistants${path}${query ? `?${query}` : ""}`, large: true } : null;
   const asset = ASSET.exec(path);
   if (asset) return (method === "GET" || method === "HEAD") && !asset[1].includes("..") ? { asset: asset[1] } : null;

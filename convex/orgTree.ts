@@ -51,6 +51,7 @@ import { workspaceTypeCounts } from "./orgNodeTallies";
 import { enqueueStructureRequest } from "./bridgeStructure";
 import { diskPlaceOf, folderCreated, folderMoved, folderRenamed, folderRestored, folderTrashed, markForDisk } from "./bridgeFolders";
 import { treePagination } from "./orgTreePagination";
+import { sharedFoldersAbove } from "./placeAccess";
 import { suggestFolderName } from "../shared/folder-name";
 
 /**
@@ -831,29 +832,54 @@ export const trayItems = query({
   },
 });
 
+const TRASH_IDS_AT_ONCE = 2_000;
+
+const trashRoots = (ctx: QueryCtx, accountId: Id<"accounts">, until = Infinity) =>
+  ctx.db
+    .query("orgNodes")
+    .withIndex("by_account_trash_root", (q) => q.eq("accountId", accountId).eq("isTrashRoot", true).lte("deletedAt", until))
+    .order("desc");
+
+async function trashRows(ctx: QueryCtx, roots: Doc<"orgNodes">[], accountId: Id<"accounts">) {
+  const views = await hydrateNodes(ctx, roots, { withChildCounts: true, withSource: true, accountId });
+  // Where each was deleted from, so Trash reads as real places and Restore says where it goes back.
+  return await Promise.all(views.map(async (view, index) => ({
+    ...view,
+    parentPath: (await breadcrumbNodes(ctx, roots[index]!)).map((node) => node.name),
+  })));
+}
+
 /** Trashed roots, newest first, for a Trash view. */
+export const trashPage = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const paging = treePagination(args.paginationOpts, ["trash", actor.accountId]);
+    const result = paging.result(await trashRoots(ctx, actor.accountId).paginate(paging.options));
+    return { ...result, page: await trashRows(ctx, result.page, actor.accountId) };
+  },
+});
+
+/** The newest of them only: pages opened before `trashPage` still ask this. */
 export const listTrash = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const roots = await ctx.db
-      .query("orgNodes")
-      .withIndex("by_account_trash_root", (q) =>
-        q.eq("accountId", actor.accountId).eq("isTrashRoot", true),
-      )
-      .order("desc")
-      .take(Math.min(args.limit ?? 100, 500));
-    const views = await hydrateNodes(ctx, roots, {
-      withChildCounts: true,
-      withSource: true,
-      accountId: actor.accountId,
-    });
-    // Where each was deleted from, so Trash reads as real places and Restore says where it goes back.
-    const nodes = await Promise.all(views.map(async (view, index) => ({
-      ...view,
-      parentPath: (await breadcrumbNodes(ctx, roots[index]!)).map((node) => node.name),
-    })));
-    return { nodes };
+    return { nodes: await trashRows(ctx, await trashRoots(ctx, actor.accountId).take(Math.min(args.limit ?? 100, 500)), actor.accountId) };
+  },
+});
+
+/**
+ * Which are in the Trash, also those further down than the page shows: for
+ * "Restore all" and "Empty Trash". `until` is when the newest of them came;
+ * asked again with it while it is full, what somebody trashes meanwhile stays out.
+ */
+export const trashIds = query({
+  args: { until: v.optional(v.number()) },
+  handler: async (ctx, { until }) => {
+    const actor = await requireSpectraActor(ctx);
+    const roots = await trashRoots(ctx, actor.accountId, until).take(TRASH_IDS_AT_ONCE);
+    return { nodeIds: roots.map((node) => node._id), until: until ?? roots[0]?.deletedAt ?? 0 };
   },
 });
 
@@ -1000,9 +1026,17 @@ export async function moveOwnNodes(
     parentId: Id<"orgNodes"> | null;
     beforeSiblingId?: Id<"orgNodes"> | null;
     afterSiblingId?: Id<"orgNodes"> | null;
+    /**
+     * An assistant's move, not the person's own hand. Moving something into a
+     * shared place shares it, and that is the person's to do: what wasn't
+     * shared there already stays theirs alone until they press Share it here.
+     */
+    byAi?: boolean;
   },
 ) {
   const moved: Id<"orgNodes">[] = [];
+  const keptPrivate: Id<"orgNodes">[] = [];
+  const sharedThere = args.byAi ? await sharedFoldersAbove(ctx, args.parentId, accountId) : [];
   // Where each one stood, for the caller's Undo.
   const previous: Array<{ nodeId: Id<"orgNodes">; parentId: Id<"orgNodes"> | null }> = [];
   /* Multi-select keeps the order the caller listed: each node lands after the
@@ -1012,11 +1046,24 @@ export async function moveOwnNodes(
   for (const nodeId of args.nodeIds) {
     const node = await requireOwnNode(ctx, nodeId, accountId);
     previous.push({ nodeId: node._id, parentId: node.parentId ?? null });
-    const result = await moveNode(ctx, node, {
-      parentId: args.parentId,
-      beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
-      afterSiblingId,
-    });
+    if (sharedThere.length && (node.kind === "work" || node.kind === "folder") && node.accessProjection !== false) {
+      const sharedHere = new Set((await sharedFoldersAbove(ctx, node.parentId, accountId)).map((folder) => folder._id));
+      if (sharedThere.some((folder) => !sharedHere.has(folder._id))) {
+        await ctx.db.patch(node._id, { accessProjection: false });
+        node.accessProjection = false;
+        keptPrivate.push(node._id);
+      }
+    }
+    const result = await moveNode(
+      ctx,
+      node,
+      {
+        parentId: args.parentId,
+        beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
+        afterSiblingId,
+      },
+      { startsPrivate: args.byAi },
+    );
     moved.push(result._id);
     if (result.kind === "folder") await folderMoved(ctx, accountId, result);
     if (result.kind === "work" && result.sourceId) {
@@ -1039,7 +1086,7 @@ export async function moveOwnNodes(
     afterSiblingId = result._id;
   }
   if (withoutFile.length) await markForDisk(ctx, accountId, withoutFile[0]!.parentId, withoutFile);
-  return { moved, previous };
+  return { moved, previous, ...(keptPrivate.length ? { keptPrivate } : {}) };
 }
 
 export const move = mutation({
@@ -1048,16 +1095,18 @@ export const move = mutation({
     parentId: v.optional(v.union(v.string(), v.null())),
     beforeSiblingId: v.optional(v.union(v.id("orgNodes"), v.null())),
     afterSiblingId: v.optional(v.union(v.id("orgNodes"), v.null())),
+    /** Spectra or another assistant does it for them: nothing is shared by it. */
+    byAi: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    if (args.nodeIds.length === 0) return { moved: [], previous: [] };
+    if (args.nodeIds.length === 0) return { moved: [], previous: [], keptPrivate: undefined };
     if (args.nodeIds.length > 200)
       throw new Error("Move at most 200 items at a time.");
     const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
     requireResolvedParent(args.parentId, parentId);
-    const { moved, previous } = await moveOwnNodes(ctx, actor.accountId, { ...args, parentId });
-    return { moved, parentId, previous };
+    const { moved, previous, keptPrivate } = await moveOwnNodes(ctx, actor.accountId, { ...args, parentId });
+    return { moved, parentId, previous, ...(keptPrivate ? { keptPrivate } : {}) };
   },
 });
 

@@ -20,6 +20,12 @@ describe("a figure as a still drawing", () => {
     expect(svg).toContain('<tspan baseline-shift="super" font-size="70%">2−</tspan>');
   });
 
+  it("leaves an outline an outline, and a fill said anywhere as it is", () => {
+    const { svg } = plainFigure('<svg viewBox="0 0 10 10"><circle stroke="#123456" r="3"/><g fill="#ff0000"><rect stroke="#123456" width="2"/></g><path class="a" stroke="#123456"/><path style="fill:#00ff00" stroke="#123456"/><circle r="1"/></svg>');
+    expect(svg.match(/fill="none"/g)).toHaveLength(1);
+    expect(svg).toContain('<circle fill="none" stroke="#123456" r="3"/>');
+  });
+
   it("keeps its own styles and drops what moves", () => {
     const { svg } = plainFigure('<style>:root{--mine:#ff0000}.a{fill:var(--mine)}</style><svg viewBox="0 0 10 10"><circle class="a" r="3"><animate attributeName="r" to="4"/></circle></svg>');
     expect(svg).toContain(".a{fill:#ff0000}");
@@ -34,5 +40,43 @@ describe("a figure as a still drawing", () => {
     expect(worded.bytes.subarray(1, 4).toString()).toBe("PNG");
     expect(worded.bytes.length).toBeGreaterThan(blank.bytes.length * 2);
     await expect(drawFigure('<svg viewBox="0 0 10 10"><text>open</svg>')).rejects.toThrow(/closed/);
+  });
+
+  it("gives up on a drawing made to never end, and this process goes on meanwhile", async () => {
+    const { drawFigure } = await import("../figure-picture-server");
+    const heavy = `<svg viewBox="0 0 800 800"><filter id="f" x="-100" y="-100" width="300" height="300"><feTurbulence baseFrequency="0.9" numOctaves="200"/>${'<feGaussianBlur stdDeviation="90"/><feMorphology operator="dilate" radius="90"/>'.repeat(20)}</filter><rect width="800" height="800" filter="url(#f)"/></svg>`;
+    let turns = 0;
+    const beat = setInterval(() => (turns += 1), 50);
+    const started = performance.now();
+    await expect(drawFigure(heavy, 2_000)).rejects.toThrow(/too long/);
+    clearInterval(beat);
+    expect(performance.now() - started).toBeLessThan(15_000);
+    expect(turns).toBeGreaterThan(10);
+  }, 30_000);
+
+  it("opens no file and asks no address while drawing", async () => {
+    const { drawFigure } = await import("../figure-picture-server");
+    const { createServer } = await import("node:http");
+    let asked = 0;
+    const server = createServer((_request, response) => { asked += 1; response.end(); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = `http://127.0.0.1:${(server.address() as { port: number }).port}/a.png`;
+    const blank = await drawFigure('<svg viewBox="0 0 40 40"></svg>');
+    for (const href of [address, `file:///${process.cwd().replaceAll("\\", "/")}/public/icon.svg`]) {
+      const drawn = await drawFigure(`<svg viewBox="0 0 40 40"><image href="${href}" width="40" height="40"/></svg>`);
+      expect(drawn.bytes.equals(blank.bytes), href).toBe(true);
+    }
+    server.close();
+    expect(asked).toBe(0);
+  }, 30_000);
+
+  it("reads a drawing in time with its length, and stops at names that grow", () => {
+    const started = performance.now();
+    plainFigure(`<svg viewBox="0 0 9 9">${"-".repeat(55_000)}</svg>`);
+    expect(() => plainFigure("<!--".repeat(14_000))).toThrow();
+    expect(performance.now() - started).toBeLessThan(2_000);
+    const grown = "abcdefgh".split("").map((name, index, all) => `--${name}:${`var(--${all[index + 1] ?? "z"})`.repeat(20)}`).join(";");
+    expect(() => plainFigure(`<svg viewBox="0 0 9 9"><style>g{${grown}}</style><g fill="var(--a)"/></svg>`)).toThrow(/too many times/);
+    expect(() => plainFigure(`<svg viewBox="0 0 9 9">${" ".repeat(60_000)}</svg>`)).toThrow(/limit/);
   });
 });

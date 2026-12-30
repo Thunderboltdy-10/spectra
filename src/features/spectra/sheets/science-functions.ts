@@ -213,7 +213,7 @@ function choose(from: number, take: number) {
   const [n, k] = [Math.trunc(from), Math.trunc(take)];
   if (n < 0 || k < 0 || k > n) fail("#NUM!");
   let result = 1;
-  for (let step = 1; step <= Math.min(k, n - k); step += 1) result = (result * (n - step + 1)) / step;
+  for (let step = 1; step <= Math.min(k, n - k) && Number.isFinite(result); step += 1) result = (result * (n - step + 1)) / step;
   return Math.round(result);
 }
 const divisor = (left: number, right: number): number => (right ? divisor(right, left % right) : left);

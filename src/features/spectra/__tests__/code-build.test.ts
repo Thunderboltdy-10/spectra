@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { compileBrowserArtifact } from "../code/browser-build-server";
-import { checkCode } from "../code/check-server";
+import { compileBrowserArtifact as compileBrowser } from "../code/browser-build";
+import { SERVER_TOOLS } from "../code/build-server";
+import { checkCode as check } from "../code/check";
 import { librarySpecifier } from "../code/libraries";
-import { compileReactArtifact, typecheckSource } from "../code/react-build-server";
+import { compileReactArtifact, typecheckSource as typecheck } from "../code/react-build";
 import { buildSpectraSandboxDocument } from "../embed/sandbox-protocol";
 
+const compileBrowserArtifact = (files: Parameters<typeof compileBrowser>[0], entry?: unknown) => compileBrowser(files, entry, SERVER_TOOLS);
+const checkCode = (content: unknown) => check(content, SERVER_TOOLS);
+const typecheckSource = (files: Parameters<typeof typecheck>[0]) => typecheck(files, SERVER_TOOLS);
 const project = (runtime: string, files: Record<string, string>, entry = Object.keys(files)[0]!) => ({
   runtime,
   entryFileId: entry,
   files: Object.entries(files).map(([path, source]) => ({ id: path, path, source })),
 });
-const react = (files: Record<string, string>) => compileReactArtifact({ files: project("react", files).files, entryFileId: Object.keys(files)[0], check: false });
+const react = (files: Record<string, string>) => compileReactArtifact({ files: project("react", files).files, entryFileId: Object.keys(files)[0], check: false }, SERVER_TOOLS);
 
 describe("libraries", () => {
   it("are imported by name in either runtime, and only what is used comes along", async () => {
@@ -135,10 +139,10 @@ describe("checking a project", () => {
     expect((await checkCode(project("browser", files)))!.problems).toEqual(["The script gone.js is not in the project."]);
   }, 60_000);
 
-  it("says a value of the wrong type in TypeScript, and stays quiet about JavaScript's guesses", () => {
-    const typed = typecheckSource([{ path: "count.ts", source: ["let count: number = 1;", 'count = "three";', "export { count };"].join("\n") }]);
+  it("says a value of the wrong type in TypeScript, and stays quiet about JavaScript's guesses", async () => {
+    const typed = await typecheckSource([{ path: "count.ts", source: ["let count: number = 1;", 'count = "three";', "export { count };"].join("\n") }]);
     expect(typed).toEqual([expect.objectContaining({ file: "count.ts", line: 2, message: expect.stringMatching(/not assignable to type 'number'/) })]);
-    const loose = typecheckSource([{ path: "count.js", source: ["let count = 1;", 'count = "three";', "export { count };"].join("\n") }]);
+    const loose = await typecheckSource([{ path: "count.js", source: ["let count = 1;", 'count = "three";', "export { count };"].join("\n") }]);
     expect(loose).toEqual([]);
   }, 60_000);
 });

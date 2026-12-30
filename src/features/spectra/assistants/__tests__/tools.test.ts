@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { COMMAND_CATALOG } from "../../commands/ai-reach";
-import { MOST_DESCRIPTION, commandFor, commandIn, describeCommands, DIRECT_TOOLS, directSchema } from "../tools";
-import { classOf, readCall, toolsFor } from "../actions";
+import { DIRECT_TOOLS, MOST_DESCRIPTION } from "../reach";
+import { commandFor, commandIn, describeCommands, directSchema } from "../tools";
+import { classHint, classOf, readCall, toolsFor } from "../actions";
 
 vi.mock("@/lib/convex-server", () => ({ convexMutation: vi.fn(), convexQuery: vi.fn(), checkpointArtifactDurableContent: vi.fn() }));
 
@@ -68,9 +69,16 @@ describe("look, change and risky", () => {
   });
 
   it("finds a command by the words people use and says what runs it", () => {
-    const share = describeCommands("share this with a friend", tools, classOf);
+    const share = describeCommands("share this with a friend", tools, classHint);
     expect(share).toContain("sharing.change");
     expect(share).toMatch(/Run with risky/);
-    expect(describeCommands("zzzz", tools, classOf)).toContain("Nothing in Spectra matches");
+    // What has a tool of its own is sent there, and what isn't there says why.
+    expect(describeCommands("add a picture to my document", tools, classHint)).toMatch(/work\.add_picture[^\n]*\n  Use add_picture\./);
+    expect(describeCommands("create a folder", tools, classHint)).toContain("Use organize_library");
+    // The words and names are those it can use here.
+    expect(describeCommands("make a new space", tools, classHint)).toContain('Use organize_library with action "create_space"');
+    expect(describeCommands("who can open this", tools, classHint)).not.toMatch(/read_sharing|respond_to_share/);
+    expect(commandIn("agents.use").refused).toContain("isn't there");
+    expect(describeCommands("zzzz", tools, classHint)).toContain("Nothing in Spectra matches");
   });
 });

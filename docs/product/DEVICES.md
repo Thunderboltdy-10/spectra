@@ -24,7 +24,8 @@ place). The design and its decisions are in [docs/desktop/PLAN.md](../desktop/PL
   browser**: the window opens `/desktop/sign-in#s=<secret>` in the browser, both screens show the same 6-digit code,
   and on the person's confirmation the browser seals a 2-minute Clerk sign-in ticket with a key derived from the
   secret and leaves it in `desktopSignIns` (expires after 2 minutes, taken once). The window opens it and signs in.
-  The secret never leaves the two screens; the server only sees its hash and the sealed ticket.
+  The secret never leaves the two screens; the server only sees its hash and the sealed ticket. A browser session
+  older than ten minutes is asked to [confirm it's them](../workspace/12-code.md#confirm-its-you) first.
 - **The tray.** The Spectra prism with a state dot (none when connected, grey disconnected, orange needs the user,
   red problem). The tooltip names the state ("Spectra · Connected · 3 folders"). The menu: Open Spectra; the
   connected account (not clickable); Pause or Resume syncing; Show sync log; Check for updates (with the version);

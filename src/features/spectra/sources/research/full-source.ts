@@ -19,6 +19,7 @@ import {
 import type { ParallelSearchResult } from "./parallel-search";
 
 export const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
+export const MAX_PICTURE_BYTES = 20 * 1024 * 1024;
 export const MAX_SOURCE_TEXT_CHARS = 200_000;
 export const MAX_PDF_PAGES = 24;
 export const MAX_REDIRECTS = 5;
@@ -30,6 +31,9 @@ export const SOURCE_DEADLINE_MS = 20_000;
 export const SOURCE_EXTRACTION_VERSION = "spectra-source-extraction-v2";
 
 const ACCEPT_HEADER = "text/html,application/xhtml+xml,application/pdf;q=0.9,text/plain;q=0.8";
+const PICTURE_ACCEPT_HEADER = "image/avif,image/webp,image/png,image/jpeg,image/svg+xml,image/*;q=0.8";
+/** Some hosts of public pictures (Wikimedia) refuse a request that says nothing about itself. */
+const PICTURE_AGENT = "Mozilla/5.0 (compatible; Spectra)";
 const ACCEPT_ENCODING_HEADER = "identity";
 const DEFAULT_CACHE_ENTRIES = 32;
 const DEFAULT_CACHE_BYTES = 16 * 1024 * 1024;
@@ -389,12 +393,12 @@ async function requestPinned(url: URL, addresses: readonly ResolvedSourceAddress
   throw lastError instanceof Error ? lastError : new Error("SOURCE_CONNECTION_FAILED");
 }
 
-async function fetchPublic(url: URL, signal: AbortSignal, resolver: SourceLookup, transport: SourceTransport, validators?: { etag?: string; lastModified?: string }) {
+async function fetchPublic(url: URL, signal: AbortSignal, resolver: SourceLookup, transport: SourceTransport, validators?: { etag?: string; lastModified?: string }, asks: Record<string, string> = { Accept: ACCEPT_HEADER }) {
   let current = url;
   let addresses = await resolveValidatedAddresses(current, signal, resolver);
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     const headers: Record<string, string> = {
-      Accept: ACCEPT_HEADER,
+      ...asks,
       "Accept-Encoding": ACCEPT_ENCODING_HEADER,
       Host: current.host,
       Connection: "close",
@@ -415,9 +419,9 @@ async function fetchPublic(url: URL, signal: AbortSignal, resolver: SourceLookup
   throw new Error("SOURCE_REDIRECT_LIMIT");
 }
 
-async function readBoundedBody(response: SourceResponse, signal: AbortSignal) {
+async function readBoundedBody(response: SourceResponse, signal: AbortSignal, most = MAX_SOURCE_BYTES) {
   const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_SOURCE_BYTES) {
+  if (Number.isFinite(declared) && declared > most) {
     response.close?.();
     throw new Error("SOURCE_TOO_LARGE");
   }
@@ -437,7 +441,7 @@ async function readBoundedBody(response: SourceResponse, signal: AbortSignal) {
       const next = await awaitWithSignal(iterator.next(), signal);
       if (next.done) { done = true; break; }
       length += next.value.byteLength;
-      if (length > MAX_SOURCE_BYTES) throw new Error("SOURCE_TOO_LARGE");
+      if (length > most) throw new Error("SOURCE_TOO_LARGE");
       chunks.push(next.value);
     }
   } finally {
@@ -639,6 +643,23 @@ function makeDeadlineContext(external: AbortSignal | undefined, deadlineMs: numb
       if (external) external.removeEventListener("abort", onExternalAbort);
     },
   };
+}
+
+/**
+ * A picture somebody keeps on the web, to be copied into the person's own
+ * work: the same guarded request a page is read with (public addresses only,
+ * checked again at each redirect), its size bounded. What the bytes are is for
+ * the reader of pictures to say.
+ */
+export async function fetchPublicPicture(address: string, signal: AbortSignal, options: Pick<SourceFetchOptions, "transport" | "lookup" | "deadlineMs"> = {}): Promise<Uint8Array> {
+  const within = AbortSignal.any([signal, AbortSignal.timeout(options.deadlineMs ?? SOURCE_DEADLINE_MS)]);
+  const { response } = await fetchPublic(validatePublicSourceUrl(address), within, options.lookup ?? defaultLookup, options.transport ?? defaultSourceTransport, undefined, { Accept: PICTURE_ACCEPT_HEADER, "User-Agent": PICTURE_AGENT });
+  const type = response.headers.get("content-type")?.split(";")[0]!.trim().toLowerCase() ?? "";
+  if (response.status !== 200 || /^text\/|\bjson$/.test(type)) {
+    closeResponse(response);
+    throw new Error(response.status === 200 ? "SOURCE_NOT_PICTURE" : `SOURCE_HTTP_${response.status}`);
+  }
+  return decompressBounded(await readBoundedBody(response, within, MAX_PICTURE_BYTES), response.headers.get("content-encoding") ?? "", within);
 }
 
 export async function fetchFullSource(result: ParallelSearchResult, signal?: AbortSignal, options: SourceFetchOptions = {}): Promise<{ source: SourceRecord; evidence: EvidenceSpan[]; text: string; partial: boolean }> {

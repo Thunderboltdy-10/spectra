@@ -167,6 +167,9 @@ export default {
     try {
       if (request.method === "POST" && url.pathname === "/convex") return await convexStream(env, request);
       if (request.method === "POST" && url.pathname === "/pages") {
+        // Open to anyone, so a flood stops here. A whole school behind one address stays far below it.
+        const from = await env.PAGE_LIMIT?.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unknown" });
+        if (from && !from.success) return new Response(null, { status: 429, headers });
         const body = await readBody(request, MAX_PAGE_BODY);
         const sample = body ? pageSampleOf(JSON.parse(body)) : null;
         if (!sample) return new Response(null, { status: 400, headers });

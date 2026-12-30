@@ -80,6 +80,8 @@ export async function executeRegisteredCalendarMutation(input: {
       targetId: item.id,
       ...(item.startAt === undefined ? {} : { at: item.startAt }),
       note: calendarChangedNote(toolId),
+      // New on its page: whoever watches sees it being made there (hand/play.ts).
+      ...(toolId === "schedule_calendar_task" || toolId === "create_calendar_personal_event" ? { made: parsed.kind === "task" ? "task" : "event", name: item.title } : {}),
       undo,
     },
   });

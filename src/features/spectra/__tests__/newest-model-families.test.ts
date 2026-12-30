@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newestClaudeModels, newestInEachFamily } from "../ai/harness/subscription-runtime";
+import { newestClaudeModels, newestInEachFamily } from "../ai/harness/program-answers";
 
 describe("model menus", () => {
   it("show only the newest model of each family, in the order given", () => {

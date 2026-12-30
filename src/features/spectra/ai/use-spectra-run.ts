@@ -4,7 +4,9 @@ import { endRunVisualDrafts, endVisualDraft, noteVisualDraft } from "../widgets/
 import { noteActivity } from "../activity/activity-beat";
 import { followRunRelay, isRunRelayInvite, type RunRelayInvite } from "./run-relay-client";
 import { closeLocalRunStream, localRunStream, publishLocalRunEvent, subscribeLocalRunStreams } from "./local-run-streams";
+import { draftOfCall, endRunWorkDrafts, endWorkDraft, noteWorkDraft } from "../hand/drafts";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useConvex } from "convex/react";
 import { toast } from "@/components/ui/toast";
 import { uniqueToken } from "@/lib/unique-token";
 import {
@@ -12,7 +14,7 @@ import {
   type ResultCardStreamView,
   type SpectraStreamEvent,
 } from "./stream-events";
-import { applyHarnessEvent, isHarnessExchangeEvent, type HarnessExchangeFields, type HarnessAnswerValue } from "./harness-exchange";
+import { applyHarnessEvent, isHarnessExchangeEvent, type HarnessExchangeFields, type HarnessAnswerValue, wordsReplaced } from "./harness-exchange";
 import {
   getSpectraRunEvents,
   getSpectraRunDetail,
@@ -22,11 +24,12 @@ import {
   type SpectraRunTab,
 } from "../data/api";
 import { requestSpectra, spectraFailureMessage } from "../data/request";
+import { withGoAhead } from "../code/say";
 import { attachmentsToSend, type CommandAttachment } from "../components/command-attachments";
 import { rememberSentFiles, shownFiles, type ShownFile } from "../components/message-files";
 import { getRunLedger, recordRunEvent } from "../collaboration/run-ledger";
 import { endFollowedRun, noteAiLocation } from "../collaboration/follow-ai";
-import { endHand, playStep } from "../hand/play";
+import { endHand, endStep, playDraft, playStep, handWaits } from "../hand/play";
 import {
   handleSpectraAiUiEvent,
   rememberCommittedArtifactResult,
@@ -89,12 +92,14 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
         runId,
         ...(event.type === "stopped" ? { partial: event.partial } : {}),
       });
+      if (event.type === "confirmation_required") handWaits(runId);
       if (
         event.type !== "run_created" &&
         event.type !== "confirmation_required"
       ) {
         clearRunFeedActivity(runId);
         endRunVisualDrafts(runId);
+        endRunWorkDrafts(runId);
         stopObservingUiRun(runId, true);
         if (event.type !== "interrupted") endFollowedRun(runId);
         endHand(runId);
@@ -137,14 +142,24 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
       handleSpectraAiUiEvent({ ...event, runId });
       break;
     case "visual_draft":
-      noteVisualDraft(event);
+      if (event.kind === "work" || event.withdrawn) noteWorkDraft(event);
+      if (event.withdrawn) endStep(runId, event.id, false);
+      if (event.kind === "work" && event.workId) {
+        const draft = draftOfCall(event.id);
+        if (draft) playDraft(runId, draft);
+      }
+      if (event.kind !== "work") noteVisualDraft({ ...event, kind: event.kind });
       return;
     case "widget":
       endVisualDraft(event.id);
       break;
     case "step":
-      if (event.status !== "running") endVisualDraft(event.id);
-      else if (event.hand) playStep(runId, event.hand, event.label.replace(/\*/g, ""));
+      if (event.status !== "running") {
+        endVisualDraft(event.id);
+        endWorkDraft(event.id, event.status === "done");
+        endStep(runId, event.id, event.status === "done");
+      }
+      else if (event.hand) playStep(runId, event.hand, event.label.replace(/\*/g, ""), event.id);
       // Where the run is: a watched view opens the work as Spectra starts reading or editing it, so the edit lands in sight.
       if (event.status === "running" && event.work) {
         noteAiLocation({ actorId: runId, artifactId: event.work, note: event.label.replace(/\*/g, "") });
@@ -179,6 +194,7 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
       recordRunEvent({ type: event.type, runId, message: event.message });
       clearRunFeedActivity(runId);
       endRunVisualDrafts(runId);
+      endRunWorkDrafts(runId);
       stopObservingUiRun(runId, true);
       break;
     default:
@@ -207,6 +223,10 @@ export type SpectraLiveExchange = Omit<HarnessExchangeFields, "steps"> & {
     textAt?: number;
     added?: number;
     removed?: number;
+    /** The end of what a command printed. */
+    output?: string;
+    /** Something ran by itself: the line opens and shows it (convex/ran.ts). */
+    ran?: string;
   }>;
   /** "waiting": the run asked a question or for approval and is paused. "stopped": the user stopped it; what it showed stays. */
   status: "starting" | "streaming" | "waiting" | "failed" | "stopped";
@@ -337,6 +357,17 @@ function operationPreviewMessage(preview: {
   ) || new RegExp(`^${verb}\\b`, "i").test(preview.title)
     ? preview.title
     : `${verb} ${preview.title}`;
+}
+
+/** Which try of its execution a run is on: "<execution>#2" is the second. */
+function tryOf(attemptId: string | undefined) {
+  return Number(/#(\d+)$/.exec(attemptId ?? "")?.[1] ?? 1);
+}
+
+/** The try this saved event begins, or 1. */
+function tryBegun(row: { payload: unknown }) {
+  const begun = row.payload as { type?: string; attempt?: number } | null;
+  return begun?.type === "attempt_started" && typeof begun.attempt === "number" ? begun.attempt : 1;
 }
 
 function appendStep(
@@ -482,6 +513,7 @@ export function useSpectraRun({
   const [observedContinuationRunId, setObservedContinuationRunId] = useState<
     string | null
   >(null);
+  const convex = useConvex();
   const liveExchangeRef = useRef<SpectraLiveExchange | null>(null);
   // A stopped run stays stopped: a late event from its stream, or a quiet
   // continuation that had not heard of the stop yet, must never show the same
@@ -505,7 +537,7 @@ export function useSpectraRun({
   const publishActiveRuns = useCallback(() => {
     spectraBus.setQuery("run.active", { runIds: [...activeRunIds.current] });
   }, []);
-  const eventCursors = useRef(new Map<string, { sequence: number; settledExecutionId?: string }>());
+  const eventCursors = useRef(new Map<string, { sequence: number; settledAttemptId?: string; tries?: number }>());
   const displayedRunTabs = useRef(new Map<string, SpectraRunTab>());
   const displayedRunVersions = useRef(
     new Map<string, { executionId?: string; attemptId?: string }>(),
@@ -632,7 +664,7 @@ export function useSpectraRun({
     let forceTabRefresh = false;
     const hasSettledExecution = (tab: SpectraRunTab) => Boolean(
       tab.run.executionId &&
-      eventCursors.current.get(tab.runId)?.settledExecutionId === tab.run.executionId,
+      eventCursors.current.get(tab.runId)?.settledAttemptId === (tab.run.attemptId ?? tab.run.executionId),
     );
     const applyObserved = (
       tab: SpectraRunTab,
@@ -681,11 +713,7 @@ export function useSpectraRun({
               status: "streaming",
             };
           if (event.type === "text_replace")
-            return {
-              ...base,
-              content: event.content,
-              status: "streaming",
-            };
+            return { ...wordsReplaced(base, event.content), status: "streaming" };
           if (event.type === "progress")
             return appendStep(
               base,
@@ -730,15 +758,20 @@ export function useSpectraRun({
         setLiveExchange((current) =>
           current?.runId === tab.runId ? null : current,
         );
+      // A run that goes on keeps its execution, so its history also holds how the
+      // earlier try ended. That ending is not the end of the one going on now.
+      const ofThisTry = sequence === undefined || (eventCursors.current.get(tab.runId)?.tries ?? 1) >= tryOf(observedRun.attemptId);
       if (
-        event.type === "error" ||
+        ofThisTry &&
+        (event.type === "error" ||
         event.type === "stopped" ||
         event.type === "interrupted" ||
-        event.type === "final"
+        event.type === "final")
       ) {
         eventCursors.current.set(tab.runId, {
+            ...eventCursors.current.get(tab.runId),
             sequence: sequence ?? eventCursors.current.get(tab.runId)?.sequence ?? 0,
-            settledExecutionId: observedRun.executionId,
+            settledAttemptId: observedRun.attemptId ?? observedRun.executionId,
           });
         setObservedContinuationRunId((current) =>
           current === tab.runId ? null : current,
@@ -861,7 +894,7 @@ export function useSpectraRun({
           setObservedContinuationRunId((current) => current === tab.runId ? null : current);
           eventCursors.current.set(tab.runId, {
             sequence: eventCursors.current.get(tab.runId)?.sequence ?? 0,
-            settledExecutionId: tab.run.executionId,
+            settledAttemptId: tab.run.attemptId ?? tab.run.executionId,
           });
           stopObservingUiRun(tab.runId, true);
           clearRunFeedActivity(tab.runId);
@@ -923,13 +956,15 @@ export function useSpectraRun({
           if (streamCoveredRuns.current.has(tab.runId)) {
             streamCoveredRuns.current.delete(tab.runId);
             const last = Math.max(after, ...events.map((row) => row.sequence));
-            eventCursors.current.set(tab.runId, { ...eventCursors.current.get(tab.runId), sequence: last });
+            const tries = Math.max(eventCursors.current.get(tab.runId)?.tries ?? 1, ...events.map(tryBegun));
+            eventCursors.current.set(tab.runId, { ...eventCursors.current.get(tab.runId), sequence: last, tries });
             continue;
           }
           for (const row of events.sort((a, b) => a.sequence - b.sequence)) {
             if (row.sequence <= (eventCursors.current.get(tab.runId)?.sequence ?? 0))
               continue;
-            eventCursors.current.set(tab.runId, { ...eventCursors.current.get(tab.runId), sequence: row.sequence });
+            const cursor = eventCursors.current.get(tab.runId);
+            eventCursors.current.set(tab.runId, { ...cursor, sequence: row.sequence, tries: Math.max(cursor?.tries ?? 1, tryBegun(row)) });
             if (observedRun.executionId && row.executionId !== observedRun.executionId)
               continue;
             let event: ReturnType<typeof parseSpectraStreamEvent>;
@@ -1051,7 +1086,7 @@ export function useSpectraRun({
       const response = await requestSpectra("/api/spectra/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(await withGoAhead(convex, body)),
         signal: controller.signal,
       });
       if (!response.ok || !response.body)
@@ -1075,7 +1110,13 @@ export function useSpectraRun({
             relayInvite = raw;
             return false;
           }
-          const event = parseSpectraStreamEvent(raw);
+          let event: ReturnType<typeof parseSpectraStreamEvent>;
+          try {
+            event = parseSpectraStreamEvent(raw);
+          } catch {
+            // Something a newer server says: this page goes on without it.
+            return false;
+          }
           feedLedger(event);
           if (event.type === "run_created" || event.type === "result_card") requestRunId = event.runId;
           if (requestRunId) publishLocalRunEvent(engineIdentity.current, requestRunId, event);
@@ -1161,12 +1202,7 @@ export function useSpectraRun({
           if (event.type === "text_replace")
             setLiveExchange((current) =>
               current && (!liveExchangeId || current.id === liveExchangeId)
-                ? {
-                    ...current,
-                    runId: event.runId,
-                    content: event.content,
-                    status: "streaming",
-                  }
+                ? { ...wordsReplaced(current, event.content), runId: event.runId, status: "streaming" }
                 : current,
             );
           if (
@@ -1405,6 +1441,7 @@ export function useSpectraRun({
         spectraBus.emit("threads.changed", {});
     },
     [
+      convex,
       dispatchArtifactPatch,
       onDataChanged,
       onFinal,
@@ -1658,14 +1695,14 @@ export function useSpectraRun({
         const queued = await requestSpectra("/api/spectra/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body: JSON.stringify(await withGoAhead(convex, {
             action: "steer",
             runId,
             executionId: version.executionId,
             text: clean,
             submissionKey: crypto.randomUUID(),
             ...(nextAttachments.length ? { attachments: attachmentsToSend(nextAttachments) } : {}),
-          }),
+          })),
         });
         if (queued.ok) {
           setLiveExchange((current) =>
@@ -1705,7 +1742,7 @@ export function useSpectraRun({
         queuedSteering.current.delete(runId);
       }
     },
-    [resolveDisplayedRunVersion, run],
+    [convex, resolveDisplayedRunVersion, run],
   );
 
   const keepAsThread = useCallback(
@@ -1803,12 +1840,12 @@ export function useSpectraRun({
           const response = await requestSpectra("/api/spectra/run", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+            body: JSON.stringify(await withGoAhead(convex, {
               action: "revert",
               runId: card.runId,
               executionId: version.executionId,
               attemptId: version.attemptId,
-            }),
+            })),
           });
           if (!response.ok)
             throw new Error(
@@ -1867,22 +1904,25 @@ export function useSpectraRun({
           );
       }
     },
-    [consume, onDataChanged, onOpenArtifact, resolveDisplayedRunVersion],
+    [consume, convex, onDataChanged, onOpenArtifact, resolveDisplayedRunVersion],
   );
 
   /** The user's answer to the run's open question or approval. */
   const answer = useCallback(
     async (runId: string, toolCallId: string, value: HarnessAnswerValue) => {
       setActiveRequestCount((count) => count + 1);
+      let before: SpectraLiveExchange | null = null;
+      let placed: SpectraLiveExchange | null = null;
       try {
         const version = await resolveDisplayedRunVersion(runId);
         const allowed = value.kind === "approval" && value.allowed;
         if (allowed) observeUiRun(runId, version.executionId, false);
         const shown = liveExchangeRef.current;
         const exchangeId = shown?.runId === runId ? shown.id : `answer:${uniqueToken()}`;
-        setLiveExchange((current) =>
-          current?.runId === runId
-            ? { ...current, id: exchangeId, status: "streaming", input: current.input?.toolCallId === toolCallId ? undefined : current.input }
+        before = shown;
+        placed =
+          shown?.runId === runId
+            ? { ...shown, id: exchangeId, status: "streaming", input: shown.input?.toolCallId === toolCallId ? undefined : shown.input }
             : {
                 id: exchangeId,
                 runId,
@@ -1892,8 +1932,8 @@ export function useSpectraRun({
                 steps: [],
                 status: "streaming",
                 startedAt: Date.now(),
-              },
-        );
+              };
+        setLiveExchange(placed);
         await consume(
           {
             action: "answer",
@@ -1909,6 +1949,8 @@ export function useSpectraRun({
         );
         return true;
       } catch (error) {
+        // An answer that wasn't taken leaves the question standing.
+        if (placed) setLiveExchange((current) => (current === placed ? before : current));
         toast.error(error instanceof Error ? error.message : "Spectra could not take that answer. Try again.");
         spectraBus.emit("threads.changed", {});
         return false;

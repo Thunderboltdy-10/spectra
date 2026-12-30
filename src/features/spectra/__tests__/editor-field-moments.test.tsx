@@ -43,13 +43,11 @@ vi.mock("../life/figure-dom", () => ({
 import {
   FIELD_OBJECTS,
   BULK_BATCH,
-  MAX_BANDS,
   WARM_UP_MS,
   chooseSource,
   planBatch,
   useEditorFieldMoments,
 } from "../components/editor-field-moments";
-import { SEEN_MS } from "../components/ai-unseen";
 
 const RECT = { x: 100, y: 200, width: 300, height: 60 };
 
@@ -219,88 +217,21 @@ describe("the field in an editor", () => {
     expect(field.form.mock.calls[0][1]).toMatchObject({ from: [40, 50] });
   });
 
-  it("carries the band across what Spectra writes, without loose light from the prism", async () => {
-    const prism = document.createElement("canvas");
-    prism.setAttribute("role", "button");
-    prism.setAttribute("aria-label", "Spectra is working");
-    prism.setAttribute("data-island-home", "");
-    document.body.appendChild(prism);
+  it("lets what Spectra makes take its place, with nothing drawn around it", async () => {
+    const hand = document.createElement("div");
+    hand.className = "spectra-hand";
+    hand.dataset.shown = "true";
+    document.body.appendChild(hand);
+    const animate = vi.fn();
+    Element.prototype.animate = animate;
     render(<Studio />);
     await settle(WARM_UP_MS + 10);
     const item = addCard();
     item.setAttribute("data-ai-region", "true");
     await settle();
-    // Spectra's writing is the band across the region (LIFE.md), never dots flown from the prism.
-    expect(field.travel).not.toHaveBeenCalled();
-    expect(field.form).not.toHaveBeenCalled();
-    expect(item.hasAttribute("data-life-working")).toBe(true);
-    // Spectra finishes: the band lets go.
-    item.removeAttribute("data-ai-region");
-    await settle();
-    expect(item.hasAttribute("data-life-working")).toBe(false);
-  });
-
-  it("keeps a faint tint on what Spectra changed until it has been seen", async () => {
-    let seen: IntersectionObserverCallback = () => {};
-    const observe = vi.fn();
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          seen = callback;
-        }
-        observe = observe;
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-    render(<Studio />);
-    await settle(WARM_UP_MS + 10);
-    const item = addCard();
-    item.setAttribute("data-ai-region", "true");
-    await settle();
-    expect(item.hasAttribute("data-ai-unseen")).toBe(false);
-    item.removeAttribute("data-ai-region");
-    await settle();
-    expect(item.getAttribute("data-ai-unseen")).toBe("true");
-    expect(observe).toHaveBeenCalledWith(item);
-    // Not yet in view: it waits.
-    await settle(SEEN_MS * 2);
-    expect(item.getAttribute("data-ai-unseen")).toBe("true");
-    act(() => seen([{ target: item, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver));
-    await settle(SEEN_MS + 10);
-    expect(item.getAttribute("data-ai-unseen")).toBe("fading");
-    await settle(1000);
-    expect(item.hasAttribute("data-ai-unseen")).toBe(false);
-    vi.unstubAllGlobals();
-  });
-
-  it("sweeps a spectral band over what Spectra is writing, and lets it go when done", async () => {
-    render(<Studio aiState="updating" />);
-    await settle(WARM_UP_MS + 10);
-    const field = document.createElement("input");
-    list().appendChild(field);
-    await settle();
-    field.setAttribute("data-ai-region", "true");
-    await settle();
-    const band = document.querySelector(".spectra-ai-band");
-    expect(band?.parentElement?.classList.contains("spectra-ai-band-layer")).toBe(true);
-    field.removeAttribute("data-ai-region");
-    await settle();
-    expect(band?.classList.contains("is-leaving")).toBe(true);
-    await settle(1000);
-    expect(document.querySelector(".spectra-ai-band")).toBeNull();
-  });
-
-  it("keeps the band to a few regions, and only while Spectra is working", async () => {
-    const view = render(<Studio aiState="updating" />);
-    await settle(WARM_UP_MS + 10);
-    for (let index = 0; index < MAX_BANDS + 2; index += 1) addCard().setAttribute("data-ai-region", "true");
-    await settle();
-    expect(document.querySelectorAll(".spectra-ai-band")).toHaveLength(MAX_BANDS);
-    view.rerender(<Studio aiState="edited" />);
-    await settle(1000);
-    expect(document.querySelectorAll(".spectra-ai-band")).toHaveLength(0);
+    expect(animate).toHaveBeenCalledOnce();
+    for (const mock of [field.form, field.travel, field.glow]) expect(mock).not.toHaveBeenCalled();
+    expect(item.getAttributeNames()).toEqual(["data-ai-region"]);
   });
 
   it("unforms a deleted card where it was", async () => {

@@ -1,5 +1,6 @@
 import { APP_PAGES, OBJECT_MENUS } from "./pages";
 import type { AppRole, ObjectMenu, ObjectMenuItem, PageManifest } from "./types";
+import { CODE_AVAILABLE } from "../code/projects/available";
 
 /*
  * What the App Map generates (07). Nothing else in Spectra keeps its own list
@@ -59,11 +60,11 @@ export type RailDestination = {
   routes: string[];
   exact?: boolean;
   roles: readonly AppRole[];
-  /** Where it sits: the everyday pages, the tools under them, the admin pages under their label, or the account menu. */
-  group: "main" | "tools" | "admin" | "menu";
+  /** Where it sits: the everyday pages, the tools under them, or the admin pages under their label. */
+  group: "main" | "tools" | "admin";
 };
 
-const GROUP_RANK: Record<RailDestination["group"], number> = { main: 0, tools: 1, admin: 2, menu: 3 };
+const GROUP_RANK: Record<RailDestination["group"], number> = { main: 0, tools: 1, admin: 2 };
 
 const childrenOf = (id: string) => APP_PAGES.filter((page) => page.parent === id);
 
@@ -78,13 +79,7 @@ export const RAIL_DESTINATIONS: readonly RailDestination[] = APP_PAGES.filter((p
   .map((page) => {
     const homeLike = page.id === "home";
     const roles = page.audience === "public" ? [] : page.audience.roles;
-    const group: RailDestination["group"] = page.rail!.menu
-      ? "menu"
-      : !roles.includes("member")
-        ? "admin"
-        : page.rail!.order >= 4
-          ? "tools"
-          : "main";
+    const group: RailDestination["group"] = !roles.includes("member") ? "admin" : page.rail!.order >= 4 ? "tools" : "main";
     const own = [page.route, ...(page.aliases ?? []).filter((alias) => alias !== "/")];
     const children = childrenOf(page.id).flatMap((child) => [baseRoute(child.route), ...(child.aliases ?? [])]);
     return {
@@ -104,9 +99,32 @@ export function byRailGroup<T extends { group: RailDestination["group"] }>(items
   return [...items].sort((a, b) => GROUP_RANK[a.group] - GROUP_RANK[b.group]);
 }
 
+/**
+ * The rail in the person's own order. A page that came after they last
+ * arranged it stands where it does for everyone, after the same neighbour.
+ */
+export function inRailOrder<T extends { key: string; group: RailDestination["group"] }>(items: readonly T[], order: readonly string[]): T[] {
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  const keys = order.filter((key) => byKey.has(key));
+  if (!keys.length) return byRailGroup(items);
+  items.forEach((item, index) => {
+    if (!keys.includes(item.key)) keys.splice(index ? keys.indexOf(items[index - 1]!.key) + 1 : keys.length, 0, item.key);
+  });
+  return byRailGroup(keys.map((key) => byKey.get(key)!));
+}
+
+/** Code, under School, while it is only for development: not in the App Map, so nothing else offers it. */
+const CODE: RailDestination = { key: "code", href: "/code", label: "Code", glyph: "code", routes: ["/code"], roles: ["member"], group: "main" };
+const DESTINATIONS = CODE_AVAILABLE ? RAIL_DESTINATIONS.flatMap((page) => (page.key === "school" ? [page, CODE] : [page])) : RAIL_DESTINATIONS;
+
+/** Which destination a path is part of. Threads have their own section below the destinations. */
+export function activeRailDestination(pathname: string): string | null {
+  return DESTINATIONS.find(({ routes, exact }) => routes.some((route) => pathname === route || (!exact && pathname.startsWith(`${route}/`))))?.key ?? null;
+}
+
 /** The rail for one person: admin pages only for those who hold them. */
 export function railFor(person: { schoolAdmin: boolean; operator: boolean }): RailDestination[] {
-  return RAIL_DESTINATIONS.filter((destination) =>
+  return DESTINATIONS.filter((destination) =>
     destination.roles.includes("member") ||
     (person.schoolAdmin && destination.roles.includes("school_admin")) ||
     (person.operator && destination.roles.includes("superadmin")),

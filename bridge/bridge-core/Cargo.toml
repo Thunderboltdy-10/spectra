@@ -36,10 +36,15 @@ yrs.workspace = true
 flate2.workspace = true
 uuid.workspace = true
 walkdir.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 roxmltree = "0.20"
+semver = { version = "1", features = ["serde"] }
+tar = { version = "0.4", default-features = false }
 regex = "1"
+# Already here through rustls: checks what another device signed (code/afar.rs).
+ring = "0.17"
 crc32fast = "1"
+memchr = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Media", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging"] }

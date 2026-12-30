@@ -1,11 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const seams = vi.hoisted(() => ({ mutate: vi.fn(), query: vi.fn(), authority: vi.fn() }));
+const seams = vi.hoisted(() => ({ mutate: vi.fn(), query: vi.fn() }));
 vi.mock("@/app/api/spectra/run/harness/io", () => ({
   mutate: seams.mutate, query: seams.query, readQuery: vi.fn(), act: vi.fn(), safeJson: JSON.parse,
-}));
-vi.mock("@/app/api/spectra/run/harness/authority", () => ({
-  evaluateCommandAuthority: seams.authority, recordAuthorityDecision: vi.fn(),
 }));
 
 import { executeApplicationCommand } from "@/app/api/spectra/run/harness/effects";
@@ -13,7 +10,6 @@ import { executeApplicationCommand } from "@/app/api/spectra/run/harness/effects
 describe("S10 independent review: cancellation at application write boundaries", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    seams.authority.mockResolvedValue({ decision: "allow", target: "content" });
     seams.mutate.mockResolvedValue({ saved: true });
     seams.query.mockResolvedValue({ results: [] });
   });
@@ -21,12 +17,9 @@ describe("S10 independent review: cancellation at application write boundaries",
   it.each([
     { command: "change_spectra_settings", args: { patch: { appearance: { density: "compact" } } } },
     { command: "delete_library_items", args: { targetIds: ["disposable-node"] } },
-  ])("does not apply $command when Stop arrives during authority lookup", async ({ command, args }) => {
+  ])("does not apply $command when Stop came first", async ({ command, args }) => {
     const controller = new AbortController();
-    seams.authority.mockImplementation(async () => {
-      controller.abort(new Error("Stopped by user"));
-      return { decision: "allow", target: "content" };
-    });
+    controller.abort(new Error("Stopped by user"));
     await expect(executeApplicationCommand(
       "actor", "run", "attempt", command, args,
       undefined, undefined, controller.signal, "operation",

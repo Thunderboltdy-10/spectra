@@ -2,6 +2,7 @@ import { normalizeWhiteboardContent, type WhiteboardContent } from "../../../whi
 import type { BoardRegionInput } from "../backend";
 import { ToolInputError, type HarnessTool } from "../types";
 import { optionalNumber, optionalString, rememberTitle, requireString, titled, type HarnessSession } from "./shared";
+import { lookedAt } from "./looked";
 
 type ViewBoardArgs = { id: string; page?: string; node?: string; region?: BoardRegionInput };
 
@@ -100,6 +101,7 @@ export function viewBoardTool(session: HarnessSession): HarnessTool<ViewBoardArg
         return { ok: false, content: `view_board: ${error instanceof Error ? error.message : String(error)}` };
       }
       const picture = await session.backend.viewBoard({ artifactId: current.id, content: current.content, pageId: where.page.id, region }, ctx.signal);
+      const seen = `data:${picture.mime};base64,${picture.base64}`;
       const pageWords = where.count > 1 ? `page ${where.index + 1} of ${where.count}, "${where.page.name}"` : "its page";
       const notes = [
         `*${current.title}* (id ${current.id}), ${pageWords}, drawn ${picture.width}×${picture.height} px: ${region ? `the part at ${round(picture.frame)}` : "the whole page"}, 1 board unit = ${picture.scale.toFixed(2)} px.`,
@@ -112,7 +114,8 @@ export function viewBoardTool(session: HarnessSession): HarnessTool<ViewBoardArg
       return {
         ok: true,
         content: notes.join(" "),
-        parts: [{ type: "image_url", image_url: { url: `data:${picture.mime};base64,${picture.base64}` } }],
+        parts: [{ type: "image_url", image_url: { url: seen } }],
+        ...(await lookedAt(session.backend, `Looked at ${current.title}`, [{ title: `${current.title}${region ? ", up close" : ""}`, url: seen }])),
         doneLabel: `Looked at *${current.title}*${region ? " up close" : ""}`,
         sources: [{ id: current.id, title: current.title, workId: current.id }],
       };

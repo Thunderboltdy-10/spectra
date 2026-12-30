@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codexVersion } from "../subscription-runtime";
+import { codexVersion } from "../program-answers";
 
 describe("the Codex version", () => {
   it("comes from Codex's own userAgent", () => {

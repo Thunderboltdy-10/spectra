@@ -108,6 +108,18 @@ describe("a person's month", () => {
     });
   });
 
+  it("counts a model's long requests at the price it asks for them", async () => {
+    const { t, accountId } = await setup();
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const price = { key: priceKey("anthropic/claude-haiku-5.5"), model: "claude-haiku-5-5", day: day(now), input: 0.1, cachedInput: 0.01, output: 0.5, source: "openrouter" as const, fetchedAt: now, expiresAt: now + 1_000 };
+      await ctx.db.insert("modelPrices", price);
+      const entry = { source: "spectra", model: "anthropic/claude-haiku-5.5", input: 100_000, cachedInput: 0, output: 0, reasoning: 0, calls: 1 };
+      await recordRunCost(ctx, { accountId, usage: { byModel: { short: entry, long: { ...entry, long: true } } }, newRun: true, now, run: { runId: "run" as unknown as Id<"spectraAiRuns">, executionId: "e", workerId: "w" } });
+      expect((await ctx.db.query("aiUsageMonth").collect())[0]!.costMicros).toBe(10_000 + 50_000);
+    });
+  });
+
   it("adds work outside a run to the same month, a search at what it was billed", async () => {
     const { t, accountId } = await setup();
     const person = t.withIdentity(identity);

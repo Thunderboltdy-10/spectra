@@ -1,6 +1,8 @@
 import "server-only";
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { MASTER_KEY, MASTER_KEY_BEFORE } from "@/lib/master-key";
+import { ownPath } from "@/lib/own-path";
 
 /*
  * The `state` of a connector's OAuth round trip: who started it, where to go
@@ -14,31 +16,29 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 const TTL_MS = 10 * 60_000;
 export const STATE_COOKIE = "spectra_connector_state";
 
-function key() {
-  const base = process.env.SPECTRA_MASTER_ENCRYPTION_KEY;
-  if (!base) throw new Error("CONNECTOR_UNCONFIGURED: Configure SPECTRA_MASTER_ENCRYPTION_KEY.");
-  return createHmac("sha256", base).update("spectra-connector-oauth:v1").digest();
+/** One for each master key, the current one first: a sign-in started just before the key was replaced still ends. */
+function signatures(body: string) {
+  const keys = [process.env[MASTER_KEY], process.env[MASTER_KEY_BEFORE]].filter(Boolean) as string[];
+  if (!process.env[MASTER_KEY]) throw new Error(`CONNECTOR_UNCONFIGURED: Configure ${MASTER_KEY}.`);
+  return keys.map((base) => createHmac("sha256", createHmac("sha256", base).update("spectra-connector-oauth:v1").digest()).update(body).digest());
 }
 
-/** Only a path on this site: an open redirect is a phishing tool. */
 export function safeReturn(value: string | null | undefined) {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\t\r\n]/.test(value)) return "/";
-  return value.slice(0, 500);
+  return value && ownPath(value) ? value.slice(0, 500) : "/";
 }
 
 export function createState(input: { accountId: string; provider: string; returnTo: string; abilities?: string[] }) {
   const nonce = randomBytes(18).toString("base64url");
   const body = Buffer.from(JSON.stringify({ ...input, nonce, expiresAt: Date.now() + TTL_MS })).toString("base64url");
-  const signature = createHmac("sha256", key()).update(body).digest("base64url");
+  const signature = signatures(body)[0]!.toString("base64url");
   return { state: `${body}.${signature}`, nonce };
 }
 
 export function readState(state: string | null, cookieNonce: string | undefined, provider: string) {
   const [body, signature] = (state ?? "").split(".");
   if (!body || !signature) return null;
-  const expected = createHmac("sha256", key()).update(body).digest();
   const received = Buffer.from(signature, "base64url");
-  if (received.length !== expected.length || !timingSafeEqual(received, expected)) return null;
+  if (!signatures(body).some((expected) => received.length === expected.length && timingSafeEqual(received, expected))) return null;
   try {
     const value = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
       accountId: string; provider: string; returnTo: string; nonce: string; expiresAt: number; abilities?: unknown;

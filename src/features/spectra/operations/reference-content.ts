@@ -1,7 +1,13 @@
 import { documentBlocksFromJson, documentContentToProseMirrorJson, type DocumentJsonNode } from "../lenses/document-projection";
 import { createWhiteboardNode, normalizeWhiteboardContent } from "../whiteboard/model";
+import { applySingleTask, singleTaskView } from "../plan/model";
 import { normalizePresentationContent } from "../presentation/model";
+import { placedSize, slideEmbedObject, type PlacedReference } from "../presentation/embed-object";
+import { EMBED_FIELDS, saysWords, TEXT_HOLDS_EMBEDS, textEmbedIds, withEmbedAt, withoutTextEmbed } from "../../../../shared/text-embeds";
 import { stackedEmbedIds, withoutStacked } from "../editor/reference-stack";
+
+/** Why an artifact can't hold an embed. */
+export const NOT_A_HOST = "Artifacts can be embedded in documents, whiteboards, presentations, quizzes, flashcard decks and tasks. Use one of those as the host.";
 
 export type OperationReference = Record<string, unknown> & {
   embedId: string;
@@ -28,14 +34,19 @@ function hasPlacement(value: unknown, reference: OperationReference): boolean {
 /**
  * Where in the host a reference goes. In a document: `after` a heading (the
  * end of its section) or a passage (right after the block that holds it),
- * `before` a heading or passage, or `at` the start or end.
+ * `before` a heading or passage, or `at` the start or end. In slides: which
+ * `slide`, by its number, title or id, and `x`, `y` on it; on a board `x`, `y`.
+ * In a quiz or a deck: which `item`, by its number, words or id, and which
+ * `field` of it, with `after`, `before` or `at` inside those words.
  */
-export type ReferencePlace = { after?: string; before?: string; at?: "start" | "end" };
+export type ReferencePlace = { item?: string; field?: string; after?: string; before?: string; at?: "start" | "end"; slide?: string; x?: number; y?: number };
 
 const plainText = (value: string) => value.replace(/[*_~=`]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
-/** The one top-level block whose text holds `passage`; headings count too. */
+/** The one top-level block with this id, or whose text holds `passage`; headings count too. */
 function blockHolding(blocks: readonly DocumentJsonNode[], passage: string) {
+  const named = blocks.findIndex((node) => node.attrs?.blockId === passage);
+  if (named >= 0) return named;
   const wanted = plainText(passage);
   if (!wanted) return null;
   const hits = blocks.flatMap((node, index) => (plainText(headingText(node)).includes(wanted) ? [index] : []));
@@ -86,6 +97,122 @@ function sectionEnd(blocks: readonly DocumentJsonNode[], heading: string) {
   return headings.find((entry) => entry.index > start.index && entry.level <= start.level)?.index ?? blocks.length;
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The type of what the reference shows, as it was written down when it was made. */
+const typeOf = (reference: OperationReference) => {
+  const type = record(reference.displayPreferences).sourceWorkType;
+  return typeof type === "string" ? type : undefined;
+};
+
+/** A box kept on the slide, smaller when it is larger than that. */
+function within(box: Box, tall: number): Box {
+  const width = Math.min(box.width, 1_000);
+  const height = Math.min(box.height, tall);
+  return { width, height, x: Math.round(Math.min(Math.max(0, box.x), 1_000 - width)), y: Math.round(Math.min(Math.max(0, box.y), tall - height)) };
+}
+
+/** The first free place on a slide, under what is there: its own size first, then smaller. */
+function openBox(objects: ReadonlyArray<Box & { hidden?: boolean }>, size: { width: number; height: number }, tall: number): Box | null {
+  const gap = 18;
+  const free = (box: Box) => objects.every((object) => object.hidden ||
+    box.x + box.width + gap <= object.x || object.x + object.width + gap <= box.x ||
+    box.y + box.height + gap <= object.y || object.y + object.height + gap <= box.y);
+  for (const scale of [1, 0.85, 0.7]) {
+    const width = Math.round(size.width * scale);
+    const height = Math.round(size.height * scale);
+    for (let y = 40; y + height <= tall - 24; y += 12)
+      for (const x of [Math.round((1_000 - width) / 2), 40, 960 - width])
+        if (x >= 0 && free({ x, y, width, height })) return { x, y, width, height };
+  }
+  return null;
+}
+
+/** The slide a number, a title or an id names. */
+export function slideNamed<T extends { id: string; title: string }>(slides: readonly T[], wanted: string): T {
+  const plain = plainText(wanted);
+  const number = /^(?:slide\s*)?(\d+)$/.exec(plain)?.[1];
+  const titled = slides.filter((slide) => plainText(slide.title) === plain);
+  const found = slides.find((slide) => slide.id === wanted) ?? (number ? slides[Number(number) - 1] : undefined) ?? (titled.length === 1 ? titled[0] : undefined);
+  if (!found)
+    throw new Error(titled.length
+      ? `${titled.length} slides are called "${wanted}". Use the slide's number.`
+      : `No slide "${wanted}". It has: ${slides.slice(0, 40).map((slide, index) => `${index + 1} "${slide.title}"`).join(", ")}.`);
+  return found;
+}
+
+const TEXT_ITEMS: Record<string, { list: string; noun: string }> = { quiz: { list: "questions", noun: "question" }, flashcard_deck: { list: "cards", noun: "card" } };
+const says = (item: Record<string, unknown>, fields: readonly string[], words: string) => fields.filter((field) => typeof item[field] === "string" && saysWords(item[field], words));
+
+/** The question or card a number, an id or its words name. */
+function itemNamed(items: readonly Record<string, unknown>[], fields: readonly string[], noun: string, place: ReferencePlace): number {
+  const wanted = place.item?.trim();
+  if (wanted) {
+    const id = items.findIndex((item) => item.id === wanted);
+    if (id >= 0) return id;
+    const number = /^(?:(?:question|card)\s*)?(\d+)$/i.exec(wanted)?.[1];
+    if (number && items[Number(number) - 1]) return Number(number) - 1;
+    if (number) throw new Error(`There is no ${noun} ${number}; there are ${items.length}.`);
+  }
+  const words = wanted || place.after || place.before;
+  if (!words) {
+    if (items.length === 1) return 0;
+    throw new Error(`Say which ${noun} it goes in with item, its number from 1 to ${items.length}.`);
+  }
+  const hits = items.flatMap((item, index) => (says(item, fields, words).length ? [index] : []));
+  if (hits.length === 1) return hits[0]!;
+  throw new Error(hits.length ? `"${words}" is in ${hits.length} ${noun}s. Give the ${noun}'s number as item.` : `No ${noun} says "${words}". Give the ${noun}'s number as item, from 1 to ${items.length}.`);
+}
+
+/** A question, a card or a task holds an embed in its words. */
+function insertIntoText(type: string, content: Record<string, unknown>, reference: OperationReference, place: ReferencePlace) {
+  if (textEmbedIds(content).includes(reference.embedId)) return content;
+  const fields = EMBED_FIELDS[type]!;
+  if (place.field && !fields.includes(place.field)) throw new Error(`field is one of ${fields.join(", ")}.`);
+  const embed = {
+    embedId: reference.embedId,
+    ...(typeof reference.sourceArtifactId === "string" ? { workId: reference.sourceArtifactId } : {}),
+    ...(typeof reference.containerId === "string" ? { hostId: reference.containerId } : {}),
+  };
+  const placed = (holder: Record<string, unknown>) => {
+    const gaps = type === "flashcard_deck" && holder.variant === "cloze";
+    if (gaps && place.field && place.field !== "explanation") throw new Error("A fill-in-the-gap card is plain words. Put the embed in its explanation.");
+    const beside = place.after ?? place.before;
+    const field = place.field ?? (gaps ? "explanation" : (beside && says(holder, fields, beside)[0]) || fields[0]!);
+    return { ...holder, [field]: withEmbedAt(typeof holder[field] === "string" ? holder[field] : "", embed, place) };
+  };
+  const kind = TEXT_ITEMS[type];
+  if (!kind) {
+    // Read and written as the task's page does. A school task's words are the school's, so it stands in the person's own notes.
+    const task = singleTaskView(content);
+    if (record(task.source).provider !== "managebac") return applySingleTask(content, placed(task));
+    const own = record(task.personalOverlay);
+    return applySingleTask(content, { ...task, personalOverlay: { ...own, note: withEmbedAt(typeof own.note === "string" ? own.note : "", embed, place) } });
+  }
+  const items = Array.isArray(content[kind.list]) ? (content[kind.list] as unknown[]).map(record) : [];
+  if (!items.length) throw new Error(`Add a ${kind.noun} first: an embed stands in its words.`);
+  const at = itemNamed(items, fields, kind.noun, place);
+  return { ...content, [kind.list]: items.map((item, index) => (index === at ? placed(item) : item)) };
+}
+
+/** Where each embed stands in a quiz, a deck or a task, as its page shows it: "card 2, front". */
+export function textEmbedPlaces(type: string, content: unknown): Map<string, string> {
+  const places = new Map<string, string>();
+  const look = (words: unknown, place: string) => { for (const id of textEmbedIds(words)) if (!places.has(id)) places.set(id, place); };
+  const kind = TEXT_ITEMS[type];
+  if (kind) {
+    const items = record(content)[kind.list];
+    (Array.isArray(items) ? items : []).map(record).forEach((item, index) => {
+      for (const field of EMBED_FIELDS[type]!) look(item[field], `${kind.noun} ${index + 1}, ${field === "prompt" ? "its question" : field}`);
+    });
+  } else if (TEXT_HOLDS_EMBEDS.has(type)) {
+    const task = singleTaskView(content);
+    look(task.description, "its description");
+    look(record(task.personalOverlay).note, "the user's own notes on it");
+  }
+  return places;
+}
+
 /** Rebase on the current model. Replay recognizes the journal operation, not
  * a label or source id (two intentional references to one source are valid). */
 export function insertOperationReference(type: string, content: unknown, reference: OperationReference, place: ReferencePlace = {}) {
@@ -108,80 +235,41 @@ export function insertOperationReference(type: string, content: unknown, referen
     const layer = board.layers.find((candidate) => candidate.pageId === pageId && candidate.visible && !candidate.locked);
     if (!layer) throw new Error("Unlock a visible board layer before embedding another artifact.");
     const pageNodes = board.nodes.filter((node) => node.pageId === pageId);
-    const x = pageNodes.length ? Math.max(...pageNodes.map((node) => node.x + node.width)) + 24 : board.viewport.x;
-    const y = pageNodes.length ? Math.min(...pageNodes.map((node) => node.y)) : board.viewport.y;
-    const node = { ...createWhiteboardNode("embed", pageId, layer.id, x, y, board.nodes.length + 1),
+    const size = placedSize(typeOf(reference), reference.displayPreferences);
+    const spot = place.x !== undefined && place.y !== undefined
+      ? { x: place.x, y: place.y }
+      : {
+          x: pageNodes.length ? Math.max(...pageNodes.map((node) => node.x + node.width)) + 24 : board.viewport.x,
+          y: pageNodes.length ? Math.min(...pageNodes.map((node) => node.y)) : board.viewport.y,
+        };
+    const node = { ...createWhiteboardNode("embed", pageId, layer.id, spot.x, spot.y, board.nodes.length + 1), ...size,
       id: reference.containerRegionId, content: reference };
     return { ...current, ...board, nodes: [...board.nodes, node], zOrder: [...board.zOrder, node.id] };
   }
   if (type === "presentation") {
     const deck = normalizePresentationContent(content);
-    const slide = deck.slides.at(-1);
-    if (!slide) throw new Error("A presentation needs a slide before adding linked artifact.");
-    const canvasHeight = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
-    const width = 440;
-    const height = 210;
-    const gap = 18;
-    const xs = [40, 520];
-    const ys = [48, 276, 504].filter((candidate) => candidate + height <= canvasHeight);
-    const fits = (x: number, y: number) =>
-      slide.objects.every((object) =>
-        x + width + gap <= object.x ||
-        object.x + object.width + gap <= x ||
-        y + height + gap <= object.y ||
-        object.y + object.height + gap <= y,
-      );
-    const slot = ys.flatMap((y) => xs.map((x) => ({ x, y }))).find(({ x, y }) => fits(x, y));
-    let host = deck;
-    let targetSlide = slide;
-    let position = slot;
-    if (!position) {
-      targetSlide = {
-        id: `reference-slide:${reference.containerRegionId}`,
-        title: "Linked artifact",
-        objects: [],
-        sourceRefs: [],
-        accessibility: { label: "Linked artifact" },
-      };
-      position = { x: 280, y: Math.max(48, Math.round((canvasHeight - height) / 2)) };
-      host = { ...deck, slides: [...deck.slides, targetSlide] };
-    }
-    const nextOrder = targetSlide.objects.reduce(
-      (maximum, object) => Math.max(maximum, object.readingOrder ?? 0),
-      -1,
-    ) + 1;
-    const label = typeof reference.label === "string" ? reference.label : "Linked artifact";
-    const object = {
-      id: reference.containerRegionId,
-      type: "embed" as const,
-      ...position,
-      width,
-      height,
-      rotation: 0,
-      content: {
-        embedId: reference.embedId,
-        placementOperationId: reference.placementOperationId,
-        containerRegionId: reference.containerRegionId,
-        label,
-        sourceArtifactId: reference.sourceArtifactId,
-        versionPolicy: reference.versionPolicy,
-        ...(reference.versionPolicy === "pinned"
-          ? { pinnedVersionId: reference.pinnedVersionId }
-          : {}),
-      },
-      altText: `${label} · linked artifact`,
-      readingOrder: nextOrder,
-      sourceBinding: {
-        artifactId: String(reference.sourceArtifactId),
-        kind: "artifact" as const,
-        live: reference.versionPolicy === "live",
-      },
+    const label = typeof reference.label === "string" && reference.label.trim() ? reference.label : undefined;
+    const tall = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
+    const size = placedSize(typeOf(reference), reference.displayPreferences);
+    const asked = place.slide ? slideNamed(deck.slides, place.slide) : deck.slides.at(-1);
+    if (!asked) throw new Error("A presentation needs a slide before an artifact can be embedded in it.");
+    const box = place.x !== undefined && place.y !== undefined ? within({ x: place.x, y: place.y, ...size }, tall) : openBox(asked.objects, size, tall);
+    if (!box && place.slide)
+      throw new Error(`"${asked.title || "That slide"}" has no room left for it. Give x and y, a smaller width, or move something on it first.`);
+    const target = box ? asked : {
+      id: `reference-slide:${reference.containerRegionId}`,
+      title: label ?? `Slide ${deck.slides.length + 1}`,
+      objects: [],
+      sourceRefs: [],
+      accessibility: { label: label ?? `Slide ${deck.slides.length + 1}` },
     };
-    const updatedSlide = { ...targetSlide, objects: [...targetSlide.objects, object] };
-    const slides = host.slides.map((candidate) => candidate.id === targetSlide.id ? updatedSlide : candidate);
-    return { ...host, slides };
+    const at = box ?? within({ x: (1_000 - size.width) / 2, y: (tall - size.height) / 2, ...size }, tall);
+    const order = target.objects.reduce((most, object) => Math.max(most, object.readingOrder ?? 0), -1) + 1;
+    const placed = { ...target, objects: [...target.objects, slideEmbedObject(reference as PlacedReference, label, at, order)] };
+    return { ...deck, slides: box ? deck.slides.map((slide) => (slide.id === target.id ? placed : slide)) : [...deck.slides, placed] };
   }
-  throw new Error("Artifacts can be embedded in documents, whiteboards, and presentations. Use one of those as the host.");
+  if (TEXT_HOLDS_EMBEDS.has(type)) return insertIntoText(type, current, reference, place);
+  throw new Error(NOT_A_HOST);
 }
 
 function withoutReference(node: DocumentJsonNode, embedId: string): { node: DocumentJsonNode; removed: number } {
@@ -238,6 +326,10 @@ export function removeOperationReference(type: string, content: unknown, embedId
       return objects.length === slide.objects.length ? slide : { ...slide, objects };
     });
     return removed ? { content: { ...deck, slides }, removed } : { content, removed: 0 };
+  }
+  if (TEXT_HOLDS_EMBEDS.has(type)) {
+    const next = withoutTextEmbed(content, embedId);
+    return { content: next, removed: next === content ? 0 : 1 };
   }
   return { content, removed: 0 };
 }

@@ -3,6 +3,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { mutation } from "./orgNodeMutation";
 import { resolveActorContext } from "./identityShared";
+import { control, platformStopped, type PlatformScope } from "./platformStop";
 import { writeAuditEvent } from "./auditShared";
 
 /**
@@ -11,7 +12,7 @@ import { writeAuditEvent } from "./auditShared";
  * (indexing, memory, snapshots, briefs, sync sweeps). Both are reversible and
  * neither touches sign-in, data, or the operator console.
  */
-export type PlatformScope = "ai" | "background";
+export { platformStopped, type PlatformScope };
 
 const scope = v.union(v.literal("ai"), v.literal("background"));
 
@@ -20,17 +21,6 @@ const STOPPED_MESSAGES: Record<PlatformScope, string> = {
   background:
     "PLATFORM_STOPPED: Spectra's background work is paused by the Spectra team. Your artifacts are safe.",
 };
-
-async function control(ctx: QueryCtx | MutationCtx, which: PlatformScope) {
-  return ctx.db
-    .query("platformControls")
-    .withIndex("by_scope", (q) => q.eq("scope", which))
-    .unique();
-}
-
-export async function platformStopped(ctx: QueryCtx | MutationCtx, which: PlatformScope) {
-  return (await control(ctx, which))?.stopped === true;
-}
 
 export async function assertPlatformRunning(ctx: QueryCtx | MutationCtx, which: PlatformScope) {
   if (await platformStopped(ctx, which)) throw new Error(STOPPED_MESSAGES[which]);

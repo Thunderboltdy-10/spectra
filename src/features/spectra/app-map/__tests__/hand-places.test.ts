@@ -41,6 +41,7 @@ describe("every action of Spectra's has a place", () => {
     const rows = new Set(SETTING_ROWS.map((row) => row.label));
     expect(Object.values(SETTING_PLACES).map((place) => place.row).filter((row) => !rows.has(row))).toEqual([]);
     expect(settingOf({ appearance: { theme: "dark" } })).toEqual({ setting: "Theme", choice: "Dark" });
+    expect(settingOf({ ai: { models: { helpers: "claude:sonnet" } } })).toEqual({ setting: "Helpers" });
   });
 });
 

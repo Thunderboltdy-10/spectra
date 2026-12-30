@@ -16,6 +16,8 @@ From the top:
 4. **Continue:** the works in progress, each with where it stopped, its papers, **Continue work** and Other ideas. The latest
    artifacts and the threads still going can be added from Edit view. News and setup always show when there are any.
    Something Spectra proposes stands among these works as one more of them ([PROPOSALS.md](PROPOSALS.md)).
+5. **Schedules:** what Spectra does for them at set times, one line each, with a small **+**. A press opens the last result over
+   the page ([SCHEDULES.md](SCHEDULES.md)).
 
 ## The Sunday review
 
@@ -49,7 +51,9 @@ day's few moves, each one press away. It is written once a day. It cannot be wri
       slot, an estimate and the steps. One press adds it as a planner task and opens it in the Side.
     - **Open task:** a late task or one due soon, which opens the task.
     - **Open:** an unfinished work to pick up, which opens it in the Side.
-    - **Ask:** a question worth asking Spectra, put into the dock ready to send.
+    - **Ask:** a question worth asking Spectra, asked at once.
+  - **Where Spectra does it:** a move that is part of a work still going is said in that work's chat, where everything
+    about it is known. Any other starts a thread. Either way it is sent with the press, never left in the field.
   - A move that was made or added shows as done for the rest of the day, and an added task opens from it.
 - **Memory:** the brief reads what Spectra remembers about the student (about, preferences, topic summaries and the
   latest topics in full), and memory wins over the lists. A task the student said is done, handed in, cancelled or
@@ -58,8 +62,8 @@ day's few moves, each one press away. It is written once a day. It cannot be wri
 - **Wake-up time:** set in Settings → Your day (07:00 by default), where the brief can also be turned off. Home keeps
   it as a schedule (`briefSchedules`) in the student's time zone.
 - **When it is written:** a heartbeat job (`dispatch-morning-briefs`, every ten minutes, started only when one is
-  due) hands each schedule that is due to `/api/spectra/brief` half an hour before the student wakes, signed like
-  the other scheduled callbacks. The route writes as the student, so it reads only what they may read: threads,
+  due) puts each brief that is due in the background queue half an hour before the student wakes
+  ([06-data.md](../workspace/06-data.md#background-work)). It is written as the student, so it reads only what they may read: threads,
   works, the calendar and school tasks. If the scheduled write could not run (the student had no active session, or
   the scheduler is not set up), Home asks for the brief the first time it opens after the wake-up time.
 - **Before the first one:** Setup shows Home with an example morning (`today/morning-example.tsx`), said to be one, at the time being chosen.

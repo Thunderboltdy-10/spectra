@@ -7,6 +7,9 @@ import { cn } from "@/lib/utils";
 import { EquationPreview } from "../editor/equation-preview";
 import { spectraBus } from "../events";
 import { workRegionFrom } from "../anchors/locate";
+import { PaperEmbedSlot } from "../files/paper-stage";
+import { HeldPicture, PicturesHeld, usePictureGate } from "../pictures/held-pictures";
+import { outsideAddress } from "../pictures/outside-pictures";
 import { REPLY_BLOCK_LANGUAGES, ReplyBlock, fenceBareFigures } from "./reply-blocks";
 import { CopyButton } from "./copy-button";
 import {
@@ -33,7 +36,7 @@ import {
  * Where a verified source lives: a work in the user's library opens in the
  * Side, a web page in a new tab.
  */
-export type CitationSource = { id: string; title?: string } & ({ workId: string } | { url: string } | { threadId: string });
+export type CitationSource = { id: string; title?: string } & ({ workId: string } | { url: string; picture?: string; pictures?: readonly string[] } | { threadId: string });
 
 type Verified = { ids: ReadonlySet<string>; sources: ReadonlyMap<string, CitationSource> };
 
@@ -53,7 +56,8 @@ function webUrl(value: string) {
 
 /** A link a learner can follow: same-site paths and web pages only. */
 function safeHref(value: string) {
-  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  // "/\\elsewhere.com" looks like a path of ours and opens another site.
+  if (value.startsWith("/") && !outsideAddress(value)) return value;
   return webUrl(value) ?? (value.startsWith("mailto:") ? value : null);
 }
 
@@ -143,7 +147,7 @@ function gluedToMaths(content: readonly RichInline[]) {
 }
 
 function Inlines({ content, verified }: { content: readonly RichInline[]; verified: Verified }) {
-  return <>{gluedToMaths(content).map((node, index) => {
+  return <>{gluedToMaths(content).map((node, index, all) => {
     switch (node.type) {
       case "text": {
         let element: ReactNode = node.text;
@@ -167,7 +171,8 @@ function Inlines({ content, verified }: { content: readonly RichInline[]; verifi
         return <a key={index} href={href} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})} {...(isImageHref(href) ? { "data-view-image": href } : {})}>{inner}</a>;
       }
       case "citation":
-        return <Citation key={index} node={node} verified={verified} />;
+        // Two sources in a row are two names, not one word.
+        return <Fragment key={index}>{all[index - 1]?.type === "citation" ? ", " : null}<Citation node={node} verified={verified} /></Fragment>;
       case "reference":
         return <button key={index} type="button" data-spectra-work-ref="" data-life-launch="" onClick={() => void spectraBus.command("work.open", { workId: node.workId, surface: "panel" })}>{node.label ?? "Referenced artifact"}</button>;
       case "footnote_ref":
@@ -192,10 +197,10 @@ function Inlines({ content, verified }: { content: readonly RichInline[]; verifi
 
 // Code highlighting arrives after the code: the text is there at once and the
 // colours land when the highlighter has loaded.
-type HastNode = { type: string; value?: string; tagName?: string; properties?: { className?: string[] }; children?: HastNode[] };
+export type HastNode = { type: string; value?: string; tagName?: string; properties?: { className?: string[] }; children?: HastNode[] };
 let highlighter: Promise<(code: string, language: string) => HastNode[]> | null = null;
 
-function loadHighlighter() {
+export function loadHighlighter() {
   highlighter ??= import("rehype-highlight").then(({ default: rehypeHighlight }) => {
     // An unknown language is left plain.
     const transform = rehypeHighlight();
@@ -213,7 +218,7 @@ function loadHighlighter() {
   return highlighter;
 }
 
-function hastToReact(nodes: readonly HastNode[]): ReactNode {
+export function hastToReact(nodes: readonly HastNode[]): ReactNode {
   return nodes.map((node, index) => node.type === "text"
     ? node.value
     : <span key={index} className={node.properties?.className?.join(" ")}>{hastToReact(node.children ?? [])}</span>);
@@ -301,11 +306,11 @@ const Block = memo(function Block({ block, verified }: { block: RichBlock; verif
     }
     case "media":
       return safeMediaSrc(block.url)
-        ? <PictureFigure pictures={[{ type: "image", url: block.url, alt: block.alt }]} credit={[]} verified={verified} />
+        ? <PictureFigure pictures={[{ type: "image", url: block.url, alt: block.alt, ...(block.title ? { title: block.title } : {}) }]} credit={[]} verified={verified} />
         : null;
     case "embed":
       return <div data-spectra-reference="" data-reference-id={block.embedId}>
-        {block.embedId ? <ArtifactEmbedById embedId={block.embedId} /> : block.workId ? <button type="button" data-spectra-work-ref="" data-life-launch="" onClick={() => void spectraBus.command("work.open", { workId: block.workId!, surface: "panel" })}>{block.label ?? "Referenced artifact"}</button> : null}
+        {block.embedId ? <EmbedPlace embedId={block.embedId} /> : block.workId ? <button type="button" data-spectra-work-ref="" data-life-launch="" onClick={() => void spectraBus.command("work.open", { workId: block.workId!, surface: "panel" })}>{block.label ?? "Referenced artifact"}</button> : null}
       </div>;
     case "rule":
       return <hr />;
@@ -315,6 +320,12 @@ const Block = memo(function Block({ block, verified }: { block: RichBlock; verif
       return <p data-footnote=""><sup>{block.footnoteId}</sup> <Inlines content={block.content} verified={verified} /></p>;
   }
 });
+
+/** The embedded artifact: live on a page, whole and still where it is drawn for paper. */
+function EmbedPlace({ embedId }: { embedId: string }) {
+  const onPaper = useContext(PaperEmbedSlot);
+  return onPaper ? onPaper(embedId) : <ArtifactEmbedById embedId={embedId} seamless />;
+}
 
 function Blocks({ blocks, verified }: { blocks: readonly RichBlock[]; verified: Verified }) {
   // By place: a block that grows is the same element, so what it holds stays drawn.
@@ -349,7 +360,13 @@ export const SpectraRichContent = memo(function SpectraRichContent({ content, as
     () => ({ ids: new Set(verifiedSourceIds), sources: new Map(sources.map((source) => [source.id, source])) }),
     [verifiedSourceIds, sources],
   );
-  const blocks = <Blocks blocks={model.blocks} verified={verified} />;
+  // Words somebody or the AI wrote just now, not an artifact the person opened: what they load from elsewhere is looked at first.
+  const outer = useContext(PicturesHeld);
+  const gate = useMemo(
+    () => (ast ? outer : { known: new Set([...(outer?.known ?? []), ...sources.flatMap((source) => ("url" in source ? [...(source.picture ? [source.picture] : []), ...(source.pictures ?? [])] : []))]), writing: streaming || Boolean(outer?.writing) }),
+    [ast, outer, sources, streaming],
+  );
+  const blocks = <PicturesHeld.Provider value={gate}><Blocks blocks={model.blocks} verified={verified} /></PicturesHeld.Provider>;
   return <div className={cn("spectra-prose", className)} data-rich-complete={model.complete}>
     {reply ? <InReply.Provider value>{blocks}</InReply.Provider> : blocks}
   </div>;
@@ -384,21 +401,38 @@ function PictureFigure({ pictures, credit, verified }: { pictures: PictureInline
   // A link to the page is shown as its site, never its whole address.
   const source = credit
     .map((node) => (node.type === "link" ? { ...node, content: [{ type: "text" as const, text: hostOf(node.href) }] } : node.type === "text" ? { ...node, text: node.text.replace(/^\s*[-–—(]*\s*(?:source|via|from|credit)\s*:?\s*/i, "").replace(/[)\s]+$/, "") } : node))
-    .filter((node) => node.type !== "text" || node.text.trim());
-  const described = pictures.length === 1 ? pictures[0]!.alt.trim() : "";
-  return <figure className="reply-picture" data-count={Math.min(pictures.length, 3)}>
-    <div className="reply-picture-row">{pictures.map((picture, index) => <Picture key={index} url={picture.url} alt={picture.alt} />)}</div>
-    {described || source.length ? <figcaption>
-      {described ? <span>{described}</span> : null}
-      {source.length ? <span className="reply-picture-source"><Inlines content={source} verified={verified} /></span> : null}
+    .filter((node) => node.type !== "text" || node.text.trim())
+    .flatMap((node, index) => (index && node.type !== "text" ? [{ type: "text" as const, text: " · " }, node] : [node]));
+  const several = pictures.length > 1;
+  const cite = source.length ? <span className="reply-picture-source"><Inlines content={source} verified={verified} /></span> : null;
+  return <figure className="reply-picture" data-count={Math.min(pictures.length, 3)} data-size={several ? undefined : pictureSize(pictures[0]!.title)}>
+    <div className="reply-picture-row">{pictures.map((picture, index) => several
+      ? <div key={index} className="reply-picture-one"><Picture url={picture.url} alt={picture.alt} />{picture.alt.trim() ? <span className="reply-picture-words">{picture.alt.trim()}</span> : null}</div>
+      : <Picture key={index} url={picture.url} alt={picture.alt} />)}</div>
+    {(!several && pictures[0]!.alt.trim()) || cite ? <figcaption>
+      {several ? null : <span>{pictures[0]!.alt.trim()}</span>}
+      {cite}
     </figcaption> : null}
   </figure>;
 }
 
-/** A picture from the web or a note. One that fails to load leaves no broken frame behind. */
+/** The size and place a reply asked for: ![…](address "wide"). Anything else in the quotes is only a title. */
+export function pictureSize(title: string | undefined): "small" | "wide" | "beside" | undefined {
+  const asked = /^\s*(small|wide|beside)\b/i.exec(title ?? "")?.[1]?.toLowerCase();
+  return asked === "small" || asked === "wide" || asked === "beside" ? asked : undefined;
+}
+
+/** A picture from the web or a note. One that doesn't load says so, with the way to it. */
 function Picture({ url, alt }: { url: string; alt: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return null;
+  const gate = usePictureGate();
+  if (failed) {
+    const outside = outsideAddress(url);
+    return <span className="reply-picture-missing" role="note">
+      This picture didn&rsquo;t load.{outside ? <> <a href={outside} target="_blank" rel="noopener noreferrer">Open it on {hostOf(outside)}</a></> : null}
+    </span>;
+  }
+  if (!gate.loads(url)) return gate.writing ? null : <HeldPicture address={url} onShow={gate.show} />;
   // User-authored and web media URLs are not known at build time.
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={url} alt={alt} title={alt || undefined} data-view-image={url} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;

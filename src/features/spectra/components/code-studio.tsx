@@ -1,6 +1,5 @@
 "use client";
 
-import { Code2 } from "@/components/icons/glyph-icons";
 import { CODE_LIBRARIES, librariesUsed } from "../code/libraries";
 import { SheetRangeInput } from "./sheet-range-input";
 import { draftPage, useWorkVisualDraft } from "../widgets/visual-drafts";
@@ -64,10 +63,7 @@ import { layerRoot } from "@/components/ui/layer-root";
 import { readSpectraSandboxTheme } from "../embed/theme-tokens";
 import { accessibilityTips } from "./code/accessibility-tips";
 import { codeColors } from "./code/code-colors";
-import { faceOf, useCodeHome } from "./code/code-home";
-import { ProjectFace } from "./code/project-face";
-import { CODE_AVAILABLE, codeHref } from "../code/projects/available";
-import { useSpectraRouter } from "../hooks/use-spectra-router";
+import { useCodeHome } from "./code/code-home";
 import { CodeTray, type CodeProblem, type ConsoleEntry, type TrayPanel } from "./code/code-tray";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -96,6 +92,7 @@ import {
   runtimeSourceHash,
   type PublishedCodeBuildProjection,
 } from "../code/published-build";
+import { buildCode, buildProgramOnDevice, pageFiles } from "../code/build-on-device";
 import {
   inspectCodeNetworkOrigin,
   MAX_CODE_NETWORK_ORIGINS,
@@ -145,6 +142,8 @@ import { useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
 import {
   ArtifactWorkbar,
   WorkbarItemSelector,
+  WorkbarMenuAction,
+  WorkbarMore,
   type CommandBinding,
   type WorkbarModeSpec,
 } from "./artifact-workbar";
@@ -158,7 +157,6 @@ import {
   artifactBlobSha256,
   downloadDocumentBlob,
 } from "./artifact-studio-file-utils";
-import { requestSpectra } from "../data/request";
 import { NumberField } from "@/components/ui/number-field";
 
 type RunState =
@@ -434,11 +432,14 @@ export function CodeStudio({
   binding = false,
   synchronizationReady,
   onActiveRegionChange,
+  visual = false,
 }: {
   artifactId: string;
   artifacts: SpectraArtifact[];
   title: string;
   content: unknown;
+  /** Saved from a chat: it is only itself, and its code is never shown (shared/saved-visual.ts). */
+  visual?: boolean;
   onChange: (content: unknown) => void;
   aiChangedPaths?: string[];
   readOnly: boolean;
@@ -476,10 +477,11 @@ export function CodeStudio({
   const [activeFileId, setActiveFileId] = useState(incoming.entryFileId);
   // Full screen shows code and what it makes side by side. The panel has room for
   // one, so it opens on what the code makes, when it makes something.
-  // In the Library a project is what it makes. Its code is on the Code page.
-  const inLibrary = useCodeHome() === "library";
-  const router = useSpectraRouter();
-  const openInCode = () => router.push(codeHref(artifactId, incoming.project?.id));
+  // Alone, it is what it makes and nothing around it. In the Code page's panel
+  // its files stand by themselves too, each tab being one of the two.
+  const home = useCodeHome();
+  const alone = visual || home === "app";
+  const onlyFiles = !visual && home === "files";
   const [chosenSurface, setSurface] = useState<CodeSurface>(() => {
     const makesSomething =
       incoming.runtime !== "none" && incoming.runtime !== "python" && incoming.visualisation.enabled !== false;
@@ -487,15 +489,11 @@ export function CodeStudio({
     // The split only exists at full width; narrower, it reads as the code.
     if (chosen === "split" && contract.surface !== "full") return "code";
     if (chosen && (chosen === "code" || makesSomething)) return chosen;
-    // On the Code page a project opens on its code, beside what it makes.
-    if (CODE_AVAILABLE && !inLibrary) return makesSomething && contract.surface === "full" ? "split" : "code";
     const mode = incoming.visualisation.openMode;
     if (mode === "preview" || mode === "source") return mode === "preview" ? "preview" : "code";
     return makesSomething ? "preview" : "code";
   });
-  const surface = inLibrary ? "preview" : chosenSurface;
-  // A visual saved from a chat is only itself here: its code waits in the menu.
-  const isVisual = inLibrary && workbook.files.length === 1 && workbook.visualisation.openMode === "preview" && faceOf(workbook).is === "made";
+  const surface = alone ? "preview" : onlyFiles ? "code" : chosenSurface;
   const [sourceMode, setSourceMode] = useState<"code" | "parameters">("code");
   const [fileQuery, setFileQuery] = useState("");
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{
@@ -1345,85 +1343,6 @@ export function CodeStudio({
             ? "Getting Python ready…"
             : "Getting ready to run…",
       );
-      if (workbook.runtime === "browser") {
-        try {
-          const response = await requestSpectra("/api/spectra/runtime/build", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              runtime: "browser",
-              entryFileId: runnable.entryFileId,
-              files: runnable.files,
-            }),
-          });
-          const payload = (await response.json().catch(() => null)) as {
-            build?: {
-              files: CodeFile[];
-              sourceBytes: number;
-              outputBytes: number;
-            };
-            errors?: Array<{
-              message: string;
-              file?: string;
-              line?: number;
-              column?: number;
-            }>;
-            error?: { message?: string } | string;
-          } | null;
-          if (sequence !== runSequenceRef.current) return;
-          if (!response.ok || !payload?.build) {
-            const issues = payload?.errors?.length
-              ? payload.errors
-              : [
-                  {
-                    message:
-                      typeof payload?.error === "string"
-                        ? payload.error
-                        : payload?.error?.message ||
-                          "The browser source could not be prepared safely.",
-                  },
-                ];
-            setProblems([
-              ...assetDiagnostics.map((message, index) => ({
-                id: `asset:${index}`,
-                severity: "error" as const,
-                message,
-              })),
-              ...issues.map((issue) => ({
-                id: uid("problem"),
-                severity: "error" as const,
-                ...issue,
-              })),
-            ]);
-            setRunState("error");
-            setRunMessage(issues[0]!.message);
-            showProblems();
-            return;
-          }
-          setPreviewTests(includeTests ? enabledTests : []);
-          setPreviewFiles(payload.build.files);
-          setPreviewNonce((value) => value + 1);
-          setRunState("loading");
-        } catch (error) {
-          if (sequence !== runSequenceRef.current) return;
-          const message =
-            error instanceof Error
-              ? error.message
-              : "The browser build service could not be reached.";
-          setProblems([
-            ...assetDiagnostics.map((diagnostic, index) => ({
-              id: `asset:${index}`,
-              severity: "error" as const,
-              message: diagnostic,
-            })),
-            { id: uid("problem"), severity: "error", message },
-          ]);
-          setRunState("error");
-          setRunMessage(message);
-          showProblems();
-        }
-        return;
-      }
       if (workbook.runtime === "python") {
         try {
           pythonRunRef.current = runPythonInIsolatedWorker({
@@ -1452,100 +1371,19 @@ export function CodeStudio({
         return;
       }
       try {
-        const response = await requestSpectra("/api/spectra/runtime/build", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            runtime: "react",
-            entryFileId: runnable.entryFileId,
-            files: runnable.files,
-          }),
-        });
-        const payload = (await response.json()) as {
-          ok?: boolean;
-          build?: {
-            js: string;
-            css: string;
-            sourceBytes: number;
-            outputBytes: number;
-          };
-          warnings?: Array<{
-            message: string;
-            file?: string;
-            line?: number;
-            column?: number;
-          }>;
-          errors?: Array<{
-            message: string;
-            file?: string;
-            line?: number;
-            column?: number;
-          }>;
-          error?: { message?: string } | string;
-        };
+        const built = await buildCode({ runtime: workbook.runtime, entryFileId: runnable.entryFileId, files: runnable.files }, { check: true });
         if (sequence !== runSequenceRef.current) return;
-        if (!response.ok || !payload.build) {
-          const issues = payload.errors?.length
-            ? payload.errors
-            : [
-                {
-                  message:
-                    typeof payload.error === "string"
-                      ? payload.error
-                      : payload.error?.message || "The React build failed.",
-                },
-              ];
-          setProblems([
-            ...assetDiagnostics.map((message, index) => ({
-              id: `asset:${index}`,
-              severity: "error" as const,
-              message,
-            })),
-            ...issues.map((issue) => ({
-              id: uid("problem"),
-              severity: "error" as const,
-              ...issue,
-            })),
-          ]);
+        const missing = assetDiagnostics.map((message, index) => ({ id: `asset:${index}`, severity: "error" as const, message }));
+        const said = (issues: typeof built.warnings, severity: "error" | "warning") => issues.map((issue) => ({ id: uid("problem"), severity, ...issue }));
+        setProblems([...missing, ...said(built.ok ? [] : built.errors, "error"), ...said(built.warnings, "warning")]);
+        if (!built.ok) {
           setRunState("error");
-          setRunMessage(issues[0]?.message ?? "The React build failed.");
+          setRunMessage(built.errors[0]?.message ?? "This couldn't be built.");
           showProblems();
           return;
         }
-        const warningRows = (payload.warnings ?? []).map((issue) => ({
-          id: uid("problem"),
-          severity: "warning" as const,
-          ...issue,
-        }));
-        setProblems([
-          ...assetDiagnostics.map((message, index) => ({
-            id: `asset:${index}`,
-            severity: "error" as const,
-            message,
-          })),
-          ...warningRows,
-        ]);
         setPreviewTests(includeTests ? enabledTests : []);
-        setPreviewFiles([
-          {
-            id: uid("preview"),
-            path: "index.html",
-            language: "html",
-            source: '<main id="root"></main>',
-          },
-          {
-            id: uid("preview"),
-            path: "spectra-build.css",
-            language: "css",
-            source: payload.build.css,
-          },
-          {
-            id: uid("preview"),
-            path: "spectra-build.js",
-            language: "javascript",
-            source: payload.build.js,
-          },
-        ]);
+        setPreviewFiles(pageFiles(built));
         setPreviewNonce((value) => value + 1);
         setRunState("loading");
         setRunMessage("Starting…");
@@ -1554,7 +1392,7 @@ export function CodeStudio({
         const message =
           error instanceof Error
             ? error.message
-            : "The React build could not be reached.";
+            : "This couldn't be built.";
         setProblems([
           ...assetDiagnostics.map((diagnostic, index) => ({
             id: `asset:${index}`,
@@ -2099,7 +1937,9 @@ export function CodeStudio({
     setPublishError(null);
     try {
       const expectedSourceHash = await runtimeSourceHash(workbook);
-      const result = await publishCodeBuild(artifactId, expectedSourceHash);
+      const program = workbook.runtime === "python" ? null : await buildProgramOnDevice(workbook);
+      if (program && !program.ok) throw new Error(program.message);
+      const result = await publishCodeBuild(artifactId, expectedSourceHash, program?.build);
       setPublishedBuild(result.build);
       setPublishedContentKey(codeContentKey(workbook));
       appendConsole(
@@ -2309,7 +2149,7 @@ export function CodeStudio({
 
   // What the page found wrong with its own accessibility; a clean page says
   // nothing, so the preview is only the preview.
-  const a11yIssues = a11y && !inLibrary
+  const a11yIssues = a11y && !alone
     ? a11y.imagesWithoutAlt +
       a11y.unnamedControls +
       a11y.unlabelledGraphics +
@@ -2320,7 +2160,7 @@ export function CodeStudio({
     runState === "building" || runState === "loading" || runState === "running";
 
   const draft = useWorkVisualDraft(artifactId);
-  const preview = (
+  const previewWith = (menu: React.ReactNode) => (
     <div className="code-preview-surface relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* A failed run is the one status worth a line: it is the way into the
           detail, so the Visualisation view never reports a failure it gives
@@ -2329,7 +2169,6 @@ export function CodeStudio({
         <button
           type="button"
           onClick={() => {
-            if (inLibrary) return openInCode();
             setFullPreview(false);
             if (surface !== "split" && surface !== "code") setSurface("split");
             setPanel("problems");
@@ -2338,7 +2177,7 @@ export function CodeStudio({
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{runMessage}</span>
-          <span className="code-preview-alert-link">{inLibrary ? "Open in Code" : "Show problems"}</span>
+          <span className="code-preview-alert-link">Show problems</span>
         </button>
       ) : null}
       <div className="code-preview-controls">
@@ -2375,6 +2214,7 @@ export function CodeStudio({
         >
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
+        {menu}
       </div>
       <div className="code-preview-body">
         {draft && draftPage(draft.files) !== null ? (
@@ -2463,6 +2303,7 @@ export function CodeStudio({
       ) : null}
     </div>
   );
+  const preview = previewWith(null);
 
   // The New file / Rename path form. The full surface shows it in the Files
   // rail; a side panel has no rail, so it opens above the editor instead.
@@ -2534,13 +2375,6 @@ export function CodeStudio({
     },
   ];
   const editingSource = sourcePaneVisible && sourceMode === "code";
-  // Tools for working on the code stay with it, on the Code page.
-  const face = inLibrary ? faceOf(workbook).is : null;
-  const inTheLibrary = (id: string) =>
-    id === "open-in-code" ? true
-      : face === "folder" || id === "settings" || id.startsWith("import-") ? false
-        : id === "download-file" || id === "export-archive" ? !isVisual
-          : face === "made" || !id.startsWith("export-");
   const exportReady = Boolean(previewFiles) && runState === "ready";
   /**
    * Control grammar: modes lead, the active file is the context chip, tools sit
@@ -2681,9 +2515,6 @@ export function CodeStudio({
             : []),
         ]
       : []),
-    ...(isVisual
-      ? [{ id: "open-in-code", label: "Open in Code", icon: Code2, priority: "advanced" as const, onSelect: openInCode }]
-      : []),
     {
       id: "settings",
       label: "Settings",
@@ -2709,7 +2540,7 @@ export function CodeStudio({
           : publishedBuild && !publishedStale
             ? Check
             : CloudUpload,
-      priority: isVisual ? "advanced" as const : "essential" as const,
+      priority: "essential" as const,
       keepLabel: true,
       requires: "edit" as const,
       active: Boolean(publishedBuild && !publishedStale),
@@ -2842,17 +2673,37 @@ export function CodeStudio({
           },
         ]
       : []),
-  ].filter(({ id }) => !inLibrary || inTheLibrary(id)).map((action) => (isVisual ? { ...action, tab: undefined } : action)));
+  ]);
+  // Without a bar, a visual's own menu keeps what can be done with the picture, and the files' menu what is done with files.
+  const menuOf = (label: string, keep: (id: string) => boolean) => (
+    <WorkbarMore label={label}>
+      {workbarActions.filter(({ id }) => keep(id)).map(({ id, label: name, icon: Glyph, disabled, hint, onSelect }) => (
+        <WorkbarMenuAction key={id} disabled={disabled} title={hint} onSelect={onSelect}>
+          {Glyph ? <Glyph className="h-4 w-4" /> : null} {id.startsWith("export-") && id !== "export-archive" ? `Save as ${name}` : name}
+        </WorkbarMenuAction>
+      ))}
+    </WorkbarMore>
+  );
+  const inPicture = (id: string) => (id.startsWith("export-") && id !== "export-archive") || id === "publish" || id === "unpublish";
+  const inFiles = (id: string) => id !== "files" && !["export-svg", "export-png", "export-pdf", "export-webm", "export-pages-pdf"].includes(id);
 
   return (
     <div className="code-studio flex h-full min-h-0 w-full min-w-0 flex-col">
       {/* The legacy `code-workbar` hook is deliberately not passed: it carried
           the transitional `overflow-x: auto` rail, and the shared bar must not
           scroll. */}
-      <ArtifactWorkbar
+      {alone ? null : onlyFiles ? (
+        <div className="code-files-bar">
+          {workbook.files.length > 1 && !fileRailOpen ? (
+            <WorkbarItemSelector ariaLabel="File" itemNoun="file" value={activeFile.id} onChange={setActiveFileId} items={workbook.files.map((file) => ({ value: file.id, label: file.path }))} />
+          ) : <span className="truncate">{activeFile.path}</span>}
+          <span className="flex-1" />
+          {menuOf("More for these files", inFiles)}
+        </div>
+      ) : <ArtifactWorkbar
         label="Code actions"
         modes={
-          inLibrary ? [] : isFullscreen
+          isFullscreen
             ? {
                 registry: true,
                 value: MODE_ID_BY_SURFACE[surface],
@@ -2885,18 +2736,14 @@ export function CodeStudio({
             />
           ) : undefined
         }
-        primary={isVisual ? undefined : inLibrary ? {
-          label: "Open in Code",
-          icon: Code2,
-          onSelect: openInCode,
-        } : surface === "preview" && running ? undefined : {
+        primary={surface === "preview" && running ? undefined : {
           label: running ? "Stop" : "Run",
           icon: running ? CircleStop : Play,
           requires: "execute",
           disabled: !running && workbook.runtime === "none",
           onSelect: () => (running ? stopRun() : askRun()),
         }}
-      />
+      />}
       <input
         ref={importRef}
         type="file"
@@ -2998,7 +2845,7 @@ export function CodeStudio({
           />
         ) : null}
         {surface === "preview" ? (
-          <div className="flex min-h-0 min-w-0 flex-1">{face && face !== "made" ? <ProjectFace content={workbook} artifactId={artifactId} name={title} /> : preview}</div>
+          <div className="flex min-h-0 min-w-0 flex-1">{alone ? previewWith(menuOf("More for this", inPicture)) : preview}</div>
         ) : null}
         {surface === "code" || surface === "split" ? (
           <>
@@ -3202,9 +3049,11 @@ export function CodeStudio({
                   <p className="text-micro font-semibold text-[var(--text-primary)]">
                     {workbook.visualisation.title || title}
                   </p>
-                  <p className="text-micro text-[var(--text-tertiary)]">
-                    Isolated preview · {runtimeLabel(workbook.runtime)}
-                  </p>
+                  {alone ? null : (
+                    <p className="text-micro text-[var(--text-tertiary)]">
+                      Isolated preview · {runtimeLabel(workbook.runtime)}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"

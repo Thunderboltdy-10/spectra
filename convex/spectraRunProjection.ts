@@ -139,6 +139,29 @@ export async function lastRunEventSequence(
   return Math.max(run.eventSequence ?? 0, last?.sequence ?? 0);
 }
 
+/*
+ * People know Spectra AI, not the models behind it (docs/ai/HARNESS.md,
+ * "Which model answers"). What is kept of a run and a message names them, for
+ * costs and for whoever runs Spectra, so it is left out where a person's own
+ * page reads it, old rows included.
+ */
+
+/** A run as its owner's page gets it. */
+export function withoutModels(run: Doc<"spectraAiRuns">) {
+  const { modelUsed: _model, meteredUsage: _metered, usage, ...rest } = run;
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return rest;
+  const { byModel: _byModel, model: _usageModel, provider: _provider, ...counts } = usage as Record<string, unknown>;
+  return { ...rest, usage: counts };
+}
+
+/** A message the same way. */
+export function messageWithoutModels(message: Doc<"spectraMessages">): Doc<"spectraMessages"> {
+  const metadata: unknown = message.metadata;
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return message;
+  const { model: _model, provider: _provider, usage: _usage, ...rest } = metadata as Record<string, unknown>;
+  return { ...message, metadata: rest };
+}
+
 export function projectRunTabSummary(run: Doc<"spectraAiRuns">) {
   return {
     _id: run._id,
@@ -155,7 +178,6 @@ export function projectRunTabSummary(run: Doc<"spectraAiRuns">) {
     decision: run.decision,
     finalSummary: run.finalSummary?.slice(0, RUN_SUMMARY_CHARS),
     error: run.error?.slice(0, RUN_ERROR_CHARS),
-    modelUsed: run.modelUsed?.slice(0, 120),
     providerUsed: run.providerUsed?.slice(0, 120),
     attemptCount: run.attemptCount,
     recoveryState: run.recoveryState,
@@ -191,7 +213,6 @@ export function compactStoredRunTabSummary(
     decision: summary.decision,
     finalSummary: bounded(summary.finalSummary, RUN_SUMMARY_CHARS),
     error: bounded(summary.error, RUN_ERROR_CHARS),
-    modelUsed: bounded(summary.modelUsed, 120),
     providerUsed: bounded(summary.providerUsed, 120),
     attemptCount: summary.attemptCount,
     recoveryState: summary.recoveryState,

@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { MAX_WORKING_HELPERS, sweepEndedWorks } from "./workChats";
+import { sweepEndedWorks } from "./workChats";
 
 /*
- * A work has one chat, and helpers it hardly shows (docs/product/WORK.md, "One
- * chat"). What the model is told about helpers is advice; the limits are here.
+ * A work has one chat that lasts (docs/product/WORK.md, "One chat"). Its
+ * helpers are in helpers.test.ts.
  */
 
 const modules = import.meta.glob("./**/*.ts");
@@ -153,78 +153,5 @@ describe("a work's chat", () => {
     await ana.mutation(api.workUnits.update, { workUnitId, edits: [{ kind: "set_status", status: "active" }] });
     expect((await t.run((ctx) => sweepEndedWorks(ctx, Date.now() + 60 * 86_400_000, 400))).removed).toEqual({});
     expect(await t.run((ctx) => ctx.db.get(threadId))).not.toBeNull();
-  });
-});
-
-describe("its helpers", () => {
-  async function chat() {
-    const f = await setup();
-    const workUnitId = await f.work("Economics IA");
-    const { threadId } = await f.ana.mutation(api.workChats.open, { workUnitId });
-    const run = await f.said(threadId, "running");
-    const ask = (name: string, extra: { edits?: string[]; then?: string } = {}) => f.ana.mutation(api.workChats.ask, { ...run, name, task: `Do ${name}`, ...extra });
-    return { ...f, workUnitId, threadId, run, ask };
-  }
-
-  it("are two at a time, have none of their own, and never share an artifact", async () => {
-    const { ana, essay, said, ask } = await chat();
-    const sources = await ask("Sources", { edits: [essay] });
-    await expect(ask("Checker", { edits: [essay] })).rejects.toThrow("HELPER_HOLDS");
-    const checker = await ask("Checker");
-    await expect(ask("Third")).rejects.toThrow("HELPER_LIMIT");
-    expect(MAX_WORKING_HELPERS).toBe(2);
-    const own = await said(checker.threadId, "running");
-    await expect(ana.mutation(api.workChats.ask, { ...own, name: "Nested", task: "x" })).rejects.toThrow("HELPER_NESTED");
-    expect(await ana.query(api.workChats.heldBy, { threadId: checker.threadId, artifactId: essay })).toBe("Sources");
-    expect(sources.joined).toBeNull();
-  });
-
-  it("belong to a work's chat only", async () => {
-    const { ana, said, loose } = await setup();
-    const run = await said(await loose("Anything"), "running");
-    await expect(ana.mutation(api.workChats.ask, { ...run, name: "Helper", task: "x" })).rejects.toThrow("HELPER_NEEDS_WORK");
-  });
-
-  it("tell the chat when they are back, and the same name is the same helper", async () => {
-    const { t, ana, workUnitId, threadId, run, ask, said } = await chat();
-    const first = await ask("Sources");
-    const job = await said(first.threadId);
-    await t.run((ctx) => ctx.db.patch(run.runId, { status: "completed" }));
-    await ana.mutation(api.workChats.report, { ...job, report: "Found three." });
-    const messages = await t.run((ctx) => ctx.db.query("spectraMessages").withIndex("by_thread_ordinal", (q) => q.eq("threadId", threadId)).collect());
-    expect(messages.at(-1)).toMatchObject({ role: "assistant", content: "Found three.", metadata: { helper: { name: "Sources" } } });
-    expect((await ana.query(api.workChats.about, { workUnitId }))?.helpers).toMatchObject([{ name: "Sources", state: "done", report: "Found three." }]);
-    expect((await ask("sources")).threadId).toBe(first.threadId);
-  });
-
-  it("keep what they found in the chat even when they come back while it answers", async () => {
-    const { t, ana, threadId, ask, said } = await chat();
-    const helper = await ask("Sources", { then: "Write the paragraph" });
-    const job = await said(helper.threadId);
-    // The chat's run has only just started: there is nothing yet that could take this in.
-    expect(await ana.mutation(api.workChats.report, { ...job, report: "Made **Slides** (id `z973yzperd8s687wrwhprcyaa98mzpsv`)." })).toEqual({ goOn: null });
-    const messages = await t.run((ctx) => ctx.db.query("spectraMessages").withIndex("by_thread_ordinal", (q) => q.eq("threadId", threadId)).collect());
-    expect(messages.at(-1)).toMatchObject({ content: "Made **Slides**.", metadata: { helper: { name: "Sources" } } });
-  });
-
-  it("say what each is on this moment, to the work's chat and its owner only", async () => {
-    const { t, ana, ben, threadId, ask, said } = await chat();
-    const helper = await ask("Sources");
-    expect(await ana.query(api.workChats.helping, { threadId })).toMatchObject([{ name: "Sources" }]);
-    const job = await said(helper.threadId, "running");
-    await ana.mutation(api.spectraRuns.appendEvents, { ...job, events: [{ type: "reasoning_delta", payload: { content: "**Weighing the sources**\n\nTwo look sound." } }] });
-    expect(await ana.query(api.workChats.helping, { threadId })).toMatchObject([{ name: "Sources", doing: "Weighing the sources" }]);
-    expect(await ana.query(api.workChats.helping, { threadId: helper.threadId })).toEqual([]);
-    expect(await ben.query(api.workChats.helping, { threadId })).toEqual([]);
-    await t.run((ctx) => ctx.db.patch(job.runId, { status: "completed" }));
-    expect(await ana.query(api.workChats.helping, { threadId })).toEqual([]);
-  });
-
-  it("never stand among the person's own threads or on the island", async () => {
-    const { ana, ask, said } = await chat();
-    const helper = await ask("Sources");
-    await said(helper.threadId);
-    const listed = await ana.query(api.spectraThreads.list, {});
-    expect(JSON.stringify(listed)).not.toContain(helper.threadId);
   });
 });

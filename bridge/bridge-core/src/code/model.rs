@@ -25,14 +25,14 @@ impl Agent {
     }
 }
 
-/// How much an agent may do without asking. There is no "never ask": a page
-/// can't turn the questions off.
+/// How a conversation works. How much goes without asking is `permit.rs`: Full access isn't
+/// one of these, and a page can't turn it on alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
-    /// Asks before it changes a file or runs a command that could change something.
+    /// "Careful": before it changes a file or runs a command that could change something.
     Ask,
-    /// Changes files in the folder on its own, and still asks about the rest.
+    /// What the person chose, "Balanced" unless they chose otherwise.
     Edits,
     /// Reads and plans; changes nothing.
     Plan,
@@ -133,6 +133,9 @@ pub enum State {
 pub struct FileEdit {
     pub path: String,
     pub diff: String,
+    /// `added`, `changed` or `removed`; empty when the program didn't say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,9 +162,15 @@ pub struct Ask {
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// What a command is for, in words, as the program put it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// "Allow in this thread" can be offered as well as "Allow".
     #[serde(default)]
     pub keep: bool,
+    /// What isn't asked about any more after "Don't ask again". Without it that isn't offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
 }
@@ -235,6 +244,18 @@ pub struct Answer {
     /// For a question: the answer to each, by its words.
     #[serde(default)]
     pub answers: std::collections::BTreeMap<String, String>,
+    /// No answer came from the person. It doesn't go ahead, and it isn't kept as their no.
+    #[serde(default)]
+    pub unanswered: bool,
+}
+
+impl Answer {
+    pub fn none() -> Self {
+        Self { decision: Decision::Deny, answers: Default::default(), unanswered: true }
+    }
+    pub fn is_no(&self) -> bool {
+        self.decision == Decision::Deny
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -243,11 +264,54 @@ pub enum Decision {
     Allow,
     /// The same kind of thing again, until this thread's agent is closed.
     AllowThread,
+    /// The same kind of thing again, in this project, until the person takes it back.
+    AllowAlways,
     Deny,
+}
+
+/// A message for an agent, with what goes along with it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Message {
+    /// Spectra's own id for it. Empty when nobody needs to know it again.
+    pub id: String,
+    pub text: String,
+    pub pictures: Vec<Picture>,
+}
+
+impl Message {
+    pub fn plain(text: &str) -> Self {
+        Self { text: text.into(), ..Self::default() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Picture {
+    pub media_type: String,
+    pub base64: String,
+}
+
+/// What a turn used, for one model.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub model: String,
+    /// All that went in, with what was read from the cache and written to it.
+    pub input: u64,
+    pub cached: u64,
+    pub cache_written: u64,
+    pub output: u64,
+    pub thinking: u64,
+    /// How long the conversation was at the last question to the model, and how long it can be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
 }
 
 /// What a line from an agent, or a word from the person, comes to.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Out {
     /// A line for the agent.
     Write(String),
@@ -255,12 +319,50 @@ pub enum Out {
     Item(Item),
     /// More words for an item that is open.
     Append { id: String, text: String },
+    /// One of Spectra's own tools is being called, and its arguments are still being written.
+    Draft { id: String, name: String, text: String },
     Native(String),
     Mode(Mode),
     /// The turn began (again).
     Began,
     /// The turn is over: the agent waits for the next message.
     Ended,
+    /// The conversation is open: with which model, and whether a key pays instead of the plan.
+    Ready { model: Option<String>, api_key: Option<String> },
+    /// Where the conversation is now, in the program's own words, to come back to later.
+    Point(String),
+    /// The program has taken this message in.
+    Took(String),
+    /// One of Spectra's own tools has its answer in the conversation.
+    Heard,
+    /// It is back before the point it was asked to go back to.
+    WentBack,
+    /// The thread the others are attached to, so that none of them shows in Codex's own list.
+    Source(String),
+    /// The conversation can't be kept by this version of the program without showing in its list.
+    Unkept,
+    Usage(Usage),
+    /// The conversation so far was summed up to make room.
+    Compacted,
+    /// The plan's limit is reached.
+    Limit(Limit),
+    /// What is left of the plan, as the program says it. `whole`: it was asked for all of it.
+    Left { said: serde_json::Value, whole: bool },
+    /// The turn failed. `kind` when the program said what it was.
+    Trouble { kind: Option<&'static str>, said: String },
+}
+
+/// Which limit is reached: of one family of models, or the plan's own for its session or its week.
+/// Neither when the program doesn't say.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Limit {
+    /// In milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 /// The longest text one item keeps. A build log can be endless; its start and

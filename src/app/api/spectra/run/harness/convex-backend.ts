@@ -1,13 +1,21 @@
-import { embedSections, embedShown, sectionNoun, shownSections } from "../../../../../../shared/embed-sections";
+import { thoughtNote } from "@/features/spectra/ai/harness/handover";
+import { embedSize, sheetGraph, sheetGraphs, embedSections, embedShown, sectionNoun, shownSections } from "../../../../../../shared/embed-sections";
 import { commandCanBeReversed } from "../../../../../../shared/run-undo";
 import type { MemoryChange, MemoryChangeResult } from "../../../../../../shared/memory-files";
 import type {
+  ModelsPort,
   ArtifactSnapshot,
   CommandRequest,
   CommandResult,
+  DataFileAsk,
+  PictureAsk,
+  MadeFile,
   BringConversation,
   HarnessBackend,
+  ScheduleRead,
   HelpersPort,
+  CodePort,
+  CodeProjectsPort,
   LibraryItem,
   SearchHit,
   SearchKind,
@@ -25,7 +33,7 @@ import type { AgentDraftChecks, AgentReleaseRow, AgentReleaseState } from "@/fea
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "@/features/spectra/artifacts/types";
 import type { CommentRow } from "@/features/spectra/ai/harness/comments";
 import type { EmbedRow, EmbedState } from "@/features/spectra/ai/harness/embeds";
-import type { IncomingInvitation, SharingInvitation, SharingLink, SharingMember, SharingState } from "@/features/spectra/ai/harness/sharing";
+import { isSharedPlace, SHARED_KINDS, type IncomingInvitation, type SharedKind, type SharingInvitation, type SharingLink, type SharingMember, type SharingState } from "@/features/spectra/ai/harness/sharing";
 import type { SuggestedChange } from "../../../../../../shared/suggested-edits";
 import type { VersionRow, VersionSource } from "@/features/spectra/ai/harness/versions";
 import { deviceStoreCall } from "@/lib/device-store";
@@ -36,26 +44,43 @@ import { parseModelOperation, type ModelOperation } from "@/features/spectra/ope
 import type { PassageEdit } from "@/features/spectra/operations/passage-edit";
 import { conductParallelResearch } from "@/features/spectra/sources/research/parallel-search";
 import { pagePictures } from "@/features/spectra/sources/research/page-pictures";
-import { applicationApprovalCategory, applicationCommandCategory, LOCAL_FILE_COMMANDS } from "../../../../../../shared/ai-application-approval";
+import { applicationApprovalCategory, applicationCommandCategory, LOCAL_FILE_COMMANDS, SCHEDULE_COMMANDS, SCHEDULE_REFUSED } from "../../../../../../shared/ai-application-approval";
 import { unpackOperationInput } from "../../../../../../shared/operation-content";
-import { nativeFormatForType, nativeTypeKeyFor } from "../../../../../../shared/native-formats";
+import { lensRouteFor, nativeFormatForType, nativeTypeKeyFor } from "../../../../../../shared/native-formats";
 import { SEMANTIC_KINDS, type SemanticResult, type SemanticSearchResponse } from "../../../../../../shared/semantic-types";
 import { loadAgent, type LoadedAgent } from "./agents";
 import { classMarkerWorkspace } from "../../../../../../shared/agents/builtin";
 import { prepareStoredAttachments, type StoredAttachment } from "./attachments";
 import { attachmentParts, readPlaces } from "./environment";
-import { localFileCountForApplicationCommand } from "./authority";
-import { executeApplicationCommand, executeOperation, newWorkHome, rows, type EffectContext } from "./effects";
-import { act, mutate, query, safeJson } from "./io";
+import { localFileCountForApplicationCommand } from "./local-files";
+import { beginWork, executeApplicationCommand, executeOperation, newWorkHome, rows, type EffectContext, type PendingWork } from "./effects";
+import { act, askedAgain, mutate, query, safeJson, wasAnswered } from "./io";
 import { keptMail, mailTrouble, type MailStatus } from "./kept-mail";
+import { inboxFileNames, inboxPlaces, readInboxEmail, searchInboxes } from "./mail-command";
 import { openSyncedFile, readFromBackup, readStoredFile, workBehindRow } from "./stored-files";
 import { isSchoolApiPurpose, readSchoolApi, schoolRecordLines, readSchoolTaskOfWork } from "./school-read";
 import { plainTextFromStored } from "@/features/spectra/rich-content/adapters";
 import { executeThreadRead } from "./thread-read";
-import { helpersCanRun, helpersPort, type WorkChat } from "./helpers";
+import { readOutsideEvents, writableCalendars } from "./outside-calendar";
+import type { OutsideOccurrence } from "@/features/spectra/calendar/data/outside-server";
+import { CODE_AVAILABLE } from "@/features/spectra/code/projects/available";
+import type { ToolContext } from "@/features/spectra/ai/harness/types";
+import type { AskBuild } from "@/features/spectra/code/build-for-run";
+import { onDevice } from "@/features/spectra/device-jobs/ask";
+import { dataFiles, keepMade, keptText } from "./data-files";
+import type { DeviceAnswer, DeviceAsk } from "@/features/spectra/device-jobs/types";
+import { codeProjectsPort } from "./code-projects";
+import { codePort } from "./code-port";
+import { isSavedVisual, VISUAL } from "../../../../../../shared/saved-visual";
+import { helpersCanRun, helpersPort, readWorkChat, type WorkChat } from "./helpers";
+import { modelsPort } from "./chat-models";
 import { revertRun } from "./revert-run";
+import { readConvexError } from "../../../../../../shared/convex-error.mjs";
+import { TEXT_HOLDS_EMBEDS } from "../../../../../../shared/text-embeds";
+import { textEmbedPlaces } from "@/features/spectra/operations/reference-content";
+import { NOT_CHECKED } from "../../../../../../shared/permissions";
 import { DEFAULT_PERMISSION_PREFS, deniedResult, permissionDecision, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
-import { PERMISSION_CATEGORY_LABELS, type PermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
+import { PERMISSION_CATEGORY_LABELS, type PermissionArea, type PermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
 
 const isArtifactTypeKey = (value: string): value is ArtifactTypeKey => (ARTIFACT_TYPE_KEYS as readonly string[]).includes(value);
 
@@ -83,8 +108,12 @@ export type ConvexBackendInput = {
   /** The outside assistant acting for the owner, when the edit comes through MCP. */
   assistantName?: string;
   permissions?: PermissionPrefs;
+  /** The go-ahead of what the person said last, for the helpers this run asks (convex/letIn.ts). */
+  goAhead?: () => string | undefined;
   /** The work this conversation belongs to, and the helpers it can ask. */
   workChat?: WorkChat | null;
+  /** A schedule's run: what it may do, and the artifacts its schedule made. */
+  schedule?: { mail: boolean; made: readonly string[] };
 };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -105,12 +134,8 @@ function permissionRequired(error: unknown) {
 }
 
 function plainError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  return message
-    .replace(/^Uncaught Error:\s*/i, "")
-    .replace(/^[A-Z][A-Z0-9_]{3,}:\s*/, "")
-    .split("\n")[0]!
-    .slice(0, 600);
+  const message = readConvexError(error).message || "Spectra couldn't do that just now.";
+  return message.replace(/^[A-Z][A-Z0-9_]{3,}:\s*/, "").split("\n")[0]!.slice(0, 600);
 }
 
 /** `Date.prototype.getTimezoneOffset()` for an IANA zone: minutes to add to local time to reach UTC. */
@@ -160,6 +185,20 @@ export function degradedNote(mode: SemanticSearchResponse["mode"], reason?: Sear
   if (mode === "words_only" || reason)
     return "\n(Search matched exact words only right now, not meaning: try the words the item would contain, or list_library.)";
   return "";
+}
+
+/** An event on Google Calendar, Outlook or a calendar link. What it says is something they received, like an email. */
+function outsideLine(event: OutsideOccurrence & { id: string }, timeZone: string, named: boolean) {
+  const clock = (at: number, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: event.allDay ? "UTC" : timeZone, ...options }).format(at);
+  const day = clock(event.startAt, { weekday: "short", day: "numeric", month: "short" });
+  const when = event.allDay
+    ? `all day ${day}${event.endAt - event.startAt > 86_400_000 ? ` to ${clock(event.endAt - 1, { weekday: "short", day: "numeric", month: "short" })}` : ""}`
+    : `${day}, ${clock(event.startAt, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} – ${clock(event.endAt, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+  return `- ${[
+    event.title, when, `in ${event.layerName}`, event.location ? `at ${event.location}` : "",
+    !event.writable ? "can only be read" : event.guests ? "other people are invited, so it is changed in its own calendar" : `itemId ${event.id}`,
+    event.repeats ? "one date of a repeating event" : "", named && event.description ? `notes: ${event.description.replace(/\s+/g, " ").slice(0, 200)}` : "",
+  ].filter(Boolean).join(", ")}`;
 }
 
 /** Repeating lessons read as one line with their other dates, not one line per week. */
@@ -213,6 +252,7 @@ function calendarItemLine(item: Record<string, unknown>, timeZone: string) {
   const parts = [
     `${text(item.title) || "Untitled"} [${text(item.kind) || "item"}]`,
     item.allDay ? `all day ${when(item.startAt).split(",")[0]}` : `${when(item.startAt)}${item.endAt ? ` – ${when(item.endAt)}` : ""}`,
+    item.status === "completed" ? "done" : "",
     item.sourceLocked ? "official, cannot move" : "",
     `itemId ${String(item.id ?? "")}`,
     typeof item.revision === "number" ? `revision ${item.revision}` : "",
@@ -221,6 +261,18 @@ function calendarItemLine(item: Record<string, unknown>, timeZone: string) {
     notes ? `notes: ${notes.slice(0, 200)}` : "",
   ];
   return `- ${parts.filter(Boolean).join(", ")}`;
+}
+
+type OutsideTask = { id: string; title: string; dueAt?: number; doneAt?: number };
+
+/** Their Google Tasks and To Do lists: what is due by the end of the range or has no day, and what was done in it. */
+export function outsideTaskLines(tasks: readonly OutsideTask[], range: { from: number; to: number; title?: string }, timeZone: string) {
+  const wanted = range.title?.trim().toLowerCase();
+  const kept = tasks.filter(({ title, dueAt, doneAt }) => wanted ? title.toLowerCase().includes(wanted) : doneAt === undefined ? (dueAt ?? 0) < range.to : doneAt >= range.from && doneAt < range.to);
+  if (!kept.length) return "";
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short" });
+  const lines = kept.slice(0, 40).map(({ id, title, dueAt, doneAt }) => `- ${[title, dueAt ? `due ${day.format(dueAt)}` : "no day", doneAt === undefined ? "" : "done", `itemId ${id}`].filter(Boolean).join(", ")}`);
+  return `From Google Tasks and To Do:\n${lines.join("\n")}${kept.length > 40 ? "\n(More exist; find one with title.)" : ""}`;
 }
 
 const SYLLABUS_GUIDE_CACHE_MS = 60 * 60_000;
@@ -238,6 +290,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
   readonly affected: Array<{ type: string; id: string }> = [];
 
   readonly helpers?: HelpersPort;
+  readonly models?: ModelsPort;
+  readonly codeProjects?: CodeProjectsPort;
+  readonly code?: CodePort;
   /** A helper may be changing something: the chat asks before it changes the same. */
   private helpersWork = false;
 
@@ -245,13 +300,42 @@ export class ConvexHarnessBackend implements HarnessBackend {
     this.timeZone = input.timeZone;
     this.toolOperations = new Map(Object.entries(input.toolOperations ?? {}));
     const chat = input.workChat;
-    if (chat?.role !== "main" || !input.threadId) return;
-    this.helpersWork = chat.helpers.some((helper) => helper.state === "working");
+    if (CODE_AVAILABLE && input.threadId) {
+      const code = chat?.work?.code;
+      const ownCopy = chat?.role === "helper" ? (chat.helper.copyId ?? code?.copyId) : code?.copyId;
+      this.codeProjects = codeProjectsPort(
+        { actorClerkId: input.actorClerkId, ...(code ? { own: { artifactId: String(code.artifactId), title: chat!.work!.title, placed: Boolean(code.place) } } : {}) },
+        // Beside the project's folder, whatever is on: the item only says where it is.
+        async (item, signal) => {
+          const made = await this.createArtifact({ type: "code", ...item, online: true }, signal);
+          if ("away" in made && made.away) throw new Error("The Library can't be reached.");
+          return { id: made.id!, title: made.title! };
+        },
+      );
+      this.code = codePort({
+        actorClerkId: input.actorClerkId,
+        ...(code ? { own: { artifactId: String(code.artifactId), placed: Boolean(code.place), ...(ownCopy ? { copyId: ownCopy } : {}) } } : {}),
+        // A schedule reads what is on GitHub: nobody is there, and the computer may be off.
+        onComputer: !input.schedule,
+        projects: this.codeProjects,
+        ...(input.goAhead ? { goAhead: input.goAhead } : {}),
+        helperCopy: async (name) => {
+          const helper = (await readWorkChat(input.actorClerkId, input.threadId!).then((now) => (now?.role === "main" ? now.helpers : []))).find((each) => each.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+          return helper && (helper.copyId ?? null);
+        },
+      });
+    }
+    if (chat?.role === "helper" || chat?.role === "earlier" || !input.threadId) return;
+    if (!input.schedule) this.models = modelsPort({ actorClerkId: input.actorClerkId, threadId: input.threadId });
+    this.helpersWork = Boolean(chat?.helpers.some((helper) => helper.state !== "done" && helper.state !== "stopped"));
     if (helpersCanRun()) this.helpers = helpersPort({ ...input, threadId: input.threadId }, () => (this.helpersWork = true));
   }
 
   /** Two never change one artifact at once: a helper keeps to what it was given and what it made, and the chat leaves that alone meanwhile. */
   private async leftAlone(artifactId: string) {
+    const { schedule } = this.input;
+    if (schedule)
+      return schedule.made.includes(artifactId) || this.affected.some((each) => each.id === artifactId) ? null : "A schedule changes only what it made itself. Make a new artifact, or say in your answer what should change.";
     const chat = this.input.workChat;
     if (chat?.role === "helper") {
       if (chat.helper.edits.some((each) => each.id === artifactId) || this.affected.some((each) => each.id === artifactId)) return null;
@@ -259,18 +343,19 @@ export class ConvexHarnessBackend implements HarnessBackend {
       return made && made === this.input.threadId ? null : "That isn't one of the artifacts this job may change. Make a new one, or put what should change in your report.";
     }
     if (!this.helpersWork || !this.input.threadId) return null;
-    const holder = await query<unknown & object, string | null>("workChats:heldBy", { actorClerkId: this.actorClerkId, threadId: this.input.threadId, artifactId }).catch(() => null);
+    const holder = await query<unknown & object, string | null>("helpers:heldBy", { actorClerkId: this.actorClerkId, threadId: this.input.threadId, artifactId }).catch(() => null);
     return holder ? `Your helper ${holder} is changing that artifact now. Do another part, and come back to it once ${holder} is back.` : null;
   }
 
   /** What a work's chat or its helper makes is part of that work, without anyone having to say so. */
   private async joinWork(artifactId: string, type: ArtifactTypeKey) {
     const chat = this.input.workChat;
-    if (!chat || chat.role === "earlier" || type === "planner_task") return;
+    if (!chat?.work || chat.role === "earlier" || type === "planner_task") return;
     // Full, or taken away meanwhile: the artifact is made all the same.
     await mutate("workUnits:update", {
       actorClerkId: this.actorClerkId,
       workUnitId: chat.work.workUnitId,
+      byAi: true,
       edits: [{ kind: "add_links", links: [{ artifactId, role: type === "flashcard_deck" || type === "quiz" ? "practice" : "material" }] }],
     }).catch(() => null);
   }
@@ -289,7 +374,13 @@ export class ConvexHarnessBackend implements HarnessBackend {
       label,
       ...(this.input.assistantName ? { assistantName: this.input.assistantName } : {}),
       onUiEvent: this.input.onUiEvent,
+      askBuild: this.askBuild(signal),
     };
+  }
+
+  /** The person's device builds a run's code (code/build-for-run.ts). */
+  private askBuild(signal: AbortSignal): AskBuild {
+    return (ask, key) => onDevice(ask, { key: `${this.input.runId ?? crypto.randomUUID()}:${key}`, signal, ...(this.input.threadId ? { threadId: this.input.threadId } : {}) });
   }
 
   /** Record operations for one tool call, durably bound to it. */
@@ -313,11 +404,13 @@ export class ConvexHarnessBackend implements HarnessBackend {
   }
 
   private async ensureApproved(toolCallId: string) {
-    await mutate("spectraHarness:ensureApproved", {
+    await askedAgain(() => mutate("spectraHarness:ensureApproved", {
       actorClerkId: this.actorClerkId,
       runId: this.input.runId,
       executionId: this.input.executionId,
       toolCallId,
+    })).catch((error) => {
+      throw wasAnswered(error) ? error : new Error("AI_PERMISSION_UNCHECKED: The server gave no answer.");
     });
   }
 
@@ -367,7 +460,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       if (local) categories.add("bridge_files");
       const permissions = this.input.permissions ?? DEFAULT_PERMISSION_PREFS;
       const denied = [...categories].find((category) => permissionDecision("irreversible", category, permissions) === "deny");
-      if (denied) return new Response(deniedResult(denied), { status: 403 });
+      if (denied) return new Response(permissions.unread ? NOT_CHECKED : deniedResult(denied), { status: 403 });
       const asking = [...categories].filter((category) => permissionDecision("irreversible", category, permissions) === "ask");
       if (asking.length && !request.approved) {
         return Response.json({ pause: {
@@ -376,7 +469,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
           ...(asking.length === 1 ? { category: asking[0] } : {}),
         } });
       }
-    }, this.input.runId);
+    }, this.input.runId, this.input.goAhead?.());
     if (!response.ok) return { ok: false, content: await response.text() };
     const result = await response.json() as { changed?: boolean; summary?: string; notes?: string[]; pause?: CommandResult["pause"] };
     if (result.pause) return { ok: false, content: "", pause: result.pause };
@@ -433,6 +526,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
       : null;
     let readOnlyReason = syllabus ? "is a read-only course document from the official IB guide. Offer a copy to annotate, or write alongside it" : "";
     if (onComputer && !live) {
+      if (artifact.ownership === "shared")
+        throw new Error(`*${text(artifact.title) || "This artifact"}* is kept on its owner's computer, so nothing of it can be read here. It can once they move it online.`);
       const backup = await readFromBackup(id, type);
       if (!backup)
         throw new Error(`*${text(artifact.title) || "This artifact"}* is kept on the person's computer, which isn't reachable right now, and it has no backup. It opens once that computer is on with Spectra running.`);
@@ -450,6 +545,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       ...(schoolDetails ? { schoolDetails } : {}),
       id: String(artifact._id ?? id),
       type,
+      ...(isSavedVisual(artifact) ? { visual: true } : {}),
       title: text(current.title) || "Untitled",
       content: current.content,
       ...(text(current.summary) ? { summary: text(current.summary) } : {}),
@@ -460,15 +556,40 @@ export class ConvexHarnessBackend implements HarnessBackend {
     };
   }
 
+  /** Artifacts made ready and not filled yet, by id. */
+  private readonly begun = new Map<string, PendingWork>();
+
+  async beginArtifact(input: { type: ArtifactTypeKey; title: string; workspaceId?: string }, signal: AbortSignal) {
+    const home = await newWorkHome(input.type);
+    if (home.away || signal.aborted) return null;
+    const workspaceId = input.workspaceId ?? this.input.workspaceId;
+    const pending = await beginWork(
+      { actorClerkId: this.actorClerkId, runId: this.input.runId, executionId: this.input.executionId, threadId: this.input.threadId },
+      { blueprintKey: input.type, title: input.title, ...(workspaceId ? { workspaceId } : {}), ...(home.storeId ? { storeId: home.storeId } : {}) },
+    );
+    this.begun.set(pending.artifactId, pending);
+    return pending.artifactId;
+  }
+
+  /** Takes away the pages nothing was written in: their calls failed or never came. */
+  async dropBegun() {
+    const empty = [...this.begun.keys()];
+    this.begun.clear();
+    for (const artifactId of empty)
+      await mutate("spectraArtifacts:discardPendingForRun", { actorClerkId: this.actorClerkId, runId: this.input.runId, executionId: this.input.executionId, artifactId }).catch(() => null);
+  }
+
   async createArtifact(
     input: {
       type: ArtifactTypeKey;
+      visual?: boolean;
       title: string;
       content: Record<string, unknown>;
       summary: string;
       workspaceId?: string;
       toolCallId: string;
       online?: boolean;
+      begunId?: string;
     },
     signal: AbortSignal,
   ) {
@@ -495,8 +616,11 @@ export class ConvexHarnessBackend implements HarnessBackend {
       const { affected } = await executeOperation(this.actorClerkId, this.input.runId, operationId!, operation, {
         ...this.effectContext(signal, `Creating *${input.title}*`),
         home: home.away ? {} : home,
+        ...(input.visual ? { visual: true } : {}),
+        ...(input.begunId && this.begun.has(input.begunId) ? { pending: this.begun.get(input.begunId)! } : {}),
       });
       this.executedAny = true;
+      if (input.begunId) this.begun.delete(input.begunId);
       this.affected.push(...affected);
       const id = affected.find((entry) => entry.type === "artifact")?.id;
       if (!id) throw new Error("Your new artifact wasn't saved.");
@@ -565,7 +689,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     if (!staged.requiresConfirmation) return;
     const permissions = this.input.permissions ?? DEFAULT_PERMISSION_PREFS;
     const denied = staged.approvalCategories.find(category => permissionDecision("irreversible", category, permissions) === "deny");
-    if (denied) return { ok: false, content: deniedResult(denied) };
+    if (denied) return { ok: false, content: permissions.unread ? NOT_CHECKED : deniedResult(denied) };
     try {
       await this.ensureApproved(toolCallId);
     } catch (error) {
@@ -678,7 +802,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
   async stageCommand(request: CommandRequest) {
     if (this.toolOperations.has(request.toolCallId)) return;
     const { operation, requiresConfirmation } = await this.commandOperation(request);
-    await this.record(request.toolCallId, [{ operation, requiresConfirmation }]);
+    const [operationId] = await this.record(request.toolCallId, [{ operation, requiresConfirmation }]);
+    // An email waits in Drafts, where it is safe whatever is answered.
+    if (request.command === "send_email") await mutate("spectraApplicationWrites:holdEmail", { runId: this.input.runId, executionId: this.input.executionId, operationId: operationId! });
   }
 
   /** A look an outside assistant takes has no run to be recorded on, and nothing to undo or approve. */
@@ -695,6 +821,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
 
   async runCommand(request: CommandRequest, signal: AbortSignal): Promise<CommandResult> {
     if (!this.input.runId) return this.lookWithCommand(request, signal);
+    if (this.input.schedule && !(this.input.schedule.mail && SCHEDULE_COMMANDS.has(request.command))) return { ok: false, content: plainError(new Error(SCHEDULE_REFUSED)) };
     let operationId = this.toolOperations.get(request.toolCallId)?.[0];
     let operation: ModelOperation;
     let requiresConfirmation: boolean;
@@ -735,7 +862,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
         ...this.effectContext(signal),
         onUiEvent: (event) => {
           uiEvents.push(event);
-          this.input.onUiEvent?.(event);
+          if (!request.unseen) this.input.onUiEvent?.(event);
         },
       });
       this.executedAny = true;
@@ -761,12 +888,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
   }
 
   async checkCode(content: unknown) {
-    const { checkCode } = await import("@/features/spectra/code/check-server");
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), 20_000);
-    });
-    return Promise.race([checkCode(content), late]).finally(() => clearTimeout(timer));
+    const { checkCodeForRun } = await import("@/features/spectra/code/build-for-run");
+    return checkCodeForRun(content, this.askBuild(AbortSignal.timeout(40_000)));
   }
 
   async listLibrary(input: { query?: string; type?: string; folderId?: string; limit: number }): Promise<LibraryItem[]> {
@@ -849,7 +972,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     const kind = text(shown.kind) as LibraryItem["kind"];
     const nativeFormat = text(target?.nativeFormat ?? (item.source as Record<string, unknown> | undefined)?.nativeFormat);
     const storedType = text(shown.typeKey ?? shown.blueprintKey);
-    const type = storedType === "resource" ? (nativeTypeKeyFor(nativeFormat) ?? storedType) : storedType;
+    const type = storedType === "resource" ? (nativeTypeKeyFor(nativeFormat) ?? storedType) : nativeFormat === VISUAL ? VISUAL : storedType;
     const path = Array.isArray(item.parentPath)
       ? item.parentPath.map((entry) => (typeof entry === "string" ? entry : text((entry as Record<string, unknown>)?.name))).filter(Boolean)
       : [];
@@ -937,10 +1060,20 @@ export class ConvexHarnessBackend implements HarnessBackend {
     }
   }
 
+  /** What was done for a reply, for whoever goes on from it. */
+  private async readSteps(threadId: string, messageId: string): Promise<string> {
+    const found = await query<unknown & object, { steps: Array<{ label: string; status: string; detail?: string; output?: string }>; thought: string }>("threadSteps:ofReply", { actorClerkId: this.actorClerkId, threadId, messageId }).catch(() => null);
+    if (!found) return "Could not read the steps of that message. Use the id of a reply of this conversation.";
+    if (!found.steps.length && !found.thought) return "Nothing is kept of what was done for that message: it had no steps, or it is more than a week old.";
+    const steps = found.steps.map((step) => `- ${step.label}${step.status === "error" ? " (failed)" : step.status === "running" ? " (not finished)" : ""}${step.detail ? `: ${step.detail}` : ""}${step.output ? `\n${step.output}` : ""}`);
+    return clip([found.thought && thoughtNote(found.thought), steps.length && `Steps, in order:\n${steps.join("\n")}`].filter(Boolean).join("\n\n"), 24_000);
+  }
+
   async readThread(input: ThreadReadRequest): Promise<string> {
     const threadId = input.threadId ?? this.input.threadId;
     if (input.query) return this.findInThread(input.query, threadId);
     if (!threadId) return "There is no conversation to read. Find one with search (kinds: thread).";
+    if (input.messageId && input.steps) return this.readSteps(threadId, input.messageId);
     const from = input.before ?? input.after;
     const result = (await executeThreadRead(this.actorClerkId, {
       threadId,
@@ -975,13 +1108,18 @@ export class ConvexHarnessBackend implements HarnessBackend {
     return clip(`${lines.join("\n\n")}${pages.length ? `\n\n(Read on: ${pages.join("; ")})` : ""}`);
   }
 
-  async readAttachment(input: { file: string }) {
-    const found = await query<unknown & object, { file: StoredAttachment | null; pages?: StoredAttachment[]; names: string[] }>("spectraRuns:threadAttachment", {
+  /** A file of this conversation, by its id or name: one the person attached, or one a step made. */
+  private threadFile(file: string) {
+    return query<unknown & object, { file: StoredAttachment | null; pages?: StoredAttachment[]; names: string[] }>("spectraRuns:threadAttachment", {
       actorClerkId: this.actorClerkId,
       runId: this.input.runId,
       ...(this.input.threadId ? { threadId: this.input.threadId } : {}),
-      file: input.file.trim().slice(0, 300),
+      file: file.trim().slice(0, 300),
     });
+  }
+
+  async readAttachment(input: { file: string }) {
+    const found = await this.threadFile(input.file);
     if (!found.file) return { missing: found.names };
     return { name: found.file.name, parts: attachmentParts(await prepareStoredAttachments([found.file, ...(found.pages ?? [])], { whole: true }), { whole: true }) };
   }
@@ -1029,10 +1167,53 @@ export class ConvexHarnessBackend implements HarnessBackend {
     return { ...picture, base64: Buffer.from(bytes).toString("base64") };
   }
 
-  async runPython(input: { code: string }, signal: AbortSignal) {
-    // Loaded on first use: most runs never start Python.
-    const { runPython } = await import("./python-sandbox");
-    return runPython(input.code, signal);
+  async device(ask: DeviceAsk, ctx: Pick<ToolContext, "signal" | "toolCallId" | "shouldHandOn">): Promise<DeviceAnswer> {
+    return onDevice(ask, {
+      ...ctx,
+      // Without a run (a read for ChatGPT or Claude) each call is a job of its own.
+      key: this.input.runId ? `${this.input.runId}:${ctx.toolCallId}` : ctx.toolCallId,
+      ...(this.input.threadId ? { threadId: this.input.threadId } : {}),
+    });
+  }
+
+  /** A Library file as it is. One Spectra can open is opened, and read as what it is then. */
+  private async storedFile(id: string) {
+    const row = await this.artifactRecord(id);
+    const format = text(row?.nativeFormat);
+    return row?.blueprintKey === "resource" && !lensRouteFor(format) ? { id: String(row._id ?? id), title: text(row.title) || "Untitled", format } : null;
+  }
+
+  dataFiles(asks: DataFileAsk[], signal: AbortSignal, closed: readonly PermissionArea[] = []) {
+    // With the Library off, only what was given in the conversation is handed over.
+    const libraryOff = closed.includes("library");
+    return dataFiles(asks, {
+      artifact: async (id) => (libraryOff ? null : this.getArtifact(id, signal)),
+      stored: async (id) => (libraryOff ? null : this.storedFile(id)),
+      attachment: (id) => (this.input.runId ? this.threadFile(id) : Promise.resolve({ file: null, names: [] })),
+    }, signal);
+  }
+
+  async bringPicture(ask: PictureAsk, signal: AbortSignal) {
+    const { bringPicture } = await import("./pictures");
+    return bringPicture(ask, {
+      artifact: (id) => this.getArtifact(id, signal),
+      stored: (id) => this.storedFile(id),
+      attachment: (id) => (this.input.runId ? this.threadFile(id) : Promise.resolve({ file: null, names: [] })),
+      accountId: async () => {
+        const account = await query<unknown & object, { accountId: string } | null>("identity:account", {});
+        if (!account) throw new Error("AUTH_ACCOUNT_REQUIRED");
+        return account.accountId;
+      },
+      outsideChat: Boolean(this.input.assistantName),
+    }, this.actorClerkId, signal);
+  }
+
+  async keepMade(files: MadeFile[]) {
+    return this.input.runId ? keepMade(this.input.runId, this.input.executionId, files) : files.map(() => null);
+  }
+
+  async keptText(id: string, signal: AbortSignal) {
+    return this.input.runId ? keptText((await this.threadFile(id)).file, signal) : null;
   }
 
   async webSearch(input: { query: string; deep?: boolean }, signal: AbortSignal): Promise<WebResult[]> {
@@ -1149,6 +1330,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
       }).catch(() => null),
     ]);
     if (!host || !list || !Array.isArray(list.embeds)) return null;
+    const { blueprintKey, content } = host as { blueprintKey?: unknown; content?: unknown };
+    const inWords = TEXT_HOLDS_EMBEDS.has(text(blueprintKey)) ? textEmbedPlaces(text(blueprintKey), content) : null;
     const embeds = rows(list.embeds).flatMap((embed): EmbedRow[] => {
       const state = text(embed.state);
       if (!EMBED_STATES.has(state) || state === "removed") return [];
@@ -1160,6 +1343,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       return [{
         embedId: text(embed.embedId),
         regionId: text(embed.containerRegionId),
+        ...(inWords ? { place: inWords.get(text(embed.embedId)) ?? "none of its saved words, so nobody sees it" } : {}),
         sourceArtifactId: text(embed.sourceArtifactId),
         ...(text(source.title) ? { sourceTitle: text(source.title) } : {}),
         ...(text(source.blueprintKey) ? { sourceType: text(source.blueprintKey) } : {}),
@@ -1178,25 +1362,31 @@ export class ConvexHarnessBackend implements HarnessBackend {
               shows: shown.show === "section" ? shownSections(sections, shown).sections.map((section) => section.name) : shown.show,
             }
           : {}),
+        ...(text(source.blueprintKey) === "sheets" ? { graphs: sheetGraphs(snapshot.content).map((graph) => graph.name) } : {}),
+        ...(shown.chart ? { graph: sheetGraph(snapshot.content, shown.chart)?.name ?? shown.chart } : {}),
+        ...(shown.range ? { cells: shown.range } : {}),
+        ...embedSize(embed.displayPreferences),
       }];
     });
     return { embeds, canConfigure: list.canConfigure === true };
   }
 
-  async readSharing(input: { resourceType: "workspace" | "artifact" | "agent"; resourceId: string }): Promise<SharingState | null> {
+  async readSharing(input: { resourceType: SharedKind; resourceId: string }): Promise<SharingState | null> {
     const resource = { resourceType: input.resourceType, resourceId: input.resourceId };
     const level = (value: unknown) => (value === "modify" ? "modify" : "read") as "read" | "modify";
     // The share dialog's reads: each checks the user may share (or publish) this.
+    const place = isSharedPlace(input.resourceType);
     const [invitations, audience, links] = await Promise.all([
       query<unknown & object, unknown>("authority:shareState", resource).catch(() => null),
-      input.resourceType === "workspace"
+      input.resourceType === "workspace" || place
         ? Promise.resolve(undefined)
         : query<unknown & object, unknown>("authority:artifactInheritedAudience", { artifactId: input.resourceId }).catch(() => null),
-      query<unknown & object, unknown>("authority:listPublicLinks", resource).catch(() => undefined),
+      place ? Promise.resolve(undefined) : query<unknown & object, unknown>("authority:listPublicLinks", resource).catch(() => undefined),
     ]);
     if (!Array.isArray(invitations)) return null;
     const account = (value: unknown) => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
     return {
+      ...(place ? { place: input.resourceType as "folder" | "work" } : {}),
       invitations: rows(invitations).map((entry): SharingInvitation => {
         const who = account(entry.account);
         return {
@@ -1246,7 +1436,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     return rows(found).map((entry): IncomingInvitation => {
       const resource = entry.resource && typeof entry.resource === "object" ? (entry.resource as Record<string, unknown>) : {};
       const inviter = entry.inviter && typeof entry.inviter === "object" ? (entry.inviter as Record<string, unknown>) : {};
-      const resourceType = entry.resourceType === "workspace" || entry.resourceType === "agent" ? entry.resourceType : "artifact";
+      const resourceType = SHARED_KINDS.find((kind) => kind === entry.resourceType) ?? "artifact";
       return {
         invitationId: text(entry.invitationId),
         resourceType,
@@ -1317,19 +1507,34 @@ export class ConvexHarnessBackend implements HarnessBackend {
       ...(input.title ? { targetTitle: input.title } : {}),
     });
     const timeZone = text(overview.timezone) || this.timeZone;
+    const [outside, calendars, lists] = await Promise.all([
+      readOutsideEvents(input.from, input.to).catch(() => []),
+      writableCalendars().catch(() => []),
+      query<object, OutsideTask[]>("calendarLayers:tasks", {}).catch(() => []),
+    ]);
+    const wanted = input.title?.trim().toLowerCase();
     const items = rows(overview.items);
     const targeted = rows(overview.targetedItems);
     const unscheduled = rows(overview.unscheduledTasks);
     const lines = [
       items.length ? `In this range, in ${timeZone} time:\n${calendarLines(items, timeZone).slice(0, 120).join("\n")}` : "Nothing in this range.",
       targeted.length ? `Matching "${input.title}":\n${targeted.map((item) => calendarItemLine(item, timeZone)).join("\n")}` : "",
+      outside.length ? `From their other calendars:\n${outside.slice(0, 80).map((event) => outsideLine(event, timeZone, Boolean(wanted && event.title.toLowerCase().includes(wanted)))).join("\n")}${outside.length > 80 ? "\n(More events exist; read a shorter range.)" : ""}` : "",
+      calendars.length ? `Calendars an event can also be put in, by name: ${calendars.map((calendar) => (calendar.account ? `${calendar.account} · ${calendar.name}` : calendar.name)).join("; ")}.` : "",
+      outsideTaskLines(lists, input, timeZone),
       unscheduled.length ? `Tasks without a time:\n${unscheduled.slice(0, 40).map((item) => calendarItemLine(item, timeZone)).join("\n")}` : "",
       calendarLines(items, timeZone).length > 120 ? "(More items exist; read a shorter range.)" : "",
     ];
     return clip(lines.filter(Boolean).join("\n\n"));
   }
 
-  async readMail(input: { id?: string; words?: string; days?: number; unreadOnly?: boolean }): Promise<string> {
+  async schedules(id?: string): Promise<ScheduleRead[]> {
+    if (!id) return query<object, ScheduleRead[]>("schedules:mine", {});
+    const one = await query<object, ScheduleRead | null>("schedules:get", { scheduleId: id });
+    return one ? [one] : [];
+  }
+
+  async readMail(input: { id?: string; words?: string; days?: number; unreadOnly?: boolean; everywhere?: boolean; places?: boolean }): Promise<string> {
     type Kept = { id: string; from: string; to: string; subject: string; receivedAt: number; unread: boolean; hasAttachments: boolean; snippet?: string; text?: string };
     const when = (at: number) =>
       new Intl.DateTimeFormat("en-GB", { timeZone: this.timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
@@ -1343,10 +1548,20 @@ export class ConvexHarnessBackend implements HarnessBackend {
     const trouble = mailTrouble(status);
     if (!status?.readable) return "No email account Spectra can read is connected. The user can connect Outlook or Gmail in Connections.";
     if (!status.on) return "The user switched off keeping their email in Spectra (Mail settings), so it can't be read here.";
+    if (input.places) {
+      const places = await inboxPlaces();
+      return places.length ? `Their labels and folders: ${places.join(", ")}` : "They have no labels or folders of their own yet.";
+    }
     if (input.id) {
-      const mail = await query<object, Kept | null>("mailStore:read", { id: input.id });
+      const mail = input.id.includes("/") ? await readInboxEmail(input.id) : await query<object, Kept | null>("mailStore:read", { id: input.id });
       if (!mail) return `No email with the id ${input.id}.`;
-      return clip(`${line({ ...mail, snippet: undefined })}\nTo: ${mail.to}\n\n${mail.text ?? ""}`);
+      const files = mail.hasAttachments ? await inboxFileNames(input.id) : [];
+      return clip(`${line({ ...mail, snippet: undefined })}\nTo: ${mail.to}${files.length ? `\nFiles: ${files.map((name) => `"${name}"`).join(", ")}` : ""}\n\n${mail.text ?? ""}`);
+    }
+    if (input.words && input.everywhere) {
+      const { found, trouble: unread } = await searchInboxes(input.words, 25);
+      const missed = unread.length ? ` (${unread.join(", ")} didn't answer)` : "";
+      return clip(found.length ? `${found.length} email${found.length === 1 ? "" : "s"} in the whole account${missed}, newest first. Read one whole with its id.\n${found.map(line).join("\n")}` : `No email in the whole account matches "${input.words}"${missed}.`);
     }
     const found = input.words
       ? await query<object, Kept[]>("mailStore:search", { words: input.words, limit: 12 })

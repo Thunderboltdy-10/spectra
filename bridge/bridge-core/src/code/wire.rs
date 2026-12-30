@@ -48,9 +48,11 @@ pub struct Set {
 /// Where files and terminals are: the project's folder, or a thread's separate copy of it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum At {
+pub(crate) enum At {
     Project(String),
     Thread(String),
+    /// A project's separate copy, for its chat or a helper.
+    Copy(super::session::Place),
 }
 
 impl At {
@@ -58,18 +60,26 @@ impl At {
         match self {
             Self::Project(id) => format!("project:{id}"),
             Self::Thread(id) => format!("thread:{id}"),
+            Self::Copy(place) => format!("copy:{}", place.copy_id.as_deref().unwrap_or(&place.project_id)),
         }
     }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "kebab-case", rename_all_fields = "camelCase")]
-pub enum Asked {
+pub(crate) enum Asked {
     State,
     /// Opens the native picker; the page can't name a folder.
     AddProject,
     SetProject { project_id: String, library: Option<String>, shows: Option<String> },
     RemoveProject { project_id: String },
+    /// What isn't asked about any more in one project, and whether anything is.
+    Rules { project_id: String },
+    ForgetRule { project_id: String, key: String },
+    /// Turning it on opens a window of the desktop app: a page can't do it alone.
+    NeverAsk { project_id: String, on: bool },
+    /// The same for this whole computer. Without `on` it only tells.
+    FullAccess { on: Option<bool> },
     /// The person's choice for one project: a backup in their account, or this computer only.
     KeepBackup { project_id: String, on: bool },
     Pack { project_id: String, #[serde(default)] begin: bool },
@@ -99,9 +109,20 @@ pub enum Asked {
     Open { at: At, path: String },
     /// Over the version that was read, and no other. Without one, only where nothing is yet.
     Save { at: At, path: String, version: Option<String>, text: String },
+    /// One step of a conversation whole: what it printed, and every line it changed.
+    Step { thread_id: String, step_id: String },
     Terminals { at: At },
     OpenTerminal { at: At, cols: u16, rows: u16 },
     CloseTerminal { terminal: String },
+    /// What Codex and Claude Code were used for on this computer, as numbers. `on` turns the counting on or off.
+    ComputerUsage { on: Option<bool> },
+    /// Devices elsewhere that were let in, to have a terminal and choose folders here (`afar.rs`).
+    Devices,
+    ForgetDevice { id: String },
+    /// What is said next, under this id, comes from here (`Code::go_ahead`).
+    GoAhead { id: String },
+    /// About a project itself: its app, its git, its copies (`work.rs`).
+    Work { ask: super::work::Ask },
 }
 
 /// Whose threads these are: the Spectra account this computer is connected to.
@@ -109,15 +130,34 @@ fn owner(state: &ServerState) -> Option<String> {
     state.work_account().map(|(deployment, account)| format!("{deployment}|{account}"))
 }
 
-/// Disconnecting this computer closes the agents that were started for it.
-fn close_with_pairing(state: &ServerState, code: &Arc<Code>) {
+/// How long connecting again may take before it counts as having left.
+const BACK_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether this computer is the same account's again. Another browser that joins connects it anew, and what runs goes on.
+async fn stays(before: Option<String>, owner: impl Fn() -> Option<String>, left: impl Fn() -> bool, within: std::time::Duration) -> bool {
+    let until = tokio::time::Instant::now() + within;
+    loop {
+        match owner() {
+            Some(now) => return before.is_some_and(|before| before == now),
+            None if left() || tokio::time::Instant::now() >= until => return false,
+            None => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+        }
+    }
+}
+
+/// Disconnecting this computer, or another account on it, closes what was started for the one before.
+pub(super) fn close_with_pairing(state: &Arc<ServerState>, code: &Arc<Code>) {
     static WATCHED: std::sync::Once = std::sync::Once::new();
     WATCHED.call_once(|| {
-        let (mut changes, code) = (state.relay_changes(), Arc::downgrade(code));
+        let (mut changes, state, code) = (state.relay_changes(), Arc::downgrade(state), Arc::downgrade(code));
+        let mut whose = state.upgrade().and_then(|state| owner(&state));
         tokio::spawn(async move {
             while changes.changed().await.is_ok() {
-                let Some(code) = code.upgrade() else { return };
-                code.close_all();
+                let (Some(state), Some(code)) = (state.upgrade(), code.upgrade()) else { return };
+                if !stays(whose.clone(), || owner(&state), || state.pairing_identity().is_none(), BACK_WITHIN).await {
+                    code.close_all();
+                }
+                whose = owner(&state);
             }
         });
     });
@@ -149,7 +189,7 @@ async fn call(State(state): State<Arc<ServerState>>, headers: HeaderMap, Json(as
     }
 }
 
-async fn answer(state: &ServerState, code: &Arc<Code>, whose: Whose, asked: Asked) -> Said<Value> {
+pub(super) async fn answer(state: &ServerState, code: &Arc<Code>, whose: Whose, asked: Asked) -> Said<Value> {
     let owner = whose.owner.as_str();
     let done = |(): ()| json!({});
     match asked {
@@ -162,7 +202,24 @@ async fn answer(state: &ServerState, code: &Arc<Code>, whose: Whose, asked: Aske
             }
         }
         Asked::SetProject { project_id, library, shows } => code.set_project(owner, &project_id, library.as_deref(), shows.as_deref()),
-        Asked::RemoveProject { project_id } => code.remove_project(owner, &project_id).await,
+        Asked::RemoveProject { project_id } => {
+            super::work::apps().stop(&project_id).await;
+            code.remove_project(owner, &project_id).await
+        }
+        Asked::Work { ask } => super::work::ask(state, code, owner, super::work::From::Page, ask).await,
+        Asked::Devices => code.devices(owner),
+        Asked::ForgetDevice { id } => code.forget_device(owner, &id),
+        Asked::GoAhead { id } => code.go_ahead(owner, &id, "here"),
+        Asked::Rules { project_id } => code.rules(owner, &project_id),
+        Asked::ForgetRule { project_id, key } => code.forget_rule(owner, &project_id, &key),
+        Asked::NeverAsk { project_id, on } => {
+            let control = state.control().ok_or("Update Spectra for desktop to turn this on.")?;
+            code.never_ask(owner, &project_id, on, |folder| async move { control.allow_never_ask(&folder).await }).await
+        }
+        Asked::FullAccess { on } => {
+            let control = state.control().ok_or("Update Spectra for desktop to turn this on.")?;
+            code.full_access(owner, on, || async move { control.allow_full_access().await }).await
+        }
         Asked::KeepBackup { project_id, on } => code.keep_backup(owner, &project_id, on),
         Asked::Pack { project_id, begin } => code.pack(owner, project_id, begin).await,
         Asked::Packed { project_id } => code.packed(owner, &project_id),
@@ -180,7 +237,7 @@ async fn answer(state: &ServerState, code: &Arc<Code>, whose: Whose, asked: Aske
         Asked::Send { thread_id, text } => code.send(owner, &thread_id, &text).map(done),
         Asked::Set { thread_id, set } => code.set(owner, &thread_id, set).map(done),
         Asked::Stop { thread_id } => code.stop(owner, &thread_id).map(done),
-        Asked::Answer { thread_id, ask_id, decision, answers } => code.answer(owner, &thread_id, ask_id, Answer { decision, answers }).map(done),
+        Asked::Answer { thread_id, ask_id, decision, answers } => code.answer(owner, &thread_id, ask_id, Answer { decision, answers, unanswered: false }).map(done),
         Asked::Delete { thread_id } => code.delete(owner, &thread_id).await,
         Asked::Read { thread_id, before } => code.read(owner, &thread_id, before),
         Asked::Changes { thread_id } => code.changes(owner, &thread_id).await,
@@ -189,6 +246,7 @@ async fn answer(state: &ServerState, code: &Arc<Code>, whose: Whose, asked: Aske
         Asked::Find { at, query, all } => code.find(owner, &at, query, all).await,
         Asked::Open { at, path } => code.open_file(owner, &at, path).await,
         Asked::Save { at, path, version, text } => code.save_file(owner, &at, path, version, text).await,
+        Asked::Step { thread_id, step_id } => super::session::step(code, owner, &thread_id, &step_id),
         Asked::Terminals { at } => Ok(json!({ "terminals": code.terminals.list(&whose, &at.key()) })),
         Asked::OpenTerminal { at, cols, rows } => {
             let control = state.control().ok_or("Spectra isn't ready yet. Try again in a moment.")?;
@@ -197,6 +255,11 @@ async fn answer(state: &ServerState, code: &Arc<Code>, whose: Whose, asked: Aske
         Asked::CloseTerminal { terminal } => {
             code.terminals.close(&whose, &terminal);
             Ok(json!({}))
+        }
+        Asked::ComputerUsage { on } => {
+            let owner = owner.to_owned();
+            let projects: Vec<_> = crate::locks::Locked::locked(&*code.inner).store.projects(&owner).unwrap_or_default().into_iter().map(|project| (project.path.into(), project.id)).collect();
+            super::blocking(move || crate::ai_usage::told(&owner, on, &projects)).await?
         }
     }
 }
@@ -210,16 +273,16 @@ struct Hello {
 /// What the page has in front of it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Watch {
+pub(super) enum Watch {
     Watch(Option<String>),
     Files(Option<Files>),
 }
 
 /// Files and folders the page shows, each as it knows it.
 #[derive(Deserialize)]
-struct Files {
-    at: At,
-    known: HashMap<String, String>,
+pub(super) struct Files {
+    pub at: At,
+    pub known: HashMap<String, String>,
 }
 
 /// What happens in the threads, as it happens. Only a page may ask, and only
@@ -335,26 +398,48 @@ pub async fn terminal(State(state): State<Arc<ServerState>>, headers: HeaderMap,
         };
         tokio::select! {
             _ = revoked.changed() => {}
-            () = converse(socket, &terminal) => {}
+            () = page(socket, &terminal) => {}
         }
     })
 }
 
-async fn converse(socket: WebSocket, terminal: &Terminal) {
+/// What goes over a terminal's line, whichever way it came.
+pub(super) enum Frame {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+async fn page(socket: WebSocket, terminal: &Terminal) {
     use futures_util::{SinkExt as _, StreamExt as _};
-    let (mut out, mut keys) = socket.split();
+    let (out, keys) = socket.split();
+    let out = out.with(|frame: Frame| async move {
+        Ok::<_, axum::Error>(match frame {
+            Frame::Text(text) => Message::Text(text.into()),
+            Frame::Bytes(bytes) => Message::Binary(bytes.into()),
+        })
+    });
+    let keys = keys.take_while(|said| std::future::ready(!matches!(said, Err(_) | Ok(Message::Close(_))))).filter_map(|said| async move {
+        match said {
+            Ok(Message::Text(text)) => Some(Frame::Text(text.to_string())),
+            Ok(Message::Binary(bytes)) => Some(Frame::Bytes(bytes.into())),
+            _ => None,
+        }
+    });
+    converse(Box::pin(out), Box::pin(keys), terminal).await;
+}
+
+pub(super) async fn converse(mut out: impl futures_util::Sink<Frame> + Unpin, mut keys: impl futures_util::Stream<Item = Frame> + Unpin, terminal: &Terminal) {
+    use futures_util::{SinkExt as _, StreamExt as _};
     let (drawn_is, mut drawn) = tokio::sync::watch::channel(0_u64);
     let typing = async {
-        while let Some(Ok(said)) = keys.next().await {
+        while let Some(said) = keys.next().await {
             match said {
-                Message::Binary(bytes) => terminal.write(bytes.into()).await,
-                Message::Text(text) => match serde_json::from_str::<Turn>(&text) {
+                Frame::Bytes(bytes) => terminal.write(bytes).await,
+                Frame::Text(text) => match serde_json::from_str::<Turn>(&text) {
                     Ok(Turn::Size(cols, rows)) => terminal.resize(cols, rows),
                     Ok(Turn::Drawn(upto)) => { drawn_is.send_replace(upto); }
                     Err(_) => {}
                 },
-                Message::Close(_) => return,
-                _ => {}
             }
         }
     };
@@ -367,11 +452,11 @@ async fn converse(socket: WebSocket, terminal: &Terminal) {
             if piece.afresh {
                 // Then everything there is, in one piece.
                 let start = json!({ "is": "start", "first": terminal.first_look(), "upto": piece.upto });
-                if out.send(Message::Text(start.to_string().into())).await.is_err() { return; }
+                if out.send(Frame::Text(start.to_string())).await.is_err() { return; }
             }
             let more = !piece.bytes.is_empty();
             sent = Some(piece.upto);
-            if (more || piece.afresh) && out.send(Message::Binary(piece.bytes.into())).await.is_err() {
+            if (more || piece.afresh) && out.send(Frame::Bytes(piece.bytes)).await.is_err() {
                 return;
             }
             if more {
@@ -381,7 +466,7 @@ async fn converse(socket: WebSocket, terminal: &Terminal) {
                 continue;
             }
             if let Some(code) = ended {
-                let _ = out.send(Message::Text(json!({ "is": "ended", "code": code }).to_string().into())).await;
+                let _ = out.send(Frame::Text(json!({ "is": "ended", "code": code }).to_string())).await;
                 return;
             }
             if news.changed().await.is_err() { return; }
@@ -419,6 +504,19 @@ mod tests {
     use tokio_tungstenite::tungstenite::{Message as Said, client::IntoClientRequest as _};
 
     const PAGE: &str = "http://localhost:3000";
+
+    #[tokio::test]
+    async fn what_runs_goes_on_when_the_same_account_connects_again() {
+        use std::{cell::Cell, time::Duration};
+        let (ana, soon) = (Some("d|ana".to_string()), Duration::from_millis(700));
+        let asked = Cell::new(0);
+        let back = || { asked.set(asked.get() + 1); (asked.get() > 2).then(|| "d|ana".to_string()) };
+        assert!(stays(ana.clone(), back, || false, soon).await);
+        assert!(!stays(ana.clone(), || Some("d|ben".into()), || false, soon).await);
+        assert!(!stays(ana.clone(), || None, || true, Duration::from_secs(60)).await);
+        assert!(!stays(ana, || None, || false, soon).await);
+        assert!(!stays(None, || Some("d|ana".into()), || false, soon).await);
+    }
 
     #[tokio::test]
     async fn only_a_page_with_this_computers_session_gets_in() {

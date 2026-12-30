@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -8,12 +8,11 @@ import { api } from "../../../../convex/_generated/api";
 import type { LookFrom } from "../../../../shared/context-look";
 import type { PassportApp } from "../../../../shared/passport/prompts";
 import { useAuthedArgs } from "../data/use-authed-args";
-import { PrismLoader } from "@/components/spectra-prism-optic";
 import { useBrought } from "../profile/passport-import";
 import { lookNow } from "../proposals/look-ahead";
 import { zonedDay } from "../today/daily-brief";
-import { keepLooked, setupLooked, setupTold } from "./setup-memory";
-import { setSetupScene } from "./setup-scene";
+import { homeLines } from "./setup-lines";
+import { keepLooked, setupLooked, setupTold } from "./setup-told";
 import { NO_BRIEF, type SetupAnswers } from "./setup-script";
 import { StageWords } from "./setup-stage";
 import { StagePrism } from "./stage-prism";
@@ -23,7 +22,8 @@ import { StagePrism } from "./stage-prism";
  * tasks and what another AI wrote are here, Spectra looks through them once
  * and makes the workspaces and works that are worth it, or leaves them as
  * suggestions, as was chosen. Then the first brief is written on top of them.
- * The end waits for that, says what it is waiting for, and opens Home on it.
+ * The end waits for that, says one after another what this person chose and
+ * what is still coming in (setup-lines.ts), and opens Home on it.
  */
 
 type Coming = "none" | "coming" | "here";
@@ -46,13 +46,15 @@ export function useSetupGathering(answers: SetupAnswers, asked: boolean, last: b
   const chosen = answers.library?.value === "classes";
   const school: Coming = !chosen || !arriving || arriving.school === "none" ? (chosen && !arriving ? "coming" : "none") : arriving.school;
 
-  // Memory writes what it read as a draft to go over. Asked to set everything up, it is saved; it can be changed in Memory.
+  // Memory writes what it read as a draft to go over, line by line. Asked to set everything up, it is saved once the last
+  // line is in: what came after a save would be refused. It can be changed on the Passport.
+  const written = Boolean(from) && brought(from!) === "done";
   const saving = useRef<string | null>(null);
   useEffect(() => {
-    if (!from || !make || !draft || saving.current === draft.draftId) return;
+    if (!written || !make || !draft || saving.current === draft.draftId) return;
     saving.current = draft.draftId;
     void save({ draftId: draft.draftId }).catch(() => undefined);
-  }, [draft, from, make, save]);
+  }, [draft, make, save, written]);
 
   // One look through all of it, once the tasks are in. What the AI wrote is told to it as it is, so it needn't wait for Memory.
   const looking = useRef(false);
@@ -98,9 +100,9 @@ export function useSetupGathering(answers: SetupAnswers, asked: boolean, last: b
     writing.current = true;
     const ask = async (tries: number): Promise<void> => {
       const answer = await fetch("/api/spectra/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timeZone: timeZone() }) });
-      const { written } = (await answer.json()) as { written?: boolean };
-      // Refused until the account knows Setup is at its last screen.
-      if (written || !answer.ok) return;
+      const { written } = (await answer.json().catch(() => ({}))) as { written?: boolean };
+      // Refused until the account knows Setup is at its last screen, so it is asked again.
+      if (written) return;
       if (!tries) return setGone(true);
       await new Promise((resolve) => window.setTimeout(resolve, 1_500));
       return ask(tries - 1);
@@ -115,32 +117,51 @@ const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
 /** By then nobody should be kept: what is missing goes on coming in on Home. */
 const LONG_MS = 45_000;
-/** The lines are seen settled for a moment before Home comes. */
-const SETTLED_MS = 1_100;
+/** Each line is left to be read before the next; one still going on holds the rest back this long at most. */
+const LINE_MS = 900;
+const HELD_MS = 6_000;
+/** Home is ready: what is left to say comes within this, and is seen settled for a moment. */
+const REST_MS = 1_000;
+const SETTLED_MS = 800;
+/** Lines on screen at once; the older ones move up and out. */
+const SHOWN = 5;
 
-export function SetupFinish({ gathering, answers, name, onHome, onDone }: { gathering: Gathering; answers: SetupAnswers; name: string | null; /** Home opens under the stage. */ onHome: () => void; onDone: () => void }) {
+export function SetupFinish({ gathering, answers, name, onHome }: { gathering: Gathering; answers: SetupAnswers; name: string | null; /** Home opens under the stage, and Setup ends. */ onHome: () => void }) {
   const [long, setLong] = useState(false);
-  const lines = [
-    { key: "school", state: gathering.school, words: "Your classes and tasks from ManageBac" },
-    { key: "memory", state: gathering.memory, words: `What ${answers.ai?.value.split(":")[0] === "Other" ? "your other AI" : answers.ai?.value.split(":")[0]} knew about you` },
-    { key: "look", state: gathering.look, words: "Your first works and suggestions" },
-    { key: "brief", state: gathering.brief, words: "What to do first" },
-  ].filter((line) => line.state !== "none");
-  const settled = lines.every((line) => line.state === "here");
+  const mine = useQuery(api.cloudConnections.mine, useAuthedArgs({}, "account"));
+  const accounts = useMemo(
+    () =>
+      (mine ?? [])
+        .filter((row) => row.state === "active")
+        .map((row) => ({ provider: row.provider, calendar: row.abilities.calendar === "on" }))
+        .filter((row, at, all) => all.findIndex((other) => other.provider === row.provider) === at),
+    [mine],
+  );
+  const lines = homeLines(answers, gathering, accounts);
+  const ready = lines.every((line) => !line.coming);
+  /** How many have been said. */
+  const [said, setSaid] = useState(1);
+  const left = Math.max(0, lines.length - said);
+  const held = Boolean(lines[said - 1]?.coming);
+  useEffect(() => {
+    if (!left) return;
+    const timer = window.setTimeout(() => setSaid((count) => count + 1), ready ? Math.min(LINE_MS, REST_MS / left) : held ? HELD_MS : LINE_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once a line; hurried when Home is ready
+  }, [said, held, ready, left > 0]);
+  const settled = ready && !left;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setLong(true), LONG_MS);
     return () => window.clearTimeout(timer);
   }, []);
   const going = useRef(false);
-  const latest = useRef({ onHome, onDone });
-  latest.current = { onHome, onDone };
+  const latest = useRef(onHome);
+  latest.current = onHome;
   const go = () => {
     if (going.current) return;
     going.current = true;
-    latest.current.onHome();
-    setSetupScene({ page: true });
-    window.setTimeout(() => latest.current.onDone(), 700);
+    latest.current();
   };
   useEffect(() => {
     if (!settled) return;
@@ -151,27 +172,25 @@ export function SetupFinish({ gathering, answers, name, onHome, onDone }: { gath
   return (
     <div className="stage-hello" data-last>
       <StagePrism />
-      <StageWords
-        title={settled ? `It's all yours${name ? `, ${name}` : ""}.` : "Getting your Home ready."}
-        about={settled ? undefined : "I'm going through what came in, so you start with your real things."}
-      >
-        <ul className="stage-coming" role="status">
-          {lines.map((line) => (
-            <li key={line.key} data-here={line.state === "here" || undefined}>
-              {line.state === "here" ? <Icon name="check" size={16} /> : <PrismLoader size={16} optics="working" />}
+      <StageWords title={settled ? `It's all yours${name ? `, ${name}` : ""}.` : "Getting your Home ready."} />
+      <ul className="stage-coming" role="status">
+        {lines.slice(0, said).map((line, at, shown) => (
+          <li key={line.key} data-here={!line.coming || undefined} data-old={at < shown.length - SHOWN || undefined}>
+            <span>
+              <Icon name={line.coming ? "working" : "check"} size={16} animate={line.coming} />
               {line.words}
-            </li>
-          ))}
-        </ul>
-        {long && !settled ? (
-          <div className="stage-long">
-            <p>This is taking longer than I&apos;d like. The rest can come in while you look around.</p>
-            <Button variant="primary" className="stage-go" onClick={go}>
-              Open Home
-            </Button>
-          </div>
-        ) : null}
-      </StageWords>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {long && !settled ? (
+        <div className="stage-long">
+          <p>This is taking longer than I&apos;d like. The rest can come in while you look around.</p>
+          <Button variant="primary" className="stage-go" onClick={go}>
+            Open Home
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -919,7 +919,8 @@ async function handlePost(request: NextRequest) {
         sourceArtifactIds: [artifactId],
       });
       if (me) {
-        const created = result as { artifactId: string; schemaVersion?: number };
+        const { embeds, ...created } = result as { artifactId: string; schemaVersion?: number; embeds?: Record<string, string> };
+        const { withOwnEmbeds } = await import("../../../../shared/text-embeds");
         const { deviceBaseline } = await import("@/features/spectra/collaboration/device-work");
         const { deviceStoreCall } = await import("@/lib/device-store");
         const baseline = deviceBaseline({
@@ -928,7 +929,7 @@ async function handlePost(request: NextRequest) {
           summary: source.summary,
           tags: source.tags ?? [],
           schemaVersion: created.schemaVersion ?? 1,
-          content,
+          content: embeds ? withOwnEmbeds(content, embeds, created.artifactId) : content,
         });
         await deviceStoreCall(me.accountId, "seed", {
           artifactId: created.artifactId,

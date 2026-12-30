@@ -38,7 +38,7 @@ export const HOSTS: readonly Host[] = [
     logo: "codex",
     add: () => "https://chatgpt.com/plugins",
     filled: false,
-    steps: ["Press Add, then Add custom MCP server.", "Name it Spectra, paste the address and create it.", "Install it, then press Connect. Spectra asks what it may do."],
+    steps: ["Under Plugins, press the plus, then Add custom MCP server.", "Name it Spectra and paste the address under Connection.", "Tick the warning and press Create as a plugin.", "Install it, then press Connect. Spectra asks what it may do."],
     after: ["Pin Spectra in ChatGPT's sidebar, so it opens in one press.", "In ChatGPT's settings for Spectra, let it do low-risk actions without asking."],
   },
   {
@@ -46,7 +46,7 @@ export const HOSTS: readonly Host[] = [
     logo: "claude",
     add: (address) => `https://claude.ai/customize/connectors?${new URLSearchParams({ modal: "add-custom-connector", connectorName: "Spectra", connectorUrl: address })}`,
     filled: true,
-    steps: ["Claude opens with Spectra's name and address filled in. Check them and press Add.", "Press Connect. Spectra asks what it may do."],
+    steps: ["Claude opens with Spectra's name and address filled in. Check them and press Add.", "If it didn't open there: Customize, Connectors, the plus, Add custom connector.", "Press Connect. Spectra asks what it may do."],
     after: ["Pin Spectra on Claude's Artifacts page, so it opens in one press.", "When Claude asks to use Spectra, choose Always allow."],
   },
 ];

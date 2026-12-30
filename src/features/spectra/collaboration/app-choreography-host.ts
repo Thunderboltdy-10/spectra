@@ -18,18 +18,20 @@ import {
   getFollowedAiActorId,
   isFollowingAi,
   setFollowingAi,
-  setHandIsBusy,
   setWalkToWork,
   subscribeFollowAi,
 } from "./follow-ai";
-import { disengageFollow, isFollowing, isProgrammaticFollowOpen } from "./follow";
-import { toast } from "@/components/ui/toast";
+import { disengageFollow, isFollowing, isProgrammaticFollowOpen, subscribeFollow, watchedPerson } from "./follow";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { announceManualViewportInteraction } from "../viewport-readiness";
 import { getRunLedger } from "./run-ledger";
-import { handOf, handOut, setWatchedHand } from "../hand/hand";
-import { endHand, handIsActing, handIsBusy, walkToCard } from "../hand/play";
+import { useAccountHolder } from "../administration/use-account-name";
+import { handOf, handOut, setOwnName, setWatchedHand } from "../hand/hand";
+import { useSpectraPreferences } from "../settings/preference-store";
+import { isSignature, setOwnSignature } from "./signature";
+import { handIsActing } from "../hand/acting";
+import { endHand, walkToCard } from "../hand/play";
 import { placeOf } from "../hand/place";
 import { startSettingsObservationClient } from "./settings-observation-client";
 import { startFollowNavigation } from "./follow-navigation";
@@ -253,16 +255,13 @@ export function startAppChoreographyMaintenance(): () => void {
   }, 1_000);
   const onInput = (event: Event) => {
     if (handIsActing() || isFollowControlEvent(event)) return;
-    if (isFollowingAi()) {
-      // Watching is Spectra's turn with the page. The first thing they do themselves ends it, and does what it does.
+    if (isFollowing() || isFollowingAi()) {
+      // Watching someone, an AI or a person, is their turn with the page. The first thing done here ends it, and does what it does.
       if (event instanceof KeyboardEvent && ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
       if (event.type !== "keydown" && event.target instanceof Element && event.target.closest("[data-island]")) return;
       disengageFollowAi();
     }
     if (isProgrammaticFollowOpen()) return;
-    // Following a person is not handing the page back: pressing, scrolling, selecting and reading all go on.
-    // Only what would take the page away from them (leaving it, editing under their hands) is held.
-    if (isFollowing()) return;
     const interaction = event.type === "pointerdown"
       ? "pointer"
       : event.type === "wheel"
@@ -280,9 +279,9 @@ export function startAppChoreographyMaintenance(): () => void {
     });
     disengageFollow("user_input");
   };
-  const stopWatchingHand = subscribeFollowAi(() => setWatchedHand(isFollowingAi() ? getFollowedAiActorId() : null));
+  const showWatched = () => setWatchedHand(isFollowingAi() ? getFollowedAiActorId() : watchedPerson());
+  const stops = [subscribeFollowAi(showWatched), subscribeFollow(showWatched)];
   setWalkToWork(walkToCard);
-  setHandIsBusy(handIsBusy);
   const removeStopFollowing = spectraBus.handle("follow.stopRequested", () => {
     setFollowingAi(false);
     disengageFollow("explicit");
@@ -296,35 +295,6 @@ export function startAppChoreographyMaintenance(): () => void {
     if (phase === "completed" || phase === "partial" || phase === "failed" || phase === "cancelled")
       releaseChoreographyActor(runId);
   });
-  const following = () => isFollowing() && !isFollowingAi();
-  const holdNotice = () =>
-    toast.info("You're following someone", {
-      id: "follow:held",
-      description: "Stop following to move around or edit.",
-      action: { label: "Stop following", onClick: () => disengageFollow("explicit") },
-    });
-  // Leaving the page while following: the link is held, with the way out offered.
-  const onClick = (event: MouseEvent) => {
-    if (!following() || isFollowControlEvent(event) || event.defaultPrevented) return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target || target.closest("[data-island], [data-side-panel], [role='dialog'], [role='menu']")) return;
-    const link = target.closest<HTMLElement>("a[href], [data-rail-destination], [data-nav-link]");
-    if (!link) return;
-    if (link instanceof HTMLAnchorElement && (link.target === "_blank" || link.getAttribute("href")?.startsWith("#"))) return;
-    event.preventDefault();
-    event.stopPropagation();
-    holdNotice();
-  };
-  // Editing under the hands of whoever is followed: typing, pasting and dropping into the work wait.
-  const onBeforeInput = (event: Event) => {
-    if (!following()) return;
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target?.closest("[data-spectra-studio], [data-spectra-artifact-studio]")) return;
-    event.preventDefault();
-    holdNotice();
-  };
-  window.addEventListener("click", onClick, true);
-  window.addEventListener("beforeinput", onBeforeInput, true);
   window.addEventListener("pointerdown", onInput, true);
   window.addEventListener("keydown", onInput, true);
   window.addEventListener("wheel", onInput, {
@@ -338,16 +308,13 @@ export function startAppChoreographyMaintenance(): () => void {
       window.clearInterval(claimTicker);
       claimTicker = null;
     }
-    window.removeEventListener("click", onClick, true);
-    window.removeEventListener("beforeinput", onBeforeInput, true);
     window.removeEventListener("pointerdown", onInput, true);
     window.removeEventListener("keydown", onInput, true);
     window.removeEventListener("wheel", onInput, true);
     removeStopFollowing();
-    stopWatchingHand();
+    for (const stop of stops) stop();
     setWatchedHand(null);
     setWalkToWork(null);
-    setHandIsBusy(null);
     removeRunChanged();
     cancelLocalPerformances();
   };
@@ -387,6 +354,10 @@ export function releaseChoreographyActor(actorId: string): void {
 /** The app shell's one mount: whose turn it is with the page, and going where Spectra works for someone watching. */
 export function AppChoreographyMount() {
   const router = useRouter();
+  const { accountId, name } = useAccountHolder();
+  const { signature } = useSpectraPreferences().preferences.ai;
+  useEffect(() => setOwnName(name), [name]);
+  useEffect(() => setOwnSignature(accountId, isSignature(signature) ? signature : undefined), [accountId, signature]);
   useEffect(() => startAppChoreographyMaintenance(), []);
   useEffect(() => startSettingsObservationClient(), []);
   // Spectra shows a destination on every page through the client router.

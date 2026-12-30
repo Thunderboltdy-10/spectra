@@ -1,5 +1,6 @@
 import { withGuide } from "./guide";
 import type { ObjectMenu, PageManifest } from "./types";
+import { CODE_AVAILABLE } from "../code/projects/available";
 
 /*
  * Every page Spectra has, as it is today (07, "The App Map"). Each later phase
@@ -26,6 +27,7 @@ const PAGES: readonly PageManifest[] = [
     sections: [
       { id: "brief", title: "Your day", purpose: "The greeting, the morning brief and what is due." },
       { id: "recent", title: "Pick up where you left off", purpose: "Artifacts opened lately." },
+      { id: "schedules", title: "Schedules", purpose: "What Spectra does by itself at a set time, up to five, with when each runs and its last result. They also stand at the foot of the sidebar." },
       { id: "conversation", title: "Conversation", purpose: "The thread open on Home, with the composer." },
     ],
     // Search sits in the thread's header, shown once a conversation is open on Home.
@@ -195,8 +197,8 @@ const PAGES: readonly PageManifest[] = [
     route: "/mail",
     title: "Mail",
     tab: "Mail",
-    purpose: "Your Outlook inboxes in one place, and emails you write and schedule from Spectra.",
-    aiPurpose: "The person's email: Outlook inboxes read here, and emails written in Spectra (drafts, scheduled, sent) from Outlook or Gmail. The AI can draft an email or, after the person approves, send one.",
+    purpose: "Your email inboxes in one place, and emails you write and schedule from Spectra.",
+    aiPurpose: "The person's email: inboxes of the accounts connected with Mail, and emails written in Spectra (drafts, scheduled, sent) from Outlook or Gmail. The AI can read, sort, label and archive email, draft one or, after the person approves, send one. It never deletes email. Reply ready on an email is a reply Spectra wrote for them to check.",
     audience: MEMBERS,
     rail: { order: 2.5, glyph: "mail" },
     follow: { key: "mail", keywords: ["email", "inbox", "outlook", "gmail", "draft", "send"] },
@@ -345,10 +347,10 @@ const PAGES: readonly PageManifest[] = [
     purpose: "Who you are to Spectra and what it remembers.",
     aiPurpose: "The passport and Spectra's notes about the person; its sub-pages hold their activity and account.",
     audience: MEMBERS,
-    rail: { order: 6, glyph: "person", menu: true },
+    rail: { order: 6, glyph: "person" },
     follow: { key: "profile", target: "path", keywords: ["memory", "passport", "notes about me"], ui: ["app.settings.manage-account"], example: "account" },
     subPages: ["profile", "profile.activity", "profile.account"],
-    sections: [{ id: "passport", title: "Passport", purpose: "The passport, bringing in what another AI knows, and Spectra's notes." }],
+    sections: [{ id: "passport", title: "Passport", purpose: "Who you are, Spectra's notes, your works now and finished, and the steps to bring in what another AI knows or to open Spectra from it." }],
     actions: [{ command: "memory.remember", placement: "section", section: "passport", words: ["note", "remember"] }],
     since: FIRST,
     changed: { release: "2026.12", note: "Profile's tabs have their own addresses: Passport, Your activity and Account." },
@@ -359,13 +361,14 @@ const PAGES: readonly PageManifest[] = [
     aliases: ["/analytics"],
     parent: "profile",
     title: "Your activity",
-    purpose: "What you made and ran, over the days you choose.",
-    aiPurpose: "The person's own usage: artifacts made, runs, AI use.",
+    purpose: "The tokens you used, what came of them, and when you were here.",
+    aiPurpose: "The person's own counts: tokens used and where, works finished and going on, helpers started, artifacts made by type, and the days and hours they were here.",
     audience: MEMBERS,
     follow: { key: "analytics", keywords: ["progress", "insights", "stats", "analytics"] },
     openCommand: "app.page.analytics",
-    sections: [{ id: "activity", title: "Your activity", purpose: "Charts of the person's own activity." }],
+    sections: [{ id: "activity", title: "Your activity", purpose: "Tokens, works, artifacts by type, days and time of day." }],
     since: FIRST,
+    changed: { release: "2026.12", note: "Your activity shows the tokens you used and where, what you made by type, and the days you were here." },
   },
   {
     id: "profile.account",
@@ -389,7 +392,8 @@ const PAGES: readonly PageManifest[] = [
     audience: MEMBERS,
     follow: { key: "settings", target: "path", keywords: ["preferences", "options"], example: "appearance" },
     sections: [
-      { id: "ai", title: "Spectra AI", purpose: "Conversations, your own AI subscriptions, permissions and AI use.", reveal: { kind: "path", path: "/settings/ai" } },
+      { id: "ai", title: "Spectra AI", purpose: "Conversations, your own AI subscriptions and AI use.", reveal: { kind: "path", path: "/settings/ai" } },
+      { id: "permissions", title: "Permissions", purpose: "What an AI may do by itself, what it asks about, and what it never does.", reveal: { kind: "path", path: "/settings/permissions" } },
       { id: "writing", title: "Writing", purpose: "Autocorrect and smart completion.", reveal: { kind: "path", path: "/settings/writing" } },
       { id: "day", title: "Your day", purpose: "Where Spectra opens, the clock and the morning brief.", reveal: { kind: "path", path: "/settings/day" } },
       { id: "appearance", title: "Appearance", purpose: "Theme, text, motion, the island and the workbars.", reveal: { kind: "path", path: "/settings/appearance" } },
@@ -399,7 +403,7 @@ const PAGES: readonly PageManifest[] = [
     actions: [{ command: "settings.change", placement: "section", words: ["preference", "turn on", "turn off"] }],
     aiNotes: ["AI permissions are the person's to change; the AI never changes them."],
     since: FIRST,
-    changed: { release: "2026.12", note: "Settings has six sections, each with its own address; account details moved to Profile › Account." },
+    changed: { release: "2026.12", note: "Settings has seven sections, each with its own address, permissions among them; account details moved to Profile › Account." },
   },
   {
     id: "admin",
@@ -449,6 +453,7 @@ const PAGES: readonly PageManifest[] = [
   { id: "sign-in", route: "/sign-in/[[...sign-in]]", title: "Sign in", purpose: "Sign in to Spectra.", aiPurpose: "Sign-in.", audience: "public", since: FIRST },
   { id: "sign-up", route: "/sign-up/[[...sign-up]]", title: "Sign up", purpose: "Make a Spectra account.", aiPurpose: "Sign-up.", audience: "public", since: FIRST },
   { id: "desktop.overlay", route: "/overlay", title: "Spectra from anywhere", purpose: "Find anything or ask Spectra from any app, with the desktop shortcut.", aiPurpose: "The desktop shortcut's find-and-ask window, shown over other apps.", audience: "public", since: { release: "2026.12", note: "Ctrl+Space opens Spectra over any app: find, run a command or ask." } },
+  { id: "desktop.at-work", route: "/at-work", title: "Work out of sight", purpose: "Nothing to see: Spectra for desktop does a run's jobs here.", aiPurpose: "A hidden page of the desktop app that runs Python and draws for a run. Never send anyone there.", audience: "public", since: { release: "2026.12", note: "Spectra for desktop can run Python for you with no page open." } },
   { id: "desktop.sign-in", route: "/desktop/sign-in", title: "Sign in to Spectra for desktop", purpose: "Sign the desktop app in.", aiPurpose: "Desktop sign-in.", audience: "public", since: FIRST },
   { id: "join", route: "/join", title: "Join your school", purpose: "Join a school with its code.", aiPurpose: "Joining a school.", audience: "public", since: FIRST },
   { id: "request-access", route: "/request-access", title: "Request access", purpose: "Ask for Spectra at your school.", aiPurpose: "Access requests.", audience: "public", since: FIRST },
@@ -462,7 +467,7 @@ const PAGES: readonly PageManifest[] = [
 export const APP_PAGES: readonly PageManifest[] = PAGES.map(withGuide);
 
 /** Routes only for building Spectra, never in the map. */
-export const DEVELOPMENT_ROUTES = ["/code", "/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;
+export const DEVELOPMENT_ROUTES = ["/code", "/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/exports", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;
 
 /**
  * One menu per object type (01, "Object menus"), shown on right-click, on a
@@ -481,12 +486,16 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
       { id: "share", command: "sharing.change", label: "Share…" },
       { id: "rename", command: "library.organize", label: "Rename", shortcut: "F2" },
       { id: "move", command: "library.organize", label: "Move to…" },
+      { id: "keep-private", command: "sharing.change", label: "Keep private", more: true },
       { id: "make-workspace", command: "library.workspaces", label: "Make it a space", more: true },
       { id: "add-to-work", command: "works.manage", label: "Add to a work", more: true },
+      { id: "embed", command: "work.insert_reference", label: "Show in another artifact…", more: true },
       { id: "favorite", command: "library.pin", label: "Add to Favorites", more: true },
       { id: "also-show-in", command: "library.organize", label: "Also show in", more: true },
       { id: "duplicate", command: "library.organize", label: "Duplicate to", more: true },
       { id: "copy", command: "library.organize", label: "Make a copy", more: true },
+      // Only where Code is: this list is also what the AI reads.
+      ...(CODE_AVAILABLE ? [{ id: "into-project", command: "work.create", label: "Turn into a code project", more: true as const }] : []),
       { id: "export", command: "library.export", label: "Export…", more: true },
       { id: "share-workspace", command: "sharing.change", label: "Share with this place", more: true },
       { id: "delete", command: "library.trash", label: "Move to Trash", danger: true, group: 1 },
@@ -499,9 +508,11 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
       { id: "open", command: "library.organize", label: "Open folder" },
       { id: "add", command: "library.import", label: "Add here" },
       { id: "tray", command: "tray.manage", label: "Add to tray" },
+      { id: "share", command: "sharing.change", label: "Share…" },
       { id: "rename", command: "library.organize", label: "Rename", shortcut: "F2" },
       { id: "move", command: "library.organize", label: "Move to…" },
-      { id: "make-workspace", command: "library.workspaces", label: "Make it a space" },
+      { id: "make-workspace", command: "library.workspaces", label: "Make it a space", more: true },
+      { id: "keep-private", command: "sharing.change", label: "Keep private", more: true },
       { id: "favorite", command: "library.pin", label: "Add to Favorites", more: true },
       { id: "colour", command: "library.organize", label: "Colour…", more: true },
       { id: "also-show-in", command: "library.organize", label: "Also show in", more: true },
@@ -516,8 +527,10 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
       { id: "open", command: "library.organize", label: "Open folder" },
       { id: "add", command: "library.import", label: "Add here" },
       { id: "tray", command: "tray.manage", label: "Add to tray" },
+      { id: "share", command: "sharing.change", label: "Share…" },
       { id: "sync-settings", command: "library.sync_policy", label: "Sync settings" },
       { id: "move", command: "library.organize", label: "Move to…" },
+      { id: "keep-private", command: "sharing.change", label: "Keep private", more: true },
       { id: "make-workspace", command: "library.workspaces", label: "Make it a space", more: true },
       { id: "rename", command: "library.organize", label: "Rename", shortcut: "F2", more: true },
       { id: "favorite", command: "library.pin", label: "Add to Favorites", more: true },

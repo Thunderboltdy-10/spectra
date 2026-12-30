@@ -187,16 +187,20 @@ describe("PowerPoint import ordering", () => {
     );
     const files = unzipSync(new Uint8Array(await exported.arrayBuffer()));
     const slideXml = strFromU8(files["ppt/slides/slide1.xml"]!);
-    const paragraphs = [...slideXml.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)].map((match) => match[1]!);
+    // An equation is PowerPoint's own, with its words beside it for a program that has none.
+    const [own, fallback] = [slideXml.split("<mc:Fallback>")[0]!, slideXml.split("<mc:Fallback>")[1]!];
+    expect(own).toContain("<m:sSup>");
+    expect(slideXml).not.toContain("spectra-equation");
+    const paragraphs = [...fallback.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)].map((match) => match[1]!);
     const words = paragraphs.map((paragraph) => [...paragraph.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((match) => match[1]).join(""));
     // A paragraph's runs stay together, and each paragraph is its own line.
     expect(words).toEqual(["Intro bold", "Point", "Sub point", "Step", "", "Done", "x^2", "Call fit()"]);
     expect(paragraphs[0]).toContain("<a:buNone/>");
-    expect(paragraphs[1]).toMatch(/<a:buChar char="&#x2022;"\/>/);
+    expect(paragraphs[1]).toMatch(/<a:buChar char="(?:&#x2022;|•)"\/>/);
     expect(paragraphs[2]).toContain('lvl="1"');
     expect(paragraphs[3]).toContain("<a:buAutoNum");
     expect(paragraphs[3]).toContain('algn="ctr"');
-    expect(paragraphs[5]).toContain('<a:buChar char="&#x2611;"/>');
+    expect(paragraphs[5]).toMatch(/<a:buChar char="(?:&#x2611;|☑)"\/>/);
     expect(paragraphs[6]).toContain('typeface="Cambria Math"');
     expect(paragraphs[7]).toContain('typeface="Consolas"');
   });

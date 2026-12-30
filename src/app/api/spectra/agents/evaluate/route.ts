@@ -1,3 +1,4 @@
+import { errorWords } from "@/lib/route-handler";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { generateAgentCases, runAgentChecks } from "./checks";
@@ -7,7 +8,7 @@ export const maxDuration = 300;
 
 function errorResponse(error: unknown) {
   const message =
-    error instanceof Error ? error.message : "The evaluation could not run.";
+    errorWords(error, "The evaluation could not run.");
   const status = /not signed|AUTH_/i.test(message)
     ? 401
     : /permission|forbidden|not allowed/i.test(message)

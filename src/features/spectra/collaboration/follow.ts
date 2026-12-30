@@ -33,7 +33,7 @@ import {
 
 export type FollowTarget =
   | { kind: "ai" }
-  | { kind: "collaborator"; clientId: string; label: string }
+  | { kind: "collaborator"; clientId: string; label: string; /** Whose page it is: how they are known again somewhere else. */ accountId?: string }
   | { kind: "presenter"; clientId: string; label: string };
 
 export type FollowLocation = {
@@ -227,10 +227,30 @@ export function isFollowing(clientId?: string): boolean {
   return target.kind !== "ai" && target.clientId === clientId;
 }
 
+/** What is opened next is opened because the person watched opened it: watching goes on. */
+export function openingAfterThem(): void {
+  programmaticOpenAt = Date.now();
+}
+
 /** True while an open dispatched by follow mode is still being applied. */
 export function isProgrammaticFollowOpen(): boolean {
   return Date.now() - programmaticOpenAt < PROGRAMMATIC_OPEN_MS;
 }
+
+/** Someone being watched has gone somewhere else, where their page goes by another id: they are still the one watched. */
+export function meetAgain(people: readonly { clientId: string; accountId?: string; actorKind?: string }[]): void {
+  if (target?.kind !== "collaborator" || !target.accountId) return;
+  const { accountId, clientId } = target;
+  if (people.some((person) => person.clientId === clientId)) return;
+  const there = people.find((person) => person.accountId === accountId && person.actorKind !== "ai");
+  if (!there) return;
+  target = { ...target, clientId: there.clientId };
+  location = null;
+  emit();
+}
+
+/** The person being watched, by the id their cursor goes by; null for nobody, or an AI. */
+export const watchedPerson = () => (target && target.kind !== "ai" ? target.clientId : null);
 
 export function getFollowSnapshot(): FollowSnapshot {
   return snapshot;
@@ -294,7 +314,7 @@ ensureAiSync();
  * React binding
  * ------------------------------------------------------------------ */
 
-function subscribe(listener: () => void): () => void {
+export function subscribeFollow(listener: () => void): () => void {
   ensureAiSync();
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -314,7 +334,7 @@ export function useFollow(): FollowSnapshot & {
   resume: () => FollowTarget | null;
 } {
   const state = useSyncExternalStore(
-    subscribe,
+    subscribeFollow,
     () => snapshot,
     () => SERVER_SNAPSHOT,
   );

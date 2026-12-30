@@ -255,8 +255,8 @@ export function useAgentDraft(agentId: string) {
         const sourceId = identifier("src");
         const result = await run("reading", `"${label}" could not be read. Try a PDF, Word or text file.`, () =>
           extractSpectraFoundryEvidence(
-            attachment.handling === "text"
-              ? { agentId, sourceId, kind, text: attachment.data! }
+            attachment.handling === "text" || attachment.words
+              ? { agentId, sourceId, kind, text: attachment.words?.text ?? attachment.data! }
               : {
                   agentId,
                   sourceId,

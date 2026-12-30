@@ -15,6 +15,7 @@ import { makeWorkspace } from "./spectraWorkspaces";
 import { adoptInto } from "./workChats";
 import { startUnit } from "./workUnits";
 import { motifShown } from "./workspaceMotifs";
+import { LOOK_WORKS_WAITING } from "../shared/context-look";
 import { MAX_MOVES, MAX_PLACES, MAX_RENAMES, MAX_WAITING, MAX_WORKS, filingBySubject, readProposedRef, sameEvidence } from "../shared/proposals";
 
 /*
@@ -213,7 +214,8 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
     proposalId: row._id,
     /** What it is called wherever it is named: its new place, the work it starts, or where things would go. */
     title: setUp ? "Set up Spectra" : several ? "What you're working on" : unit?.title ?? placed?.name ?? works[0]?.title ?? (apart ? "where they belong" : undefined) ?? ((lead ?? went)?.kind === "library" ? "your Library" : (lead ?? went)?.name) ?? renames[0]?.name ?? "Your Library",
-    ...(row.why ? { why: row.why } : {}),
+    // Suggested before a workspace was called a space.
+    ...(row.why ? { why: row.why.replace(/\b(in a|no) workspace yet\b/, "$1 space yet") } : {}),
     source: row.source,
     ...(row.threadId ? { threadId: row.threadId } : {}),
     ...(row.runId ? { runId: row.runId } : {}),
@@ -408,7 +410,7 @@ async function stepsOf(ctx: MutationCtx, actor: Actor, args: Offer): Promise<Ste
   }
   const wanted = [...(args.work ? [args.work] : []), ...(args.works ?? [])].slice(0, MAX_WORKS);
   // On a card of several, one that is there already is left out rather than started twice.
-  const going = wanted.length > 1 ? (await ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", actor.accountId)).order("desc").take(60)).filter((unit) => !unit.removedAt) : [];
+  const going = wanted.length > 1 ? (await ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", actor.accountId)).order("desc").take(60)).filter((unit) => !unit.removedAt && !unit.code) : [];
   for (const [index, work] of wanted.entries()) {
     const title = tidy(work.title, 120);
     if (!title) throw new Error("PROPOSAL_INVALID: The work needs a title.");
@@ -463,7 +465,7 @@ async function offerOne(ctx: MutationCtx, args: Offer, source: "chat" | "look"):
       .withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", actor.accountId))
       .order("desc")
       .take(50);
-    const held = units.find((unit) => !unit.removedAt && work.artifactIds.every((id) => unit.links.some((link) => link.artifactId === id)));
+    const held = units.find((unit) => !unit.removedAt && !unit.code && work.artifactIds.every((id) => unit.links.some((link) => link.artifactId === id)));
     if (held) return no("exists", held._id);
   }
 
@@ -474,7 +476,8 @@ async function offerOne(ctx: MutationCtx, args: Offer, source: "chat" | "look"):
   const again = before.filter((row) => row.status === "offered" && !needed.has(row._id) && sameEvidence(evidence, row.evidence));
   // What Spectra noticed by itself waits its turn; what a conversation is about now takes the place of an older one.
   // A work and some sorting can wait side by side: they are different questions.
-  if (source === "look" && (again.length || before.some((row) => row.status === "offered" && row.source === "look" && isWork(row.steps) === isWork(steps)))) return no("waiting");
+  const beside = before.filter((row) => row.status === "offered" && row.source === "look" && isWork(row.steps) === isWork(steps)).length;
+  if (source === "look" && (again.length || beside >= (isWork(steps) ? LOOK_WORKS_WAITING : 1))) return no("waiting");
 
   const proposalId = await ctx.db.insert("proposals", {
     ownerAccountId: actor.accountId,
@@ -563,17 +566,36 @@ export const keepLook = mutation({
     setup: v.boolean(),
     make: v.array(vFrom),
     workspaces: v.array(v.object({ name: v.string(), color: v.optional(v.string()), from: vFrom })),
-    works: v.array(v.object({ title: v.string(), goal: v.string(), dueDay: v.optional(v.string()), next: v.optional(v.string()), artifactIds: v.array(v.string()), from: vFrom })),
+    works: v.array(v.object({ title: v.string(), goal: v.string(), why: v.optional(v.string()), dueDay: v.optional(v.string()), next: v.optional(v.string()), artifactIds: v.array(v.string()), from: vFrom })),
+    /** Suggestions of an earlier look that no longer fit. */
+    over: v.optional(v.array(v.string())),
+    /** Today where they are. */
+    day: v.optional(v.string()),
   },
-  handler: async (ctx, args): Promise<{ made: number; offered: number }> => {
+  handler: async (ctx, args): Promise<{ made: number; offered: number; /** Found, but too much waits already. */ waiting?: number }> => {
     const actor = await requireSpectraActor(ctx);
     if (!args.setup) {
       let offered = 0;
-      for (const { title, goal, dueDay, next, artifactIds } of args.works.slice(0, 2)) {
-        const answered = await offerOne(ctx, { work: { title, goal, artifactIds, ...(dueDay ? { dueDay } : {}), ...(next ? { next: { text: next } } : {}) }, why: "It came in with what is new in your Spectra." }, "look");
-        if (answered.proposalId) offered += 1;
+      let waiting = 0;
+      // What no longer fits goes before anything new is put beside it. It wasn't turned down, so it may come back.
+      const over = new Set(args.over ?? []);
+      for (const row of await latest(ctx, actor.accountId)) {
+        if (row.status !== "offered" || row.source !== "look") continue;
+        const days = row.steps.flatMap((step) => (step.kind === "work" ? [step.dueDay] : []));
+        const past = days.length > 0 && days.every((day) => day !== undefined && args.day !== undefined && day < args.day);
+        if (over.has(row._id) || past) await ctx.db.patch(row._id, { status: "replaced" });
       }
-      return { made: 0, offered };
+      for (const { name, color } of args.workspaces.slice(0, 1)) {
+        const answered = await offerOne(ctx, { make: [{ kind: "workspace", name, ...(color ? { color } : {}) }], why: "A subject of yours that has no space yet." }, "look");
+        if (answered.proposalId) offered += 1;
+        else if (answered.reason === "waiting") waiting += 1;
+      }
+      for (const { title, goal, why, dueDay, next, artifactIds } of args.works.slice(0, 2)) {
+        const answered = await offerOne(ctx, { work: { title, goal, artifactIds, ...(dueDay ? { dueDay } : {}), ...(next ? { next: { text: next } } : {}) }, why: why ? (/[.!?]$/.test(why.trim()) ? why : `${why.trim()}.`) : "It came in with what is new in your Spectra." }, "look");
+        if (answered.proposalId) offered += 1;
+        else if (answered.reason === "waiting") waiting += 1;
+      }
+      return { made: 0, offered, waiting };
     }
     const at = (made: boolean) => ({
       subjects: args.workspaces.filter(({ from }) => args.make.includes(from) === made),
@@ -664,7 +686,8 @@ async function accept(ctx: MutationCtx, actor: Actor, row: Row, choice: { leaveO
       applied.moved.push({ nodeId: node._id, from: step.from, into: parentId });
     }
   }
-  for (const { parentId, nodeIds } of into.values()) await moveOwnNodes(ctx, actor.accountId, { nodeIds, parentId });
+  // An assistant drew it, and the card doesn't say who could open it there: nothing is shared by accepting.
+  for (const { parentId, nodeIds } of into.values()) await moveOwnNodes(ctx, actor.accountId, { nodeIds, parentId, byAi: true });
   for (const step of wanted) {
     if (step.kind === "rename") {
       const node = await ctx.db.get(step.nodeId);

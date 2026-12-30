@@ -1239,7 +1239,7 @@
 @media (max-width: 620px) {
   .wk-post { --post-paper: 430px; --flap-height: 150px; --seal-size: 58px; }
   .wk-post-paper { right: 42px; left: 42px; padding: 18px 20px; }
-  .wk-post-words p { font-size: 18px; }
+  .wk-post-words p { font-size: 17px; }
   .wk-post-front > form { padding: 24px 20px 24px; }
   .wk-post-top { align-items: flex-start; flex-direction: column; gap: 4px; }
   .wk-post-who { padding: 0; }

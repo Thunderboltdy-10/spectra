@@ -83,7 +83,7 @@ describe("layering contract", () => {
       join(process.cwd(), "src/components/ui/dialog.tsx"),
       "utf8",
     );
-    expect(dialogSource).toContain('aria-modal="true"');
+    expect(dialogSource).toContain('aria-modal={byHand ? undefined : "true"}');
     expect(adminDialog).not.toContain("createPortal");
   });
 });

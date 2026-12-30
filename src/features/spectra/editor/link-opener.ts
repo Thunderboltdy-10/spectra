@@ -5,7 +5,7 @@ import { toast } from "@/components/ui/toast";
 import { CONTENTS_ROW, placeInDocument, showPlace } from "./document-places";
 
 /** Where a link in an editor may go: web pages and mail, nothing that runs. */
-function openableHref(href: string | null) {
+export function openableHref(href: string | null) {
   if (!href) return null;
   const value = href.trim();
   if (/^www\./i.test(value)) return `https://${value}`;

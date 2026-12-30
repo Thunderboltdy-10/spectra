@@ -1,14 +1,13 @@
 import "server-only";
 
 import {
-  createCipheriv,
-  createDecipheriv,
   createHash,
   createHmac,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
 import { convexAction, convexPublicAction } from "@/lib/convex-server";
+import { lock, schoolSecretOwner, unlock } from "@/lib/master-key";
 import {
   INTAKE_ATTESTATION_PURPOSE,
   INTAKE_ATTESTATION_VERSION,
@@ -25,20 +24,6 @@ type Envelope = {
   fingerprint: string;
   label: string;
 };
-
-function encryptionKey() {
-  const encoded = process.env.SPECTRA_MASTER_ENCRYPTION_KEY;
-  if (!encoded)
-    throw new Error(
-      "SECRET_ENCRYPTION_CONFIG_MISSING: Configure SPECTRA_MASTER_ENCRYPTION_KEY.",
-    );
-  const key = Buffer.from(encoded, "base64");
-  if (key.length !== 32)
-    throw new Error(
-      "SECRET_ENCRYPTION_CONFIG_INVALID: The master key must be 32 base64-encoded bytes.",
-    );
-  return key;
-}
 
 function bridgeKey() {
   const value = process.env.SPECTRA_SECRET_BRIDGE_KEY;
@@ -95,31 +80,14 @@ export function signTrustedIntakeAttestation(
   } satisfies IntakeAttestation;
 }
 
-function aad(schoolId: string, purpose: string, keyVersion: number) {
-  return Buffer.from(
-    `spectra-secret|${schoolId}|${purpose}|${keyVersion}`,
-    "utf8",
-  );
-}
-
 function encrypt(
   value: string,
   schoolId: string,
   purpose: string,
   keyVersion: number,
 ) {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), nonce);
-  cipher.setAAD(aad(schoolId, purpose, keyVersion));
-  const ciphertext = Buffer.concat([
-    cipher.update(value, "utf8"),
-    cipher.final(),
-  ]);
   return {
-    ciphertext: ciphertext.toString("base64"),
-    nonce: nonce.toString("base64"),
-    authTag: cipher.getAuthTag().toString("base64"),
-    keyVersion,
+    ...lock(value, schoolSecretOwner(schoolId, purpose), keyVersion),
     fingerprint: createHash("sha256")
       .update(value)
       .digest("base64url")
@@ -132,17 +100,12 @@ function decrypt(envelope: Envelope, schoolId: string, purpose: string) {
     throw new Error(
       "SECRET_ALGORITHM_UNSUPPORTED: The stored envelope cannot be decrypted.",
     );
-  const decipher = createDecipheriv(
-    "aes-256-gcm",
-    encryptionKey(),
-    Buffer.from(envelope.nonce, "base64"),
-  );
-  decipher.setAAD(aad(schoolId, purpose, envelope.keyVersion));
-  decipher.setAuthTag(Buffer.from(envelope.authTag, "base64"));
-  return Buffer.concat([
-    decipher.update(Buffer.from(envelope.ciphertext, "base64")),
-    decipher.final(),
-  ]).toString("utf8");
+  const opened = unlock(envelope, schoolSecretOwner(schoolId, purpose));
+  if (!opened)
+    throw new Error(
+      "SECRET_UNREADABLE: The stored secret can't be opened. Enter it again.",
+    );
+  return opened.value;
 }
 
 function envelopeDigest(envelope?: {

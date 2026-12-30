@@ -63,13 +63,25 @@ function drawnIn(block: RoomBlock): Array<[from: number, to: number]> {
 const lettersOf = (text: string, drawn: ReadonlyArray<readonly [number, number]>) =>
   drawn.reduceRight((rest, [from, to]) => rest.slice(0, from) + rest.slice(to), text);
 
+/** The words so far as the finished block has its lines: a list with bold words in it is written with its items run together. */
+function inLinesOf(end: string, text: string) {
+  if (end.startsWith(text) || !end.includes("\n")) return text;
+  let [at, read] = [0, 0];
+  while (read < text.length) {
+    if (end[at] === text[read]) read += 1;
+    else if (end[at] !== "\n") return text;
+    at += 1;
+  }
+  return end.slice(0, at);
+}
+
 /** The letters of a block an edit changes: before it, after it, and as far as the hand has got. */
 export function lettersWritten(start: RoomBlock | undefined, current: RoomBlock | undefined, end: RoomBlock) {
   const drawn = drawnIn(end);
   const from = start ? lettersOf(wordsOnPage(start), drawnIn(start)) : "";
   const to = lettersOf(wordsOnPage(end), drawn);
   if (!current) return { from, to, text: from };
-  if (!drawn.length && from === (start ? wordsOnPage(start) : "")) return { from, to, text: wordsOnPage(current) };
+  if (!drawn.length && from === (start ? wordsOnPage(start) : "")) return { from, to, text: inLinesOf(to, wordsOnPage(current)) };
   // Written so far, up to where the next drawn thing stands; words changed around one land together.
   return { from, to, text: end.text.startsWith(current.text) ? lettersOf(current.text, drawn) : from };
 }
@@ -121,7 +133,7 @@ export function editBlocks(base: ArtifactLiveValue, desired: ArtifactLiveValue):
   return { added, changed, removed: new Set([...before.keys()].filter((id) => !kept.has(id))), order };
 }
 
-const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+const plain = (text: string) => text.replace(/\s+/g, "");
 
 /** The id each added block has in the room; one that is not there yet has none. */
 export function idsInRoom(edit: EditBlocks, live: ArtifactLiveValue | null): Map<string, string> {

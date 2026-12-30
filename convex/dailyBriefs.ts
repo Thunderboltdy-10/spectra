@@ -1,12 +1,12 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./functions";
-import { internal } from "./_generated/api";
+import { noteNews } from "./backgroundWork";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { briefSettledValidator, briefSuggestionValidator, weekReviewFields } from "./dailyBriefSchema";
 import { getAuthenticatedAccount } from "./identityShared";
 import { platformStopped } from "./platformControls";
-import { schoolSetupForAccount } from "./schoolSyncShared";
+import { schoolSetupForAccount } from "./schoolSetupShared";
 import { startUnit } from "./workUnits";
 import { AWAY_AFTER_MS } from "../shared/away";
 import { reviewedWeek } from "../shared/week-review";
@@ -280,11 +280,9 @@ export const dispatchDue = internalMutation({
         continue;
       }
       if (now - schedule.nextAt < STALE_AFTER_MS) {
-        await ctx.scheduler.runAfter(0, internal.executionScheduler.dispatchDailyBrief, {
-          clerkId: schedule.clerkId,
-          timeZone: schedule.timeZone,
-          wakeAt: schedule.nextAt + BRIEF_LEAD_MS,
-        });
+        await noteNews(ctx, schedule.accountId, "brief", { settleMs: 0 });
+        // A new day brings works nearer their end: what changed since is worked ahead on too.
+        await noteNews(ctx, schedule.accountId, "prepare");
       }
       // Whole days on; Home sets the exact instant again across daylight saving.
       const days = Math.floor((now - schedule.nextAt) / DAY_MS) + 1;

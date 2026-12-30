@@ -17,6 +17,19 @@ export function WorkHomeQuestion() {
   const router = useRouter();
   const missing = availability === "not-installed";
   const safari = !missing && sealedBrowser();
+  // Inside another app nothing on this computer answers, so trying again is no choice.
+  if (availability === "out-of-reach")
+    return (
+      <ConfirmDialog
+        open={Boolean(question)}
+        title="Your computer can't be reached from here"
+        detail="Your artifacts are kept on your computer. Keep this one online, or make it in Spectra itself."
+        confirmLabel="Keep it online"
+        cancelLabel="Cancel"
+        onCancel={() => question?.answer("cancel")}
+        onConfirm={() => question?.answer("online")}
+      />
+    );
   return (
     <ConfirmDialog
       open={Boolean(question)}

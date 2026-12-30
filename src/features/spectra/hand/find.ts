@@ -1,6 +1,7 @@
 import { objectSelector, sectionSelector, spectraTargetSelector } from "@/components/ui/spectra-targets";
-import { OBJECT_MENUS } from "../app-map";
+import { OBJECT_MENUS, pageForPath } from "../app-map";
 import type { HandPress, HandStep } from "../app-map/hand-places";
+import { HAND_OPENED } from "@/components/ui/hand-open";
 import { drawn, inSight } from "./place";
 
 /*
@@ -30,11 +31,12 @@ const all = (root: ParentNode, selector: string) => root.querySelectorAll<HTMLEl
 /** The row, card or block that stands for an id, however its page marks it. */
 export function objectOnPage(id: string, root: ParentNode = document): HTMLElement | null {
   const key = quoted(id);
-  return (
-    best(all(root, objectSelector(id))) ??
-    best(all(root, `[data-work-source="${key}"], [data-work-unit-drop="${key}"], [data-reference-id="${key}"], [data-shelf-select="${key}"]`)) ??
-    best(all(root, `[data-rail-node="${key}"], [data-dock-open="${key}"], a[href$="/${key}"]`))
-  );
+  // Its own row or card first; what stands for it elsewhere (the rail) when that is the one in sight.
+  return best([
+    ...all(root, objectSelector(id)),
+    ...all(root, `[data-work-source="${key}"], [data-work-unit-drop="${key}"], [data-reference-id="${key}"], [data-shelf-select="${key}"]`),
+    ...all(root, `[data-rail-node="${key}"], [data-dock-open="${key}"], a[href$="/${key}"]`),
+  ]);
 }
 
 /** Its accessible name, which may also say its value ("Style: Heading 1"). */
@@ -99,6 +101,13 @@ const ITEMS = "[role^='menuitem'], [role='option']";
 /** The menu or list of choices open now, topmost last. */
 export const openList = () => [...all(document, LISTS)].filter((list) => drawn(list) && !list.closest(NEVER)).at(-1) ?? null;
 
+/** The menu, list or window the cursor has open now. */
+export const handWindow = () => [...all(document, HAND_OPENED)].filter((entry) => drawn(entry) && entry.dataset.state !== "closed").at(-1) ?? null;
+
+/** What a thing is called where it stands. */
+export const nameOn = (element: HTMLElement) =>
+  (element.querySelector("[data-node-name], [data-title]") ?? [...all(element, "span, p, h3, strong")].find((entry) => !entry.childElementCount && entry.textContent!.trim().length > 1) ?? element).textContent?.replace(/\s+/g, " ").trim().slice(0, 80) ?? "";
+
 export function itemIn(list: HTMLElement, words: readonly string[]): HTMLElement | null {
   const items = [...all(list, ITEMS)].filter(drawn);
   for (const entry of words) {
@@ -116,6 +125,10 @@ export function linkTo(href: string): HTMLElement | null {
     const target = link.getAttribute("href")!.split("?")[0]!;
     return target === path || (link.hasAttribute("data-rail-item") && path.startsWith(`${target}/`));
   });
+  // A tab of the page they are on goes there without a link.
+  const page = pageForPath(path)?.id;
+  const tab = page ? document.getElementById(`panel-tab-${page}`) : null;
+  if (tab && inSight(tab)) return tab;
   // The page itself before the page it is part of.
   links.sort((left, right) => right.getAttribute("href")!.length - left.getAttribute("href")!.length);
   return best(links);

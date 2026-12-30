@@ -140,24 +140,6 @@ describe("Office activation Convex budget", () => {
   });
 });
 
-describe("Library office import activation path", () => {
-  it("stores the complete workbook before returning a bounded activation handle", async () => {
-    const content=largeWorkbook();
-    durableMocks.workbook.mockReturnValue(content);
-    durableMocks.store.mockResolvedValueOnce(handle);
-    const {POST}=await import("@/app/api/spectra/imports/office/route");
-    const form=new FormData();
-    form.set("file",new File(["fixture"],"large.xlsx")); form.set("artifactId","artifact");
-    const response=await POST(new Request("http://fixture/api/spectra/imports/office",{method:"POST",body:form}));
-    expect(response.status).toBe(200);
-    const body=await response.json();
-    expect(body).toMatchObject({activationStub:false,content:handle});
-    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThan(2048);
-    const {decodeSheetsContentFromStorage}=await import("../../../../shared/sheet-cells");
-    expect(decodeSheetsContentFromStorage(durableMocks.store.mock.calls.at(-1)![1])).toEqual(content);
-  });
-});
-
 describe("Library import complete Convex field ceiling", () => {
   it("completes an import only with an adopted handle after encoding every cell", async () => {
     durableMocks.store.mockClear(); durableMocks.mutation.mockClear();

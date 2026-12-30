@@ -2,8 +2,8 @@
 
 import { objectAttrs } from "@/components/ui/spectra-targets";
 import { useHiddenTypes } from "./hidden-types";
-import { useCallback, useEffect, useMemo } from "react";
-import { useMutation, usePaginatedQuery } from "convex/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useConvex, useMutation, usePaginatedQuery } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import type { FunctionReference } from "convex/server";
 import { createKeptWork } from "../bridge/device-works";
@@ -13,8 +13,9 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { identityFailureMessage } from "@/components/ui/truthful-state";
-import { libraryIndex, useIndexAnswer } from "../library-index/library-index";
-import type { IndexRequest } from "../library-index/index-query";
+import { libraryIndex, useIndexAnswer, useIndexSince } from "../library-index/library-index";
+import { answersSearch, hiddenThere, isTypeAsked, passes, typeThere, type IndexRequest } from "../library-index/index-query";
+import type { Understood } from "../library-index/understand";
 
 /**
  * The tree's client. Every read here is a live Convex subscription, so a rename
@@ -54,6 +55,10 @@ export type TreeNode = {
   returned?: true;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
   sharedWithWorkspace?: boolean;
+  /** A folder of theirs shared with people (features/spectra/places). */
+  sharedOut?: true;
+  /** Kept to its owner in a shared folder. */
+  keptPrivate?: true;
   target?: {
     nodeId: string;
     kind: TreeNode["kind"];
@@ -149,8 +154,10 @@ function useIndexed<T extends TreeNode>(
     // Page timings (06) can tell a list drawn from the device from one that waited.
     if (showIndex && typeof performance !== "undefined") performance.mark("spectra:library-from-device");
   }, [showIndex]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => (request ? live.results.filter((row) => passes(row, request)) : live.results), [live.results, requestKey]);
   return {
-    nodes: (showIndex ? fromIndex : live.results) as T[],
+    nodes: (showIndex ? fromIndex : shown) as T[],
     status: (showIndex ? "LoadingMore" : live.status) as PageStatus,
     fromDevice: showIndex,
   };
@@ -210,8 +217,8 @@ export function useTreeChildren(
             parentId: nodeArg(parentId),
             sortKey: options?.sortKey,
             direction: options?.direction,
-            typeFilter: options?.typeFilter,
-            hiddenTypes,
+            typeFilter: typeThere(options?.typeFilter),
+            hiddenTypes: hiddenThere(hiddenTypes),
             withoutThreads: options?.withoutThreads,
           }
         : "skip",
@@ -286,8 +293,8 @@ export function useTreeSearch(
         ? {
             term: trimmed,
             kinds,
-            typeFilter,
-            hiddenTypes,
+            typeFilter: typeThere(typeFilter),
+            hiddenTypes: hiddenThere(hiddenTypes),
             scopeNodeId: scopeNodeId ?? undefined,
           }
         : "skip",
@@ -308,6 +315,80 @@ export function useTreeSearch(
   };
 }
 
+const NO_ROWS: TreeNode[] = [];
+/** How many answers a search that was understood shows; past this, more words find it sooner. */
+const UNDERSTOOD_LIMIT = 200;
+const FOUND_WITHOUT_WORDS: TreeNode["kind"][] = ["folder", "workspace", "work"];
+
+/**
+ * The Library's search box. Words alone are a name search. Once more was
+ * understood (library-index/understand.ts) the device's index answers, because
+ * it holds the kinds, days and places of everything, and one subscription to
+ * what changed since keeps it live. A device without the whole index reads
+ * names and recent things from the server and keeps the ones that fit.
+ */
+export function useLibrarySearch({ words, narrow }: Pick<Understood, "words" | "narrow">, scopeNodeId?: string | null, typeFilter?: string) {
+  const hiddenTypes = useHiddenTypes();
+  const byName = useTreeSearch(narrow ? "" : words, undefined, scopeNodeId, typeFilter);
+
+  const since = useIndexSince();
+  const [from, setFrom] = useState<number | null>(null);
+  const on = narrow !== null;
+  // The moment the search began: a later one would start a subscription of its own.
+  if (on && from === null && since !== null) setFrom(since);
+  if (!on && from !== null) setFrom(null);
+  const changes = useQuery(api.libraryIndex.changesSince, useAuthedArgs(on && from !== null ? { since: from, paginationOpts: { cursor: null, numItems: 200 } } : "skip"));
+  useEffect(() => {
+    if (!changes || changes.reload) return;
+    libraryIndex.upsert(changes.page as unknown as TreeNode[]);
+    libraryIndex.remove(changes.removed);
+  }, [changes]);
+  const answer = useIndexAnswer(narrow ? { kind: "search", term: words, narrow, scopeNodeId, typeFilter, hiddenTypes } : null, UNDERSTOOD_LIMIT);
+
+  const ask = on && since === null;
+  const place = narrow?.spaceIds?.length === 1 ? narrow.spaceIds[0] : (scopeNodeId ?? undefined);
+  const byWords = usePaginatedQuery(
+    api.orgTree.searchPage,
+    useAuthedArgs(ask && words.length >= 2 ? { term: words, scopeNodeId: place } : "skip"),
+    { initialNumItems: 50 },
+  );
+  const called = usePaginatedQuery(
+    api.orgTree.searchPage,
+    useAuthedArgs(ask && narrow!.literal !== words ? { term: narrow!.literal, scopeNodeId: scopeNodeId ?? undefined } : "skip"),
+    { initialNumItems: 50 },
+  );
+  const latest = usePaginatedQuery(
+    api.orgTree.quickViewPage,
+    useAuthedArgs(ask && words.length < 2 ? { view: "recent" as const, kinds: narrow!.types?.includes("thread") ? undefined : FOUND_WITHOUT_WORDS, scopeNodeId: place } : "skip"),
+    { initialNumItems: 100 },
+  );
+  const main = words.length >= 2 ? byWords : latest;
+  const asked = useMemo(() => {
+    if (!ask || !narrow) return NO_ROWS;
+    const known = new Map([...main.results, ...called.results].map((row) => [row.nodeId as string, row as unknown as TreeNode]));
+    return [...known.values()]
+      .filter((row) => passes(row, { hiddenTypes }) || isTypeAsked(row, narrow))
+      .map((row) => ({ row, rank: answersSearch(row, words, narrow) }))
+      .filter(({ rank }) => rank >= 0)
+      .sort((a, b) => b.rank - a.rank || b.row.activityAt - a.row.activityAt)
+      .map(({ row }) => row);
+  }, [ask, called.results, hiddenTypes, main.results, narrow, words]);
+  // The narrowing happens after the reading, so a short page asks for the next by itself, a few times.
+  const more = useRef({ key: "", times: 0 });
+  const key = narrow ? JSON.stringify([words, narrow]) : "";
+  useEffect(() => {
+    if (more.current.key !== key) more.current = { key, times: 0 };
+    if (!ask || main.status !== "CanLoadMore" || asked.length >= 30 || more.current.times >= 8) return;
+    more.current.times += 1;
+    main.loadMore(100);
+  }, [ask, asked.length, key, main]);
+
+  if (!narrow) return byName;
+  return ask
+    ? { active: true, results: asked, status: main.status as PageStatus, loadMore: main.loadMore, fromDevice: false }
+    : { active: true, results: (answer ?? NO_ROWS) as TreeNode[], status: (answer ? "Exhausted" : "LoadingFirstPage") as PageStatus, loadMore: () => undefined, fromDevice: true };
+}
+
 export function useTreeQuickView(
   view: QuickViewKey | null,
   kinds?: TreeNode["kind"][],
@@ -319,7 +400,7 @@ export function useTreeQuickView(
     api.orgTree.quickViewPage,
     useAuthedArgs(
       view
-        ? { view, kinds, typeFilter, hiddenTypes, scopeNodeId: scopeNodeId ?? undefined }
+        ? { view, kinds, typeFilter: typeThere(typeFilter), hiddenTypes: hiddenThere(hiddenTypes), scopeNodeId: scopeNodeId ?? undefined }
         : "skip",
     ),
     { initialNumItems: 50 },
@@ -338,11 +419,12 @@ export function useTreeQuickView(
 }
 
 export function useTreeTrash(enabled: boolean) {
-  const result = useQuery(
-    api.orgTree.listTrash,
-    useAuthedArgs(enabled ? {} : "skip"),
-  );
-  return (result?.nodes ?? null) as TreeNode[] | null;
+  const result = usePaginatedQuery(api.orgTree.trashPage, useAuthedArgs(enabled ? {} : "skip"), { initialNumItems: 50 });
+  return {
+    nodes: (result.status === "LoadingFirstPage" ? null : result.results) as TreeNode[] | null,
+    status: result.status,
+    loadMore: result.loadMore,
+  };
 }
 
 /**
@@ -396,6 +478,45 @@ function useOnlineTreeMutation<Mutation extends FunctionReference<"mutation">>(
   }, [mutation]);
 }
 
+const TRASH_AT_ONCE = 25;
+
+/**
+ * Everything that was in the Trash when this began, not only what the page has
+ * read so far; a few at a time, each a write of its own. One that can't be done
+ * (somebody just restored it) stays, and the others go on.
+ */
+export async function throughTrash<Id extends string>(ask: (until?: number) => Promise<{ nodeIds: Id[]; until: number }>, act: (nodeIds: Id[]) => Promise<unknown>) {
+  const tried = new Set<string>();
+  let until: number | undefined;
+  let done = 0;
+  let failed: unknown;
+  for (;;) {
+    const read = await ask(until);
+    until ??= read.until;
+    // What was already tried and still stands there is not tried twice, so this always ends.
+    const nodeIds = read.nodeIds.filter((nodeId) => !tried.has(nodeId));
+    if (nodeIds.length === 0) {
+      if (failed) throw failed;
+      return done;
+    }
+    for (let at = 0; at < nodeIds.length; at += TRASH_AT_ONCE) {
+      const some = nodeIds.slice(at, at + TRASH_AT_ONCE);
+      for (const nodeId of some) tried.add(nodeId);
+      try {
+        await act(some);
+        done += some.length;
+      } catch (error) {
+        failed ??= error;
+        let went = 0;
+        if (some.length > 1) for (const nodeId of some) await act([nodeId]).then(() => { went += 1; }, () => undefined);
+        // None of them: it isn't about one of them, so the rest would fail too.
+        if (!went) throw error;
+        done += went;
+      }
+    }
+  }
+}
+
 /**
  * Every write the organizer can perform. Each one is a single server
  * transaction: the client never sequences a move out of two calls, because a
@@ -414,9 +535,12 @@ export function useTreeActions() {
   const createReference = useOnlineTreeMutation(api.orgTree.createReference);
   const ensureRoots = useOnlineTreeMutation(api.orgTree.ensureAccountRoots);
   const createWork = useOnlineTreeMutation(api.spectraArtifacts.create);
+  const convex = useConvex();
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const allInTrash = (act: (nodeIds: Id<"orgNodes">[]) => Promise<unknown>) =>
+      throughTrash<Id<"orgNodes">>((until) => convex.query(api.orgTree.trashIds, until === undefined ? {} : { until }), act);
+    return {
       createFolder: (name: string, parentId: string | null) =>
         createFolder({ name, parentId: nodeArg(parentId) }),
       rename: (nodeId: string, name: string) =>
@@ -454,6 +578,8 @@ export function useTreeActions() {
         restore({ nodeIds: nodeIds as Id<"orgNodes">[] }),
       purge: (nodeIds: string[]) =>
         purge({ nodeIds: nodeIds as Id<"orgNodes">[] }),
+      restoreAll: () => allInTrash((nodeIds) => restore({ nodeIds })),
+      emptyTrash: () => allInTrash((nodeIds) => purge({ nodeIds })),
       setPinned: (nodeId: string, pinned: boolean) =>
         setPinned({ nodeId: nodeId as Id<"orgNodes">, pinned }),
       createReference: (targetNodeId: string, parentId: string | null) =>
@@ -482,8 +608,10 @@ export function useTreeActions() {
             ...home,
           }),
         ),
-    }),
+    };
+  },
     [
+      convex,
       createFolder,
       rename,
       move,
@@ -551,6 +679,10 @@ const NODE_OBJECT_TYPE: Record<TreeNode["kind"], string> = {
 };
 
 /** `data-spectra-object` for a Library row or tile: the AI's performer finds it by its node id. */
-export function nodeObjectAttrs(node: Pick<TreeNode, "kind" | "nodeId">) {
-  return objectAttrs(NODE_OBJECT_TYPE[node.kind], node.nodeId);
+export function nodeObjectAttrs(node: Pick<TreeNode, "kind" | "nodeId" | "keptPrivate" | "sharedWithWorkspace">) {
+  return {
+    ...objectAttrs(NODE_OBJECT_TYPE[node.kind], node.nodeId),
+    // Who else may know it is here, for a cursor on it (places/place-hands.ts).
+    ...(node.keptPrivate ? { "data-shared-with": "nobody" } : node.sharedWithWorkspace ? { "data-shared-with": "space" } : {}),
+  };
 }

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { MEMORY_CAPS, type MemoryChange, type MemoryHead } from "../../../../../shared/memory-files";
+import { FINISHED_WORKS_SLUG, MEMORY_CAPS, type MemoryChange, type MemoryHead } from "../../../../../shared/memory-files";
 import { getSpectraMemoryFiles, getSpectraMemoryTopic, updateSpectraMemoryFile } from "../../data/api";
 
 /*
@@ -157,7 +157,7 @@ export function MemoryFilesSettings() {
         cap={MEMORY_CAPS.preferences}
         onSave={(rewrite) => change({ file: "preferences", rewrite })}
       />
-      {head.topics.map((topic) => (
+      {head.topics.filter((topic) => topic.slug !== FINISHED_WORKS_SLUG).map((topic) => (
         <TopicRow key={topic.slug} topic={topic} onErase={() => void change({ file: "topic", slug: topic.slug, remove: true })} />
       ))}
     </>

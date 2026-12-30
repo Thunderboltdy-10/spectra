@@ -18,6 +18,7 @@ import { loadArtifactAuthority } from "./authorityShared";
 import { isOneNoteFormat } from "../shared/native-formats";
 import { BRIDGE_WRITE_EXPIRES_MS } from "../shared/replica-truth";
 import { spendManualSync } from "./manualSyncs";
+import { readPrograms, vReportedProgram } from "./devicePrograms";
 
 const REVOCATION_BATCH_DELAY_MS = 100;
 const REVOCATION_STEPS = [
@@ -199,11 +200,13 @@ export const reportHealth = mutation({
       available: v.boolean(),
       reason: v.optional(v.string()),
     }))),
+    programs: v.optional(v.array(vReportedProgram)),
   },
   handler: async (ctx, args) => {
     const device = await activeDevice(ctx, args.credential);
     if (!device) throw new Error("BRIDGE_CREDENTIAL_INVALID");
     const now = Date.now();
+    const programs = args.programs && readPrograms(args.programs);
     const health = {
       paused: args.paused,
       folders: z.number().int().min(0).max(10_000).parse(args.folders),
@@ -222,13 +225,15 @@ export const reportHealth = mutation({
     // A report that changes nothing, from a computer a sync call saw moments
     // ago, is not written: each write re-runs every Devices page that lists it.
     const unchanged = !catchUp && appVersion === device.appVersion &&
-      sameReport(device.health, health) && (!providers || JSON.stringify(providers) === JSON.stringify(device.providers ?? []));
+      sameReport(device.health, health) && (!providers || JSON.stringify(providers) === JSON.stringify(device.providers ?? [])) &&
+      (!programs || JSON.stringify(programs) === JSON.stringify(device.programs ?? []));
     if (!unchanged || now - (device.lastSeenAt ?? 0) >= REPORT_SKIP_WITHIN_MS)
       await ctx.db.patch(device._id, {
         lastSeenAt: now,
         appVersion,
         health,
         ...(providers ? { providers } : {}),
+        ...(programs ? { programs } : {}),
         ...(catchUp ? { filesCaughtUpAt: now } : {}),
       });
     if (args.calls !== undefined) await addBridgeCalls(ctx, device, args.calls, now, { work: args.work, byPath: args.callsByPath });

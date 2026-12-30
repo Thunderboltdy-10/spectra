@@ -1138,8 +1138,8 @@ button.work-slip:focus-visible .work-slip-open {
   box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
-/* A work dragged from the Library over the one open beside it: the half it will take (organizer-drag.ts). */
-[data-snap-host]::after {
+/* A work dragged from the Library over the one open beside it: the half it will take (open-page-drop.ts). */
+:is([data-snap-host], [data-embed-host])::after {
   content: "";
   position: absolute;
   inset: 8px;
@@ -1152,7 +1152,7 @@ button.work-slip:focus-visible .work-slip-open {
   transition: opacity 120ms ease-out, left 140ms ease-out, right 140ms ease-out, top 140ms ease-out, bottom 140ms ease-out;
 }
 
-[data-snap-host][data-snap-preview]::after { opacity: 1; }
+:is([data-snap-host], [data-embed-host])[data-snap-preview]::after { opacity: 1; }
 [data-snap-host][data-snap-preview="left"]::after { right: 50%; }
 [data-snap-host][data-snap-preview="right"]::after { left: 50%; }
 [data-snap-host][data-snap-preview="top"]::after { bottom: 50%; }

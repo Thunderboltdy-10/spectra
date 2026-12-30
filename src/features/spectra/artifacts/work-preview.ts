@@ -1,5 +1,6 @@
 import { previewText } from "../components/preview-text";
 import { normalizeWhiteboardContent, type WhiteboardEdge, type WhiteboardNode } from "../whiteboard/model";
+import { withoutElements, withoutTags, insideBody } from "../../../../shared/markup";
 import { sheetCellEntries } from "../../../../shared/sheet-cells";
 import type { PresentedWorkType } from "./presentation";
 import { ARTIFACT_IDENTITY, isArtifactTypeKey } from "./identity";
@@ -147,7 +148,7 @@ const README = /^readme(\.(md|markdown|txt))?$/i;
 
 /** The first lines of a file meant to be read: a README, or the one a project shows. */
 function wordsPreview(file: Json): WorkPreview | null {
-  const lines = String(file.source ?? "").split("\n").map((line) => text(line.replace(/^\s*(#+|>|[-*])\s+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`+/g, ""), 120)).filter(Boolean);
+  const lines = String(file.source ?? "").split("\n").map((line) => text(line.replace(/^\s*(#+|>|[-*])\s+/, "").replace(/!?\[([^[\]]*)\]\([^)]{0,2000}\)/g, "$1").replace(/\*\*|__|`+/g, ""), 120)).filter(Boolean);
   return lines.length ? { kind: "text", heading: lines[0]!.slice(0, 90), lines: lines.slice(1, 5) } : null;
 }
 
@@ -161,10 +162,9 @@ function codePreview(content: Json): WorkPreview | null {
   if (!entry || typeof entry.source !== "string") return null;
   // A page is shown by the words on it, not by its markup.
   if (/\.html?$/i.test(String(entry.path ?? "")) || /^\s*<!doctype html/i.test(entry.source)) {
-    const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(entry.source)?.[1] ?? entry.source;
-    const words = body
-      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
-      .split(/<[^>]+>/)
+    const body = insideBody(entry.source) ?? entry.source;
+    const words = withoutTags(withoutElements(body, ["script", "style"], " "), "\u0000")
+      .split("\u0000")
       .map((part) => part.replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim())
       .filter((part) => part.length > 1);
     return words.length ? { kind: "text", heading: words[0]!.slice(0, 90), lines: words.slice(1, 5).map((part) => part.slice(0, 120)) } : null;
@@ -322,7 +322,7 @@ function boardPreview(content: Json, artifactId?: string): WorkPreview | null {
 function unmarked(value: string) {
   return value
     .replace(/```[\s\S]*?(```|$)/g, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^[\]]*)\]\([^)]{0,2000}\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
     .replace(/(\*\*|__|\*|~~|`)(\S(?:.*?\S)?)\1/g, "$2");
 }

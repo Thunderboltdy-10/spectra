@@ -8,6 +8,8 @@ import { writeAuditEvent } from "./auditShared";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
 import { internalMutation } from "./orgNodeMutation";
 import { purgeNode, purgeSourceNodes, sharesWithWorkspace } from "./orgTreeShared";
+import { forgetPlace } from "./placeForgetting";
+import { handOverWork, keepForOthers } from "./placeMembers";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { scheduleDeletion } from "./spectraArtifactDeletion";
 import { enqueueSemanticItem } from "./semanticQueue";
@@ -16,6 +18,8 @@ import { forgetBase, hasBase } from "./cloudSyncShared";
 import { releaseSnapshotObject } from "./artifactSnapshots";
 import { eraseCalendarLayers } from "./calendarLayers";
 import { forgetBackup } from "./deviceWorks";
+import { dropJobBytes } from "./deviceJobs";
+import { dropWrittenDown } from "./threadHistoryShared";
 
 /**
  * Erasure of one account after its identity was deleted at the IdP.
@@ -166,7 +170,7 @@ async function worksPage(ctx: MutationCtx, job: Job): Promise<Advance> {
         .order("desc")
         .first();
       if (latest?.phase === "retained") continue;
-    } else if (await workIsShared(ctx, cache, artifact, job.accountId)) {
+    } else if ((await workIsShared(ctx, cache, artifact, job.accountId)) || (await keepForOthers(ctx, artifact))) {
       kept += 1;
       continue;
     }
@@ -314,7 +318,7 @@ async function drainThread(ctx: MutationCtx, thread: Doc<"spectraThreads">): Pro
     ctx.db.query("spectraMessages").withIndex("by_thread", (q) => q.eq("threadId", thread._id)).take(CHILD_PAGE),
   );
   if (messages.more) return { deletedRows: messages.deleted, deletedStorageObjects: 0, pending: true };
-  const nodes = await purgeSourceNodes(ctx, "thread", thread._id);
+  const nodes = (await dropWrittenDown(ctx, thread._id)) + (await purgeSourceNodes(ctx, "thread", thread._id));
   return { deletedRows: messages.deleted + nodes, deletedStorageObjects: 0 };
 }
 
@@ -358,7 +362,11 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("spectraResultCardSummaries").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("spectraRunTabs").withIndex("by_account_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("spectraAnalyticsRunSummaries").withIndex("by_account_created", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("spectraTalks").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("spectraThreads").withIndex("by_account_status", (q) => q.eq("ownerAccountId", id)).take(n), (ctx, row) => drainThread(ctx, row)),
+  drain((ctx, id, n) => ctx.db.query("limitWaits").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("aiStandings").withIndex("by_account_maker", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("agentForgets").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
   // Memory, including claim embeddings.
   drain((ctx, id, n) => ctx.db.query("spectraMemoryHeads").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("spectraMemoryTopics").withIndex("by_account_slug", (q) => q.eq("accountId", id)).take(n)),
@@ -372,8 +380,28 @@ const ACCOUNT_TABLES: TableStep[] = [
   // Home's daily brief (its recap is written from the account's work) and when it is written.
   drain((ctx, id, n) => ctx.db.query("dailyBriefs").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("briefSchedules").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("backgroundWork").withIndex("by_account_kind", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("schedules").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("scheduleRuns").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("openings").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  // What they did with Spectra, as counts, and their AI use by hour and model.
+  drain((ctx, id, n) => ctx.db.query("activityMonths").withIndex("by_account_month", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("activityStarts").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("aiUsageDays").withIndex("by_account_day", (q) => q.eq("accountId", id)).take(n)),
+  // Their GitHub, and what they chose for their code projects.
+  drain((ctx, id, n) => ctx.db.query("githubAccounts").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("githubSignIns").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("codeSettings").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   // What they are finishing, and the outside assistants they let in.
-  drain((ctx, id, n) => ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
+  // One shared with others goes on with them.
+  drain((ctx, id, n) => ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n), async (ctx, unit) => {
+    if (await handOverWork(ctx, unit)) return { ...NONE, keep: true };
+    return { ...NONE, deletedRows: await forgetPlace(ctx, "work", unit._id) };
+  }),
+  drain((ctx, id, n) => ctx.db.query("workMembers").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("workLog").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("sharedPlaceItems").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("finishedWorks").withIndex("by_owner_finished", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("proposals").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("contextLooks").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("suggestedEdits").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
@@ -416,6 +444,9 @@ const ACCOUNT_TABLES: TableStep[] = [
       return 1;
     },
   ),
+  drain((ctx, id, n) => ctx.db.query("deviceJobFiles").withIndex("by_account", (q) => q.eq("accountId", id)).take(n), undefined, (ctx, row) => dropJobBytes(ctx, row)),
+  drain((ctx, id, n) => ctx.db.query("deviceJobs").withIndex("by_account_state", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("ran").withIndex("by_account_at", (q) => q.eq("accountId", id)).take(n)),
   // School: kept files (their bytes too), CAS work and sync preferences.
   drain(
     (ctx, id, n) => ctx.db.query("schoolFiles").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n),
@@ -507,7 +538,7 @@ const ACCOUNT_TABLES: TableStep[] = [
     (ctx, id, n) => ctx.db.query("codeBackups").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
     undefined,
     async (ctx, row) => {
-      await forgetBackup(ctx, row);
+      await forgetBackup(ctx, "codeBackups", row);
       return 1;
     },
   ),
@@ -515,11 +546,12 @@ const ACCOUNT_TABLES: TableStep[] = [
     (ctx, id, n) => ctx.db.query("deviceBackups").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
     undefined,
     async (ctx, row) => {
-      await forgetBackup(ctx, row);
+      await forgetBackup(ctx, "deviceBackups", row);
       return row.storageId || row.blobKey ? 1 : 0;
     },
   ),
   drain((ctx, id, n) => ctx.db.query("deviceWorksAwaiting").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("deviceWorksShared").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("accountActivity").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("needsYou").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("syncedFolders").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
@@ -582,6 +614,7 @@ const ACCOUNT_TABLES: TableStep[] = [
   ),
   drain((ctx, id, n) => ctx.db.query("providerChannels").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("mailMessages").withIndex("by_account_received", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("mailReplies").withIndex("by_account_state", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("mailDigest").withIndex("by_account_lane_received", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("emailEnvelopes").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
@@ -629,6 +662,7 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("nativeFingerprints").withIndex("by_account_hash", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("manualSyncs").withIndex("by_account_kind", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("bridgeDailyCalls").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("priceAsks").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("personStorage").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("limitOverrides").withIndex("by_person", (q) => q.eq("accountId", id)).take(n)),
   // What a run changed in memory and a passport not saved yet hold the person's own words.
@@ -699,6 +733,7 @@ async function deleteWorkspace(ctx: MutationCtx, workspace: Doc<"spectraWorkspac
   const deleted =
     (await deleteAll(ctx, ctx.db.query("spectraFocusSpaces").withIndex("by_workspace", (q) => q.eq("workspaceId", id)).take(ROW_PAGE))) +
     (await deleteAll(ctx, ctx.db.query("accessGrants").withIndex("by_resource", (q) => q.eq("resourceType", "workspace").eq("resourceId", String(id))).take(ROW_PAGE))) +
+    (await deleteAll(ctx, ctx.db.query("sharedPlaceItems").withIndex("by_place", (q) => q.eq("placeType", "space").eq("placeId", id)).take(ROW_PAGE))) +
     (await deleteAll(ctx, ctx.db.query("accessGrants").withIndex("by_inherited_workspace", (q) => q.eq("inheritedFromWorkspaceId", id)).take(ROW_PAGE))) +
     (await deleteAll(ctx, ctx.db.query("resourcePolicies").withIndex("by_resource", (q) => q.eq("resourceType", "workspace").eq("resourceId", String(id))).take(ROW_PAGE))) +
     (await deleteAll(ctx, ctx.db.query("workspaceDeletionJobs").withIndex("by_workspace", (q) => q.eq("workspaceId", id)).take(ROW_PAGE)));

@@ -197,6 +197,25 @@ export function islandStatus(tabs: readonly IslandTab[], { offline = false }: { 
   return best;
 }
 
+/** What stands over the island: a menu of its, Threads, a thread's card, a question (or what it was just answered with), or "It's finished". */
+export type IslandFront = "menu" | "threads" | "thread" | "question" | "finished";
+
+/**
+ * One thing stands over the island at a time (ISLAND.md, "One at a time").
+ * What the person opened comes first, then a question, then what only came by:
+ * a card shown by pointing at a tab, and what finished. The others wait out of
+ * sight, whole, and come back when it is gone. A thread's own card gives way to
+ * the question it asks, and what finished waits for a question on the page too.
+ */
+export function islandFront(up: { menu: boolean; threads: boolean; thread: { threadId: string; pinned: boolean } | null; question: { threadId?: string | null } | null; answered: boolean; finished: boolean; /** The thread on the page asks something there, under the island. */ pageAsks?: boolean }): IslandFront | null {
+  if (up.menu) return "menu";
+  if (up.threads) return "threads";
+  const asks = up.answered || Boolean(up.question);
+  if (up.thread && (!asks || (up.thread.pinned && !up.answered && up.question?.threadId !== up.thread.threadId))) return "thread";
+  if (asks) return "question";
+  return up.finished && !up.pageAsks ? "finished" : null;
+}
+
 /** A message sent from here starts work with its own light (it travels into the prism); later starts are someone else's. */
 export const SENT_START_MS = 3000;
 
@@ -213,11 +232,3 @@ export function statusLight(before: PrismStatus | null | undefined, status: Pris
   return null;
 }
 
-/** A title cut at a word boundary, about 26 characters (a tab is at most 180 px). */
-export function tabTitle(title: string, limit = 26) {
-  const clean = title.trim();
-  if (clean.length <= limit) return clean;
-  const cut = clean.slice(0, limit);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > limit * 0.55 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, "")}…`;
-}

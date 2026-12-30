@@ -1,6 +1,7 @@
 /*
- * The two hard limits (docs/workspace/06-data.md, "Limits"; 09, "Limits"):
- * AI each month, in dollars, and storage per person, in bytes. Their defaults
+ * The limits (docs/workspace/06-data.md, "Limits"; 09, "Limits"): AI each
+ * month, in dollars, storage per person, in bytes, and how many helpers work
+ * at once in one chat, where the next one waits its turn. Their defaults
  * live here; overrides for everyone, a school or a person live in
  * `limitOverrides`, and the most specific one still running wins.
  */
@@ -8,12 +9,14 @@
 export const MICROS_PER_DOLLAR = 1_000_000;
 const GB = 1024 ** 3;
 
-export type LimitId = "ai_month" | "storage";
+export type LimitId = "ai_month" | "storage" | "helpers_thread" | "helpers_project";
 export type LimitScope = "everyone" | "school" | "person";
 
-export const LIMITS: Record<LimitId, { name: string; unit: "micros" | "bytes"; defaultValue: number; step: number }> = {
+export const LIMITS: Record<LimitId, { name: string; unit: "micros" | "bytes" | "count"; defaultValue: number; step: number }> = {
   ai_month: { name: "AI each month", unit: "micros", defaultValue: 2 * MICROS_PER_DOLLAR, step: MICROS_PER_DOLLAR },
   storage: { name: "Storage", unit: "bytes", defaultValue: 5 * GB, step: GB },
+  helpers_thread: { name: "Helpers at once in a thread or work", unit: "count", defaultValue: 3, step: 1 },
+  helpers_project: { name: "Helpers at once in a code project", unit: "count", defaultValue: 5, step: 1 },
 };
 
 /** Where an effective limit came from, most specific last. */
@@ -72,6 +75,7 @@ export function endOfDay(dayText: string, timeZone?: string) {
 
 /** A limit's value in words: "$5" or "8 GB". */
 export function limitWords(limit: LimitId, value: number) {
+  if (LIMITS[limit].unit === "count") return String(value);
   if (LIMITS[limit].unit === "micros") {
     const dollars = value / MICROS_PER_DOLLAR;
     return `$${Number.isInteger(dollars) ? dollars : dollars.toFixed(2)}`;
@@ -84,6 +88,7 @@ export function limitWords(limit: LimitId, value: number) {
 export function limitFromInput(limit: LimitId, text: string) {
   const number = Number(text.replace(/[$,\s]|gb/gi, ""));
   if (!Number.isFinite(number) || number <= 0 || number > 100_000) return null;
+  if (LIMITS[limit].unit === "count") return Number.isInteger(number) && number <= 20 ? number : null;
   return Math.round(number * (LIMITS[limit].unit === "micros" ? MICROS_PER_DOLLAR : GB));
 }
 

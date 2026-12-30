@@ -9,6 +9,7 @@ import {
   requireCapability,
   type Capability,
 } from "./authorityShared";
+import { wordsWithoutEmbeds } from "../shared/text-embeds";
 import { getAuthenticatedActor } from "./identityShared";
 import { placeSourceNode } from "./orgTreeShared";
 
@@ -878,7 +879,7 @@ export function buildArtifactTextIndex(params: {
   content?: unknown;
 }) {
   const contentText = JSON.stringify(params.content ?? "", (_key, value) =>
-    typeof value === "string" ? value : value,
+    typeof value === "string" ? wordsWithoutEmbeds(value) : value,
   )
     .replace(/[{}\[\]",:]/g, " ")
     .replace(/\s+/g, " ");

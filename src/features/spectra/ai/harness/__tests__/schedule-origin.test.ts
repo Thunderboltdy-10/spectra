@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { preferencesForOrigin, type RunPreferences } from "@/app/api/spectra/run/harness/environment";
+import { SHIPPED_FAMILIES } from "../../../../../../shared/model-families";
+import { readModelSettings } from "../../../../../../shared/models";
 
 const chosen: RunPreferences = {
-  permissions: { mode: "ask" } as unknown as RunPreferences["permissions"], prepareWork: true,
-  runtime: { provider: "claude", model: "opus", reasoning: "high", then: ["claude", "codex", "spectra"], models: { claude: "opus" } },
+  permissions: { mode: "ask" } as unknown as RunPreferences["permissions"], prepareWork: true, models: readModelSettings({}), known: { standings: {}, families: SHIPPED_FAMILIES }, thinking: { thinkingFor: { spectra: "high" } },
+  runtime: { provider: "claude", model: "opus", reasoning: "high", order: [{ maker: "claude", model: "opus", name: "Opus 5.6" }] },
 };
 
 describe("a run a schedule began", () => {
@@ -11,7 +13,7 @@ describe("a run a schedule began", () => {
     const next = preferencesForOrigin(chosen, "schedule");
     expect(next.runtime.provider).toBe("spectra");
     expect(next.runtime.model).toBeUndefined();
-    expect(next.runtime.then).toEqual(["spectra"]);
+    expect(next.runtime.order).toEqual([{ maker: "spectra", name: "Spectra AI", level: "high" }]);
     expect(next.runtime.reasoning).toBe("high");
     expect(next.permissions).toBe(chosen.permissions);
   });

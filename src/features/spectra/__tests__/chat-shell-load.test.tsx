@@ -50,6 +50,7 @@ vi.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: null }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
   useSearchParams: () => mocks.searchParams,
+  usePathname: () => "/home",
 }));
 
 vi.mock("convex/react", () => ({

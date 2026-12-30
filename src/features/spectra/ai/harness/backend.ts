@@ -5,11 +5,18 @@ import type { AgentCompilationState } from "./agent-compilation";
 import type { AgentReleaseState } from "./agent-releases";
 import type { CommentRow } from "./comments";
 import type { EmbedRow } from "./embeds";
-import type { IncomingInvitation, SharingState } from "./sharing";
+import type { IncomingInvitation, SharedKind, SharingState } from "./sharing";
 import type { SuggestedChange } from "../../../../../shared/suggested-edits";
 import type { VersionRow } from "./versions";
+import type { ScheduleLine } from "../../../../../convex/schedules";
 import type { DrawnFigure } from "./authoring/word-figures";
-import type { HarnessContentPart, ToolOutcome } from "./types";
+import type { DeviceAnswer, DeviceAsk } from "../../device-jobs/types";
+import type { KeptPicture } from "../../pictures/place-picture";
+import type { PermissionArea } from "../../settings/schema/ai-permissions";
+import type { HarnessContentPart, ToolContext, ToolOutcome } from "./types";
+import type { FamilyList } from "../../../../../shared/model-families";
+import type { ModelSettings, readChatModels, Standings } from "../../../../../shared/models";
+import type { ThinkingChoices } from "../thinking-levels";
 
 /*
  * The harness talks to Spectra only through this port. The run runtime binds
@@ -20,6 +27,8 @@ import type { HarnessContentPart, ToolOutcome } from "./types";
 export type ArtifactSnapshot = {
   id: string;
   type: ArtifactTypeKey;
+  /** Kept as code and only itself: a visual (shared/saved-visual.ts). */
+  visual?: boolean;
   title: string;
   /** Current content: the live collaborative state when available. */
   content: unknown;
@@ -97,7 +106,6 @@ export type SearchResponse = {
 /** A page found on the web; `picture` is the one the page names for itself, when it has one. */
 export type WebResult = { title: string; url: string; snippet: string; publishedAt?: string; picture?: { url: string; alt?: string } };
 
-/** What a piece of Python printed and drew. */
 export type BoardRegionInput = { x: number; y: number; width: number; height: number };
 export type BoardPicture = {
   base64: string;
@@ -114,17 +122,6 @@ export type BoardPicture = {
   ink: number;
 };
 
-export type PythonRun = {
-  stdout: string;
-  stderr: string;
-  result?: string;
-  /** PNG figures, base64. */
-  figures: Array<{ mime: "image/png"; base64: string }>;
-  error?: string;
-  timedOut?: boolean;
-  durationMs: number;
-};
-
 export type CommandRequest = {
   /** A registered application command, e.g. change_spectra_settings. */
   command: string;
@@ -132,6 +129,8 @@ export type CommandRequest = {
   toolCallId: string;
   /** The user (or their stored choice) approved this exact call. */
   approved: boolean;
+  /** Part of another step (filing what was just made): nothing to show for it. */
+  unseen?: true;
 };
 
 export type CommandResult = {
@@ -158,6 +157,8 @@ export type ThreadReadRequest = {
   before?: string;
   /** Read messages newer than this message id: page on from a passage. */
   after?: string;
+  /** With `messageId` of a reply: what was done for it, step by step, instead of its words. */
+  steps?: boolean;
   limit?: number;
 };
 
@@ -175,14 +176,17 @@ export type BringConversation = {
   workspaceId?: string;
 };
 
-/** A helper of the work this conversation belongs to: one separate job, done beside the chat (convex/workChats.ts). */
+/** A helper of this conversation: one separate job, done beside it (convex/helpers.ts). */
 export type HelperRead = {
   name: string;
   /** The last job it was given. */
   task: string;
   /** That job in a few words, for the person. */
   about?: string;
-  state: "working" | "done" | "stopped";
+  /** waiting: for a place. asking: for an answer. */
+  state: "working" | "waiting" | "asking" | "done" | "stopped";
+  /** What it asked. Only the person gives a permission. */
+  asks?: { kind: "question" | "permission"; question: string };
   /** Artifacts it may change while it works. */
   edits: string[];
   /** What it came back with. */
@@ -193,10 +197,90 @@ export type HelperRead = {
 
 export type HelpersPort = {
   read(): Promise<HelperRead[]>;
-  /** Refused, with the reason, past any of the limits. `joined`: it was still working and takes this in. */
-  ask(input: { name: string; task: string; about?: string; edits?: string[]; then?: string; toolCallId: string }): Promise<{ name: string; joined: boolean }>;
+  /** `joined`: it was at it still and takes this in. `waits`: it starts by itself once there is a place. */
+  ask(input: {
+    name: string;
+    task: string;
+    about?: string;
+    edits?: string[];
+    /** In a code project: it changes files, in a copy of its own. */
+    files?: boolean;
+    then?: string;
+    /** The model it answers with (shared/models.ts). Left out: the chat's. */
+    model?: string;
+    /** Plain gathering or sorting. */
+    simple?: boolean;
+    /** Messages of the chat it gets word for word: the last few, and those that hold these words. */
+    last?: number;
+    find?: string;
+  }): Promise<{ name: string; came: "joined" | "started" | "waits" }>;
+  /** `theirs`: it asked for leave, which only the person gives. */
+  answer(input: { name: string; text: string }): Promise<"given" | "missing" | "not-asking" | "theirs">;
   stop(name: string): Promise<"stopped" | "resting" | "missing">;
 };
+
+/** All that says which model answers: Settings, this chat's own choice, and what their plans offer and have left. */
+export type ModelsRead = { settings: ModelSettings; chat: ReturnType<typeof readChatModels>; standings: Standings; families: FamilyList; thinking: ThinkingChoices };
+export type ModelsPort = {
+  read(): Promise<ModelsRead>;
+  /** The model of each of their latest other chats, newest first. */
+  picks(): Promise<Array<{ title: string; main: string }>>;
+  /** This chat's own. Null: back to what Settings says. `now`: also for the reply being written. */
+  set(patch: { main?: string | null; helpers?: string | null; simple?: string | null }, now: boolean): Promise<void>;
+};
+
+/** The person's code projects (convex/codeProjects.ts), for open_code. */
+export type CodeProjectsPort = {
+  /** One of theirs, by name, by its artifact, or by what its computer calls it. */
+  find(ref: string): Promise<{ artifactId: string; title: string; projectId?: string; computer?: string; copyId?: string } | null>;
+  /** An opened project has its item in the Library, made now if it is new. */
+  keep(project: { projectId: string; name: string; computer: { id?: string; name: string }; artifactId?: string; toolCallId: string }, signal: AbortSignal): Promise<{ artifactId: string; title: string }>;
+  /** Which of Codex and Claude could take the work over now. */
+  offers(): Promise<Array<{ provider: "codex" | "claude"; label: string }>>;
+};
+
+/** What code_project asks of a project. `project` is a name or an artifact id; without it, the one of this conversation. */
+export type ProjectAsk = { project?: string } & (
+  | { action: "look" | "start" | "stop" }
+  | { action: "set_start"; command: string }
+  | { action: "branch"; name: string; new?: boolean }
+  | { action: "commit"; message: string; paths?: string[] }
+  | { action: "bring_in"; helper: string }
+);
+export type GitHubAsk = {
+  action:
+    | "repositories" | "bring" | "publish" | "push" | "pull" | "open_pull" | "update_pull" | "pulls" | "checks" | "commits" | "files"
+    | "issues" | "issue" | "create_issue" | "update_issue" | "comment" | "make_public" | "make_private" | "merge" | "delete_branch" | "force_push";
+  project?: string; repository?: string; query?: string; name?: string; public?: boolean; title?: string; body?: string; into?: string; draft?: boolean;
+  number?: number; ref?: string; path?: string; since?: string; state?: "open" | "closed" | "all";
+};
+/** Where the conversation is: what the computer calls the project that is open, and the computer. */
+export type CodeSpot = { openId?: string; computer?: { id?: string; name: string } };
+/** Code projects and GitHub (app/api/spectra/run/harness/code-port.ts). Each answers in words for the model, or fails with a sentence. */
+export type CodePort = {
+  /** This conversation is the chat of a project with a folder. */
+  own: boolean;
+  project(ask: ProjectAsk, at: CodeSpot): Promise<string>;
+  github(ask: GitHubAsk, at: CodeSpot): Promise<string>;
+  /** Reading only: the files where the project is, the rest and what can't be reached there from GitHub. */
+  read(ask: Pick<GitHubAsk, "project" | "path" | "since"> & { action: "files" | "commits" | "issues" | "checks"; find?: string }): Promise<string>;
+};
+
+/** One schedule as the AI reads it (convex/schedules.ts). */
+export type ScheduleRead = Omit<ScheduleLine, "id" | "timeZone"> & { id: string; results?: Array<{ at: number; content: string }> };
+
+/** Something of the person's a program should read: `as` is the file name it gets. */
+export type DataFileAsk = { id: string; as?: string; sheet?: string };
+export type DataFile = { name: string; mediaType: string; bytes: Uint8Array; read: { title: string; id?: string }; /** Something to know about it. */ note?: string };
+export type MadeFile = { name: string; mediaType: string; bytes: Uint8Array };
+
+/**
+ * A picture to put into an artifact, from where the person has it: a Library file, another
+ * artifact, something attached or made in the conversation, an email's file, a link to their
+ * Drive, OneDrive or GitHub, or the web. `picture` says which one, where there are several.
+ */
+export type PictureAsk = { artifactId: string; from: string; picture?: string; alt: string; /** Asked before a web address is loaded (pictures/outside-pictures.ts). */ given?: (address: string) => boolean; /** Where the person turned reading off: nothing is taken from there. */ closed?: readonly PermissionArea[] };
+export type BroughtPicture = Omit<KeptPicture, "credit"> & { /** The address it was copied from, when that is the web. */ web?: string; /** It, small, for the AI to see what it put in. */ look?: string };
 
 export interface HarnessBackend {
   /** The user's IANA time zone. */
@@ -205,6 +289,8 @@ export interface HarnessBackend {
   createArtifact(
     input: {
       type: ArtifactTypeKey;
+      /** One standalone piece: kept as code, shown as a visual. */
+      visual?: boolean;
       title: string;
       content: Record<string, unknown>;
       summary: string;
@@ -212,9 +298,18 @@ export interface HarnessBackend {
       toolCallId: string;
       /** The person said this one may be kept online while their computer can't be reached. */
       online?: boolean;
+      /** Made ready by `beginArtifact`: this fills it. */
+      begunId?: string;
     },
     signal: AbortSignal,
   ): Promise<{ id: string; title: string } | { away: "closed" | "missing" }>;
+  /**
+   * Makes an artifact's page ready before its words are written. Null when it
+   * can't be yet (the person has to be asked first).
+   */
+  beginArtifact?(input: { type: ArtifactTypeKey; title: string; workspaceId?: string }, signal: AbortSignal): Promise<string | null>;
+  /** Takes away the pages made ready and never filled, as the run ends. */
+  dropBegun?(): Promise<void>;
   updateArtifact(
     input: {
       id: string;
@@ -248,9 +343,22 @@ export interface HarnessBackend {
   readFile?(id: string, signal: AbortSignal): Promise<{ title: string; parts: HarnessContentPart[] } | { title: string; problem: string } | null>;
   /** A file the user attached earlier in this conversation, opened again; null when there is no such file. */
   readAttachment?(input: { file: string }, signal: AbortSignal): Promise<{ name: string; parts: HarnessContentPart[] } | { missing: string[] }>;
+  /** The person's things as files for a program: a sheet as CSV, a stored or attached file as it is. */
+  dataFiles?(asks: DataFileAsk[], signal: AbortSignal, closed?: readonly PermissionArea[]): Promise<{ files: DataFile[]; problems: string[] }>;
+  /** Copies a picture into an artifact. Throws a sentence that says why it can't. */
+  bringPicture?(ask: PictureAsk, signal: AbortSignal): Promise<BroughtPicture>;
+  /** Keeps what a program made with the run. The ids, in order; null for one that isn't kept. */
+  keepMade?(files: MadeFile[]): Promise<Array<string | null>>;
+  /** The words of a file kept so (a figure's drawing, a table), or null. */
+  keptText?(id: string, signal: AbortSignal): Promise<string | null>;
   webSearch(input: { query: string; deep?: boolean }, signal: AbortSignal): Promise<WebResult[]>;
-  /** Runs Python in a sandbox with numpy, pandas, matplotlib, scipy, sympy and scikit-learn. */
-  runPython?(input: { code: string }, signal: AbortSignal): Promise<PythonRun>;
+  /**
+   * Asks the person's own device to do a job and waits: run Python, draw a page, make a
+   * file, print (shared/device-jobs.ts). Code the AI wrote runs there and never on the
+   * server, where it could reach the server's keys however it is wrapped. With no device
+   * it answers in words within seconds.
+   */
+  device?(ask: DeviceAsk, ctx: Pick<ToolContext, "signal" | "toolCallId" | "shouldHandOn">): Promise<DeviceAnswer>;
   /**
    * A board page, or a region of it in board units, drawn as a picture with
    * board coordinates along its edges.
@@ -262,7 +370,9 @@ export interface HarnessBackend {
    * by id, those matching words, or what came in over the last days. Absent
    * where mail can't be read.
    */
-  readMail?(input: { id?: string; words?: string; days?: number; unreadOnly?: boolean }, signal: AbortSignal): Promise<string>;
+  readMail?(input: { id?: string; words?: string; days?: number; unreadOnly?: boolean; everywhere?: boolean; places?: boolean }, signal: AbortSignal): Promise<string>;
+  /** What Spectra does for the user at a set time: all of them, or one with its last results. */
+  schedules?(id: string | undefined, signal: AbortSignal): Promise<ScheduleRead[]>;
   /** A work's comments, resolved ones too when asked; null when the user cannot open the work. */
   readComments(input: { artifactId: string; includeResolved?: boolean }, signal: AbortSignal): Promise<CommentRow[] | null>;
   /** A work's saved versions, newest first, and whether older ones exist; null when the user cannot open the work. */
@@ -270,7 +380,7 @@ export interface HarnessBackend {
   /** The live embeds inside a work, and whether the user can change them; null when the user cannot open the work. */
   readEmbeds(input: { artifactId: string }, signal: AbortSignal): Promise<{ embeds: EmbedRow[]; canConfigure: boolean } | null>;
   /** Who can open a work, workspace or agent; null when the user cannot share it. */
-  readSharing(input: { resourceType: "workspace" | "artifact" | "agent"; resourceId: string }, signal: AbortSignal): Promise<SharingState | null>;
+  readSharing(input: { resourceType: SharedKind; resourceId: string }, signal: AbortSignal): Promise<SharingState | null>;
   /** Invitations other people sent the user that wait for an answer. */
   readShareInvitations(signal: AbortSignal): Promise<IncomingInvitation[]>;
   /** An agent's releases and its current draft's checks; null when the user cannot open the agent. */
@@ -308,6 +418,12 @@ export interface HarnessBackend {
   handOff?(to: string, reason: string, signal: AbortSignal): Promise<{ id: string; title: string; instructions: string; builtin?: boolean } | null>;
   /** Only in a work's own chat, where separate jobs can be given away. */
   readonly helpers?: HelpersPort;
+  /** Where there is a chat whose model can be seen and changed. */
+  readonly models?: ModelsPort;
+  /** Only where code projects are there to open. */
+  readonly codeProjects?: CodeProjectsPort;
+  /** Their apps, commits and GitHub. */
+  readonly code?: CodePort;
   /** Record an edit that needs approval before asking. */
   stageArtifactUpdate?(
     input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string; prepareFromLive?: boolean },

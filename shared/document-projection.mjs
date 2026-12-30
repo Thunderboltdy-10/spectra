@@ -1305,7 +1305,7 @@ function tableCellSpans(node) {
 
 function tableRows(node) {
   // A line break that opens a cell is the writer's; only the spaces around it are the editor's.
-  return (physicalTableSlots(node) ?? tableGrid(node)).map((row) => row.map((cell) => (cell ? documentNodeText(cell).replace(/^[ \t]+|[ \t]+$/gu, "") : "")));
+  return (physicalTableSlots(node) ?? tableGrid(node)).map((row) => row.map((cell) => (cell ? documentNodeText(cell).replace(/^[ \t]+|(?<![ \t])[ \t]+$/gu, "") : "")));
 }
 
 function tableRichRows(node) {

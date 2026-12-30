@@ -22,6 +22,8 @@ export type ListedWork = { id: string; title: string; done: boolean; workedAt: n
 const REFRESH_MS = 20_000;
 /** Coming back to the window reads again unless it just did: another tab may have changed a work. */
 const RETURN_MS = 2_000;
+/** Without an answer by then (offline, or a network that blocks the connection) the threads stand without them. */
+const WAIT_MS = 3_000;
 /** Several changes at once are one read. */
 const SETTLES_MS = 400;
 
@@ -35,7 +37,7 @@ export function forgetListedWorks() {
   useStore.setState({ works: null });
 }
 
-/** Every work, last worked on first; null until they are known. */
+/** Every work, last worked on first; null until they are known, or have taken too long. */
 export function useListedWorks(): ListedWork[] | null {
   const convex = useConvex();
   const { isAuthenticated } = useConvexAuth();
@@ -58,6 +60,12 @@ export function useListedWorks(): ListedWork[] | null {
     [convex, isAuthenticated],
   );
   useEffect(() => read(REFRESH_MS), [pathname, read]);
+  const unknown = works === null;
+  useEffect(() => {
+    if (!unknown) return;
+    const late = setTimeout(() => useStore.setState((state) => ({ works: state.works ?? [] })), WAIT_MS);
+    return () => clearTimeout(late);
+  }, [unknown]);
   useEffect(() => {
     const again = () => {
       if (settling) return;

@@ -38,6 +38,12 @@ export function namedBy(query: string, title: string) {
   return found > 0 && (found === asked.length || found >= 2);
 }
 
+/** Whether a title has every one of these words. */
+export function holdsAll(query: string, title: string) {
+  const asked = words(query);
+  return asked.length > 0 && hits(asked, title).length === asked.length;
+}
+
 /** What a piece of schoolwork is called whatever it is about, so sharing one of these words says little. */
 const GENERIC = new Set([...KINDS, ...words("assignment coursework draft essay homework ia ib lab notes paper project report task")]);
 

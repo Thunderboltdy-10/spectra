@@ -45,7 +45,7 @@ function setup(backend = new MemoryBackend(), ai: unknown = {}) {
         systemPrompt: "test",
         tools,
         callModel: model,
-        policy: (effect, category, area) => permissionDecision(effect, category, prefs, area),
+        decide: (call) => permissionDecision(call.effect, call.category, prefs, call.area),
         runId: "run",
         signal,
       }),
@@ -273,7 +273,7 @@ describe("harness tools", () => {
     expect(paused.pending).toMatchObject({ kind: "question", options: [{ key: "option-1", label: "Unit 1" }, { key: "option-2", label: "Unit 2" }] });
     const resumed = await runHarnessLoop(
       paused.state,
-      { systemPrompt: "test", tools, callModel: model.caller, policy: () => "ask", runId: "run", signal: new AbortController().signal },
+      { systemPrompt: "test", tools, callModel: model.caller, decide: () => "ask", runId: "run", signal: new AbortController().signal },
       { kind: "question", choiceKey: "option-2" },
     );
     expect(resumed.status).toBe("completed");
@@ -295,7 +295,7 @@ describe("harness tools", () => {
     expect(paused.pending.options?.[1]).toMatchObject({ label: "Energy", item: { type: "whiteboard", id: "board-2" } });
     const resumed = await runHarnessLoop(
       paused.state,
-      { systemPrompt: "test", tools, callModel: model.caller, policy: () => "ask", runId: "run", signal: new AbortController().signal },
+      { systemPrompt: "test", tools, callModel: model.caller, decide: () => "ask", runId: "run", signal: new AbortController().signal },
       { kind: "question", choiceKey: "option-2" },
     );
     expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: expect.stringContaining("The user answered: Energy (whiteboard board-2)") });
@@ -376,7 +376,7 @@ describe("harness tools", () => {
     ["calendar", { action: "add_event", title: "Hand in the lab", start: "2099-11-14T15:00" }, { command: "create_calendar_personal_event", args: { kind: "task", startLocal: "2099-11-14T15:00", endLocal: "2099-11-14T15:00" } }],
     ["calendar", { action: "add_task", title: "Trig worksheet", start: "2099-12-04T00:00" }, { command: "create_calendar_personal_event", args: { startLocal: "2099-12-04T23:59", allDay: true } }],
     ["calendar", { action: "add_task", title: "Call grandma" }, { command: "create_calendar_personal_event", args: { kind: "task", title: "Call grandma" } }],
-    ["calendar", { action: "complete_block", itemId: "b1", expectedRevision: 2 }, { command: "complete_calendar_block", args: { itemId: "b1", expectedRevision: 2 } }],
+    ["calendar", { action: "done", itemId: "b1" }, { command: "complete_calendar_block", args: { itemId: "b1", done: true } }],
     ["calendar", { action: "remove_event", itemId: "e1" }, { command: "remove_calendar_event", args: { itemId: "e1" } }],
     ["organize_library", { action: "pin", targetIds: ["n1"] }, { command: "pin_library_item", args: { targetId: "n1", pinned: true } }],
     ["organize_library", { action: "create_workspace", name: "Physics" }, { command: "organize_library", args: { action: "create_workspace", targetIds: [], name: "Physics" } }],
@@ -516,6 +516,10 @@ describe("harness tools", () => {
     const manage = all.find((entry) => entry.name === "manage_embed")!;
     expect(() => manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "resize" })).toThrow("mode");
     expect(() => manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "pin" })).toThrow("read_versions");
+    expect(manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "resize", width: 480.4 })).toEqual({ artifactId: "doc-1", embedId: "e1", action: "resize", width: 480 });
+    expect(manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "show", graph: "Rain by month" })).toMatchObject({ graph: "Rain by month" });
+    expect(() => manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "show", cells: "the first rows" })).toThrow("Results!A1:C9");
+    expect(() => manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "show", graph: "Rain", cells: "A1:B2" })).toThrow("not both");
     const remove = manage.parse!({ artifactId: "doc-1", embedId: "e1", action: "remove" });
     expect(typeof manage.effect === "function" ? manage.effect(remove) : manage.effect).toBe("write");
     expect(manage.targets?.(remove)).toEqual(["doc-1"]);
@@ -551,7 +555,7 @@ describe("harness tools", () => {
 
     const share = [...setup(backend).tools].find((entry) => entry.name === "share")!;
     const link = share.parse!({ action: "create_public_link", resourceType: "artifact", resourceId: "doc-1" });
-    expect(share.category?.(link)).toBe("external_send");
+    expect(share.category?.(link)).toBe("publishing");
     expect(share.question?.(link)).toContain("anyone with it can view");
     expect(share.category?.(share.parse!({ action: "revoke_public_link", resourceType: "artifact", resourceId: "doc-1", linkId: "l1" }))).toBe("sharing");
     expect(() => share.parse!({ action: "set_exception", resourceType: "workspace", resourceId: "w1", accountId: "a2", effect: "deny" })).toThrow("single artifact");
@@ -560,7 +564,7 @@ describe("harness tools", () => {
     const publish = all.find((entry) => entry.name === "publish_code")!;
     const build = publish.parse!({ artifactId: "doc-1", action: "publish" });
     expect(typeof publish.effect === "function" ? publish.effect(build) : publish.effect).toBe("irreversible");
-    expect(publish.category?.(build)).toBe("external_send");
+    expect(publish.category?.(build)).toBe("publishing");
   });
 
   it("reads an agent's releases with the ids release_agent takes, and whether its draft can be published", async () => {
@@ -723,7 +727,7 @@ describe("harness tools", () => {
     expect(() => named("organize_library").parse!({ action: "pin", targetIds: ["a", "b"] })).toThrow(/one id/);
     expect(() => named("managebac").parse!({ action: "set_sync_mode", kind: "grades", mode: "follow" })).toThrow(/classId/);
     expect(() => named("manage_conversation").parse!({})).toThrow(/title, pinned, archived or placeId/);
-    expect(() => named("calendar").parse!({ action: "complete_block", itemId: "b1" })).toThrow(/expectedRevision/);
+    expect(() => named("calendar").parse!({ action: "edit", itemId: "b1" })).toThrow(/title, notes or link/);
   });
 
   it("refuses a calendar start that has already passed, unless it logs what happened", () => {

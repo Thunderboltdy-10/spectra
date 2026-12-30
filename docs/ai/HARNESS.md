@@ -40,10 +40,11 @@ If the user can do it, the AI can do it.
 3. **Tool errors are information, not failure.**
    - Every tool returns something the model can read: a success with a readback of the new state, or a precise error
      saying what was wrong and how to fix it. The model then recovers.
-   - A run fails only when the model provider (OpenRouter) cannot be reached after retries. Every other path ends in a
+   - A run fails only when neither of the two model providers can be reached after retries. Every other path ends in a
      reply.
 4. **Never constrain the model.**
-   - Model, provider and reasoning come only from the environment (`src/features/spectra/ai/model-config.ts`).
+   - Which model answers is decided in one place ([Which model answers](#which-model-answers)); the OpenRouter model, its
+     provider and reasoning come only from the environment (`src/features/spectra/ai/model-config.ts`).
    - No truncated context.
    - No finish-only modes that reject work.
    - No refusals added by the harness.
@@ -75,6 +76,10 @@ repeat:
 
 - The user can send a message while a run is working. It joins the next turn, exactly as in Claude Code.
 - The user can stop a run. Stopping ends the current tool call cleanly and keeps everything already done.
+
+**When nobody is there.** A schedule's run ([SCHEDULES.md](../product/SCHEDULES.md)) uses this same loop with Spectra's own model and a
+shorter list of tools: it can't send, share, delete or reach a computer. Whatever would ask the person is not done, and the model
+is told so and goes on (`nobodyThere`). Only what the run closes with is kept as its answer.
 
 **Budgets.**
 
@@ -114,13 +119,147 @@ progress captions instead (see [Progress captions](#progress-captions)).
 
 - A run uses the person's runtime: their own Codex or Claude Code through Spectra Bridge, or Spectra's model. The
   tools, prompt and permissions are the same on each.
-- **The order** (`ai.runtimeThen`, Settings → AI, "If it can't answer"; default Spectra) says what follows when the
-  person's runtime can't answer. Each runtime gets one quiet retry: after a second when it couldn't be reached, at once
-  on a fresh session when it went silent. A refusal (usage limit, signed out) is not retried. Then the next in the order;
-  when the order runs out the run stops with one sentence. Spectra's model runs only when it is in the order
-  (`withRuntimeChain`, `subscription-runtime.ts`). A move keeps the transcript, so only the unfinished turn is redone.
+- **One protocol above every AI.** `harness/answering.ts` holds one adapter per AI, and the run, the threads, the works,
+  the projects and the helpers never ask which one it is. An adapter says what it is able to do (`aiOf`: its window,
+  whether it has tools of its own for files, whose plan pays) and hands back one shape: a call for the next turn, its
+  budgets, what it remembers, what to keep, stop. `__tests__/one-protocol.test.ts` runs the same behaviours against
+  all three. A new AI is a new adapter and a line in those tests.
+- **Codex and Claude keep the thread's conversation themselves** (`session-runtime.ts`, `shared/agent-session.ts`,
+  [12-code.md](../workspace/12-code.md#one-connection)). Bridge holds the program open and numbers what it says; a run
+  attaches "after n", so a request that ends early misses nothing. Their system text is written once, with the first
+  message: the time, the open page and anything else that changes goes with each message.
+- **Files and commands** are not there to begin with. When work needs them, `open_code` opens a project by name or makes
+  a new one, and the same conversation goes on with the program's own tools in that folder. The guide for working there is
+  the `code` skill: a thread that begins with a project has it from the start, any other loads it. Spectra's own model
+  can't reach a computer; `open_code` offers one press to go on with Codex or Claude instead.
+- **Around a project** ([12-code.md](../workspace/12-code.md)): `code_project` starts, shows and stops its app, sets how it
+  starts, makes a branch, commits, and brings a helper's copy back in. `github` works with its repository; making something
+  public, merging, deleting a branch online and writing over what is there are asked every time. `read_code_project` only
+  reads from GitHub, so a schedule can use it with every computer off.
+- **Undo reaches the project's files**: when a run left any file other than it found it, its Undo points at the thread
+  (`folder-undo.ts`) and puts the files back on the computer. With that computer away nothing at all is undone.
+- **Who answers** is worked out before each run from the person's choice ([Which models there are](#which-models-there-are)),
+  and a run can go on with another one in the middle ([When a limit is reached](#when-a-limit-is-reached)).
 - Work that runs on a schedule always uses Spectra's model.
 - **Thinking** defaults to Medium; side calls (titles, compaction, captions) run at the lowest level.
+
+### Which models there are
+
+`shared/models.ts` and `shared/model-families.ts` are plain functions, the same for the page, Convex, the app server and
+the AI's own tools, so nobody is told anything else than what will happen.
+
+- **A choice is one short text**: `spectra`, `claude`, `claude:opus` (always the newest Opus), `claude/claude-opus-5-5`
+  (that one and no other, because the person named it), each with a thinking level behind `@` if one was chosen for it.
+  Settings keep `ai.models` (main, helpers, simple, atLimit); a chat keeps its own `models` and follows Settings in what
+  it doesn't say. Older rows are read, never written.
+- **What an account may use** comes from Claude Code and Codex themselves, kept in `aiStandings` (`convex/aiModels.ts`) with
+  what is left of each window. What no program says (which family is strong, which is cheap, which one a person means who
+  only names the maker) is the list of families. It ships with the code, and `aiModels:putFamilies` puts a newer one on
+  the server without a release; one that isn't whole, or is older, is left alone.
+- **`choiceFor`** says which model a chat, a helper or a simple helper is on. **`answerOrder`** says who may answer, first to
+  last. **`decideChange`** in `shared/model-switch.ts` says what a change needs: nothing, another setting in the same
+  conversation, or a new conversation with a handover.
+
+### Changing hands
+
+- **From the next message.** An answer being written keeps its model, unless the person chose *Switch now*
+  (`setModels {now}`): it breaks off, what was done stands, and the next worker goes on from there as the same reply.
+- **Another model or level of the same maker** goes on in the same conversation; the program is told the new setting.
+- **Each AI keeps its own conversation in the chat.** One that comes back is told only what was said since it last spoke.
+- **Broken off in the middle of a sentence** the reply goes on in that sentence: a word that may be half there is taken
+  off, and whoever goes on is given the last words that stand (`goOnInside`). Half a
+  code block or half a drawing is taken out of the reply, and whoever goes on writes it again whole (`BLOCK_AGAIN`).
+- **The thread knows it**: every reply has `answeredBy` and `moves` (from, to, why, until, and where in the words), and
+  the page draws the line from that ([07](../workspace/07-ai.md#choosing-who-answers)).
+
+### The handover
+
+What an AI is told that wasn't here, or whose conversation is gone (`harness/handover.ts`). At most a third of what it can
+take in, and never over 60,000 tokens:
+
+- The thread's notes, the first request, and the newest turns whole. Of the one that only half fits, its beginning and its
+  end.
+- What is left out is named by its id. `read_thread` reads any message whole, and with `steps` what was done for a reply,
+  whichever AI wrote it.
+- What another AI thought on the way to its three newest replies, as far as the person could see it too, goes along as a
+  note. Its real reasoning can't be handed on, and Spectra AI has none to show.
+- It is marked as what was said before. The person's new message is never shortened.
+
+### When a limit is reached
+
+`harness/who-answers.ts` goes along the order; nothing is said or done twice.
+
+1. The next model down of the same maker, in the same conversation. When the whole plan is used up, this step is skipped.
+2. The person's own order (Settings, "When a limit is reached"), each with its next ones down. In a code project only those
+   with tools for its files.
+3. Nobody: the answer stops where it is, is kept, and says until when. `limitWaits` holds it, and **Go on at 20:00** lets it go
+   on by itself at that moment, once (`convex/limitWaits.ts`, `convex/runsGoOn.ts`).
+
+What is known to be used up is left out before a run starts, so nothing is asked of it. The chat keeps its own choice: the
+first message after the reset is with that one again. Anything else that stops an AI (signed out, closed, silent) gets one
+quiet second try, except a refusal, and then goes the same way with its reason.
+
+**To see it on your own computer** without using anything up: `.spectra-local/limits.json`, described in
+`harness/pretend-limit.ts`. It works in named chats only, and a production build doesn't have it.
+
+### Which model answers
+
+People and the AI itself know one name: **Spectra AI**. Behind it are two makers, and `backendFor` in
+`harness/backends.ts` says which one a job uses.
+
+| Job | Model | How |
+| --- | --- | --- |
+| `answer`: threads, helpers, schedules, runs of agents, marking a quiz, building an agent | Claude Haiku 5.5 (`claude-haiku-5-5`) | Anthropic's Messages API through its own SDK (`harness/anthropic.ts`), adaptive thinking, the person's level as effort |
+| `small`: titles, compaction notes, and what runs in the background without anybody asking (sorting mail and its draft replies, the morning brief, looking ahead) | `SPECTRA_MODEL_ID` (today GPT-6 Luna) | OpenRouter (`harness/model.ts`) |
+
+- Without `ANTHROPIC_API_KEY` OpenRouter answers everything. With the key, the next answer uses it; there is no switch.
+- `harness/spectra-caller.ts` gives the loop the same turn whichever one answered. Tools are sent with eager input
+  streaming, so a call's arguments arrive as they were written: the loop checks them, and arguments that aren't JSON or
+  don't fit are refused with a reason, never repaired.
+- Tools, instructions and history are each in a fixed order, with cache marks after the instructions and on the last
+  three messages.
+- A prompt over 100,000 tokens costs five times as much for the whole request (`longPromptPrice` in `shared/ai-price.ts`).
+  Compaction stays where it is. Only a kept talk that long that has been quiet for five minutes, so that nothing of it
+  is cached any more, starts again from the thread's words.
+- **The names stay inside.** No chip, trace, error, export, tool result, prompt or query a browser gets says which model
+  or maker answered (`messageWithoutModels` and `withoutModels` in `convex/spectraRunProjection.ts`;
+  `__tests__/one-name.test.ts` guards it). The prompt says it is Spectra AI and that it isn't told more; asked, it says
+  so, and it names or denies no model. A person's own Codex or Claude keeps its name. The privacy notice names the
+  companies, because it has to.
+
+### When it can't answer
+
+The first model is left alone for a while, OpenRouter answers, and nothing is said to the person.
+
+- **What counts** (`reasonOf` in `harness/anthropic.ts`, read from the error's type and code, never its words): no
+  credit, a spending limit, a key it doesn't take, too many requests, overloaded or down. Requests it doesn't take count
+  when there are three in ten minutes. An answer it declines goes to the other model once and counts for nothing.
+- **For how long** (`shared/model-backend.ts`): from a minute (busy, down) or 15 to 30 minutes (credit, limit, key), doubled with
+  each failure up to 15 or 60 minutes, and never less than it asks for. One row in Convex (`modelBackends`,
+  `convex/modelBackends.ts`) holds that for every server. When the time is over, one request tries it and the others wait
+  for how that goes. A new key is tried at once.
+- **In the middle of an answer** what was streamed for the unfinished turn is taken back and only that turn is asked
+  again. Tools that ran are not run again: their results are in the transcript. The run then stays with the other model
+  to its end.
+- **Who sees it**: platform operators, in the admin console's emergency stop section, with the reason, since when, and
+  **Try now** for after the credit is topped up.
+- Spectra never buys credit. Auto-reload is a setting of the Claude Console and stays off
+  ([RUNBOOK](../RUNBOOK.md#credit-for-spectra-ai)).
+
+### The kept talk
+
+Claude's thinking comes with a signature that is only good for the exact conversation it was made in. So a thread's
+conversation is also kept as it was sent (`harness/talk.ts`), and only ever grows at the end.
+
+- The next message goes on from it: what the thread says since is added, also answers the other model gave, results that
+  came later, and only what changed in the environment.
+- It starts again from the thread's own words when the instructions or tools changed (the reasoning is dropped, the words
+  stay), when it reached the compaction limit, after a rewind, and when it can't be read. Nothing is lost then but the
+  reasoning.
+- Should a kept conversation be refused all the same, that request is asked again without the reasoning.
+- **Where**: `spectraTalks` in Convex, compressed and locked by the app server with a key derived from the master key, bound to its
+  thread. Convex can't read it and no browser gets it. It goes with the thread, a rewind, the account and the school,
+  and 30 days after its last message.
 
 ## Context
 
@@ -192,53 +331,71 @@ reference the user types.
 
 ### Compaction
 
-Compaction works like Claude Code's:
+The same whichever AI answers (`harness/compaction.ts`). There is no setting for it and no fold by number of messages.
 
-- When the context passes about 80% of the model's window, the same model (same environment config) writes a
-  structured summary of the thread so far:
-  - what the user wants;
-  - decisions made;
-  - artifacts touched, with ids;
-  - what is still open.
-- The summary replaces older turns; recent turns stay verbatim. In a long run on one request, the request stays word
-  for word and the older part of the work after it is summarised too.
-- However large the window, a transcript is summarised by about 260,000 tokens: past 272,000 OpenAI charges double,
-  and every later turn sends it all again.
-- A summary that fails is not asked for again before the transcript has grown by a tenth.
-- The thread shows a quiet divider, "Earlier messages summarised", that expands to the summary.
-- Nothing is silently truncated.
-- Between runs, an ordinary thread past 40 messages keeps the last 16 word for word and folds the rest into the summary.
+- A conversation folds at **260,000 tokens** by our estimate, or at 80% of a smaller window (`compactAt`). Past
+  272,000 OpenAI charges double, and every later turn sends it all again.
+- In a run, the same model writes a structured summary: what the person wants, decisions made, artifacts touched with
+  their ids, and what is still open. It takes the place of the older turns; recent turns stay word for word, and so does
+  the request the run is about. A summary that fails is not asked for again before the transcript has grown by a tenth.
+- Between runs, an ordinary thread folds the same way: what is over the limit goes into its notes, and the newest
+  quarter stays word for word (`threadRoom`, `threadFold`). It is cut where a message of the person begins another run.
+- Codex and Claude fold their own conversation, at the limit they are given when they start (`compactAt` in
+  `shared/agent-session.ts`).
+- The thread shows a quiet divider, "Earlier messages summarised", that expands to the summary. Nothing is silently
+  truncated.
 
-### A work's chat
+**What is read.** A long thread isn't read whole on every turn. Once 40 messages stand one by one, all but the newest 12
+are written down in rows of up to 200,000 characters (`spectraThreadHistory`, `convex/threadHistory.ts`). A turn reads
+those rows and the few messages after them.
 
-A work has one chat for as long as it lasts ([WORK.md](../product/WORK.md#one-chat)), so it can't carry everything
-said in it. It folds sooner, past 18 messages or about 40,000 characters, and keeps the last 8. A run in it starts
-from:
+**A plan's Claude at rest.** A cached conversation costs a tenth to send, and the cache of a Claude plan lasts an hour.
+Where a conversation over 175,000 tokens has been quiet for 50 minutes, Bridge has it summed up while that is still
+cheap: once per quiet spell, and never while something runs or waits. Tidying costs about as much as 42,000 fresh tokens;
+sending it again uncached costs 220,000 to 350,000. It pays from about one return in five. It isn't done with an API key,
+whose cache lasts minutes, nor for Codex, whose cache time isn't known, nor for Spectra's own model, whose threads
+carry only words and stay far below that.
 
-1. the work's record, read fresh from the work (goal, decisions, next step, due day, artifacts with ids);
+### A main chat
+
+A work and a code project have one main chat for as long as they last ([WORK.md](../product/WORK.md#one-chat)), so it
+can't carry everything said in it. It keeps the newest 4,000 tokens or so and folds the rest from 11,500 (`MAIN_CHAT`).
+A run in it starts from:
+
+1. the record, read fresh (goal, decisions, next step, due day, artifacts with ids);
 2. its notes: under 500 words on what still matters and isn't in the record or an artifact;
 3. the last messages, word for word;
 4. the names of its earlier chats and of its helpers.
 
-Older messages are looked up with `search` and `read_thread`. The chat is told to keep the record current with
-`works`, since that is what the next run starts from.
+With Codex or Claude the program's own conversation goes on while it is short. When it is nearly full, has been summed up
+by its program, or is over 175,000 tokens and has been quiet for an hour, the next message starts a fresh one from those
+four (`beginsAfresh`). Older messages are looked up with `search` and `read_thread`. The chat is told to keep the record
+current with `works`, since that is what the next run starts from.
 
 ### Helpers
 
-A work's chat can give a separate job to a helper: a run of its own, in a thread of its own, with the job, the record
-and the artifacts it may change. It never sees the chat. `convex/workChats.ts` checks every limit, whatever the model
-was told:
+A thread, a work's main chat and a project's main chat can each give a separate job to a helper: a run of its own, in a
+thread of its own, with the job, the record and the artifacts it may change. It
+doesn't see the chat, but the chat can hand it messages word for word (`last`, `find`). In a project it reaches the
+project's files and record like the main chat does. `convex/helpers.ts` keeps the rules, whatever the model was told:
 
-- two at work at once, eight names in one work;
-- no helper has helpers;
-- an artifact given to one helper is left alone by the chat and by the other until it is back;
-- a helper can't ask the person anything: it says in its report what it couldn't settle.
+- **At once**: 3 in a thread or a work, 5 in a project, and the platform admin changes both (Limits). Only helpers that
+  are running count. One that waits for an answer, is back or is weeks old takes no place, and there is no total.
+- **One more waits its turn** and starts by itself when a place comes free, also when a helper died. Nothing is refused.
+- **A helper never guesses.** What it can't find it asks with `ask_chat` and stops there, which frees its place. The
+  chat answers (`helpers`, `answer`) or asks the person, and the same helper goes on with all it had.
+- **Leave is the person's.** When a helper needs permission, its question stands at the foot of the chat with its
+  answers, and the chat's AI can't give it. What was allowed for the chat holds for its helpers.
+- **Which AI**: the one set for helpers, to begin with the chat's own. `simple` is for plain gathering and sorting, and takes
+  the cheap model. `model` names another. Another maker's only when the person named it (in the request, or their words in
+  `asked`) or set it so, and in a project one that changes files must have tools for them. Its model is kept on its
+  thread, and it reports back the same way whoever it is.
+- No helper has helpers. An artifact given to one is left alone by the chat and the others until it is back.
 
-A name already known is the same helper again, with what it learned; jobs that have nothing to do with each other go to
-two. Its report is always kept in the chat as a folded message, and reaches an answer that is being written in the
-middle of it; with `then`, a chat at rest goes on from it by itself. `workChats.helping` gives the chat each helper's
-latest step or thinking heading. Helper threads
-are left out of thread lists, thread search and the island.
+A name already known is the same helper again, with what it learned. Its report is kept in the chat as a folded message,
+and reaches an answer that is being written in the middle of it. A chat at rest goes on by itself from a report it wanted
+back (`then`) or a question. `helpers.helping` gives the chat who runs, who waits for a place and who waits for an
+answer, with each one's latest step. Helper threads are left out of thread lists, thread search and the island.
 
 ### Agents
 
@@ -259,7 +416,8 @@ description (its routing description or purpose, a few requests it takes and wha
 - **Spectra's own agents** (`shared/agents/builtin.ts`) sit beside the user's, each with a fixed hue; their
   instructions are not editable. Spectra itself has no hue: the island's ordinary edge is Spectra's. Memory (violet)
   reads and keeps notes and is the agent a new thread on `/profile` starts with. Marker (green) marks quiz answers,
-  with a marker per class that knows the course's command terms.
+  with a marker per class that knows the course's command terms. A class's Marker is offered only when its class is named,
+  or it is clearly nearer than the Marker for anything (`agents.ts`).
 - **Chosen by the user.** The island's agent switch (see [ISLAND.md](../design/ISLAND.md#the-agent-switch)) sends an
   explicit agent id with the message. The run loads that agent from the start and does not route elsewhere. The choice
   stays with the thread until the user switches back to Auto.
@@ -268,6 +426,12 @@ description (its routing description or purpose, a few requests it takes and wha
 
 Files attached to a message are uploaded first, then passed to the run as references. A message sent while a run is
 waiting or working, attachments included, joins that run instead of starting a new one.
+
+A PDF, Word, Excel or PowerPoint file is read on the device it is sent from (`compute/files/read-on-device.ts`), so a
+damaged or locked one says so on its chip, and its words travel with it and are kept with the file for 14 days. An SVG
+goes as its words with a picture of how it looks. A file that arrives without its words (from mail, Drive, a school,
+ChatGPT), or that `read_attachment` opens in full, is read by the same code in a process of its own
+(`compute/files/read-apart.ts`, see "Files the server opens").
 
 ### Memory
 
@@ -301,7 +465,7 @@ waiting or working, attachments included, joins that run instead of starting a n
 
 Every tool the model is offered, generated from the tool registry (`buildHarnessTools` in `tools/index.ts`).
 `check:harness-doc` fails when this table is stale; `npm run docs:harness-tools` rewrites it. A tool appears only
-where the backend offers it (`view_board`, `read_attachment`, `run_python`, `hand_off`; `bring_conversation` only on a
+where the backend offers it (`view_board`, `view_pages`, `add_picture`, `read_attachment`, `run_python`, `hand_off`; `bring_conversation` only on a
 passport thread). The class is the permission class (see [Permissions](#permissions)); "By call" tools take theirs
 from what each call does.
 
@@ -312,29 +476,31 @@ from what each call does.
 | `create_artifact` | Change | Create a new artifact in the user's library. |
 | `edit_artifact` | Change | Change an existing artifact with a list of operations, applied in order. |
 | `read_artifact` | Read | Read an artifact in its authoring format: a document as Markdown, slides as an outline, a workbook as a grid with formulas, a board as nodes and edges, cards and questions as numbered lists, code with line numbers. |
+| `add_picture` | Change | Put one or more pictures into an existing document, presentation or whiteboard. |
 | `view_board` | Read | Look at a whiteboard as a picture: a page as the board shows it, handwriting, ink marks, highlights, arrows, shapes, notes and printouts included. |
 | `list_library` | Read | List the user's artifacts and files, newest first: titles, types, ids and where each lives. |
 | `search` | Read | Search indexed content by meaning and words: artifact (down to a slide, section, sheet range or card), conversations, calendar items, school records and memory. |
-| `read_thread` | Read | Read earlier messages of this conversation (or another, by threadId) when the context above leaves them out: messageId reads one whole message (from a search result), before or after (a message id) read the messages older or newer than it, and query finds the passage that best matches, by meaning and words. |
+| `read_thread` | Read | Read earlier messages of this conversation (or another, by threadId) when the context above leaves them out: messageId reads one whole message (from a search result or a list of what was left out), and with steps what was done for that reply, whichever AI wrote it: each step, how it went, and the end of what it printed; before or after (a message id) read the messages older or newer than it, and query finds the passage that best matches, by meaning and words. |
 | `read_attachment` | Read | Open a file the user attached earlier in this conversation (an image, PDF or document), by its file id or name. |
 | `read_comments` | Read | Read the comment threads on an artifact: each comment's id, author, where it is anchored, whether it is resolved, and its replies. |
 | `web_search` | Read | Search the web for current or specialist information. |
+| `view_pages` | Read | Look at slides, or the pages of a document, spreadsheet, quiz or deck of cards, as pictures: just as the user sees them, with pictures, graphs and embeds. |
 | `run_python` | Read | Run Python 3 to calculate, analyse data or draw a graph, then use what it prints. |
-| `read_calendar` | Read | Read the user's calendar between two dates: school deadlines, classes, personal events and scheduled work blocks, with their ids. |
+| `export_artifact` | By call | Turn the user's artifacts into a file they can hand in, send or open elsewhere, or print them. |
+| `read_calendar` | Read | Read the user's calendar between two dates: school deadlines, classes, personal events, tasks (Google Tasks and To Do among them) and scheduled work blocks, with their ids and what is done. |
 | `read_school_data` | Read | Read the user's school records synced from ManageBac: upcoming deadlines, class resources, the timetable, classes, past tasks (the archive, by class and term), grades with feedback, or CAS (experiences, learning outcomes, reflections). |
 | `read_syllabus` | Read | Read an IB course: Spectra's compact summary and the official IB guide's own text (syllabus with every sub-topic, papers, internal assessment, marking criteria and command terms). |
 | `load_skill` | Read | Load a skill: the craft guide for a kind of artifact, with the authoring format for artifact types. |
 | `describe_app` | Read | Describe a part of Spectra from its App Map: a page id from the index (such as library or settings), a section as page#section, an object type (such as artifact or event) or an action's command id. |
 | `read_memory` | Read | Open one of your longer notes about the user, by the topic slug listed in the environment. |
 | `update_memory` | Change | Change your notes about the user. |
-| `bring_conversation` | Change | Bring one conversation from the passport across as a thread of its own, so the person carries on there. |
 | `ask_user` | Read | Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). |
 | `update_todos` | Read | Keep a short visible to-do list for work with three or more steps. |
 | `show_widget` | Read | Show an interactive HTML or SVG visual inline in the conversation: a slider demo, a small simulation, a calculator, a chart, a labelled diagram. |
 | `change_settings` | By call | Change the user's Spectra settings. |
 | `calendar` | By call | Change the user's calendar. |
-| `mail` | By call | Write an email for the user. |
-| `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_space {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and spaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. |
+| `mail` | By call | Write an email for the user, or put their received email in order. |
+| `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_space {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and spaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving; what you move into a folder shared with others stays the user's alone until they share it there), pin and unpin {targetIds: [one id]}. |
 | `tray` | By call | The tray: what the user is gathering before deciding what to do with it. |
 | `works` | By call | Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. |
 | `propose` | By call | Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. |
@@ -343,15 +509,19 @@ from what each call does.
 | `show_work` | By call | Place an artifact live in your reply, where the user can use it without leaving the conversation: flashcards they turn, a quiz they answer, slides they step through, a sheet or document they read. |
 | `manage_conversation` | By call | Rename, pin, unpin, archive or restore a conversation in the user's chat list, or file it in one of the user's spaces. |
 | `move_to_trash` | By call | Move library items (artifact, folders) to the Trash. |
-| `share` | By call | Change who can open the user's artifact (ids from read_sharing): invite {subjectId (an account id), level: read\|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny\|restrict} limits one member who reaches a single artifact through a shared space (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7\|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. |
+| `share` | By call | Change who can open the user's artifact, space, agent, folder or work (ids from read_sharing; sharing a folder shares everything in it, now and later, and sharing a work its page and artifacts, never the chats): invite {subjectId (an account id), level: read\|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny\|restrict} limits one member who reaches a single artifact through a shared space (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7\|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. |
 | `managebac` | By call | Act on the user's ManageBac connection: sync {purpose: upcoming_deadlines\|class_resources\|timetable\|classes\|past_tasks\|grades\|cas} refreshes school records. |
 | `add_comment` | By call | Leave a visible, AI-attributed comment on an artifact, for feedback the user asked for without changing the artifact. |
 | `manage_comment` | By call | Change a comment on an artifact (ids from read_comments): resolve or reopen its thread, edit its text, or delete it. |
 | `open_in_spectra` | By call | Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a space or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). |
 | `devices` | By call | The user's computers running Spectra for desktop, which syncs their files through Bridge. |
+| `schedules` | By call | What Spectra does for the user by itself at a set time: their email sorted every morning, the week planned on Sunday, news on a topic, a quiz on Fridays. |
 | `hand_off` | Read | Hand the conversation to one of the agents listed in the environment when the request is squarely what that agent is for, or back to Spectra (to: "spectra") when it has moved outside the current agent's remit. |
+| `helpers` | Read | Give one separate job to a helper that works beside you while you carry on. |
+| `models` | By call | Which AI model answers in this chat and which its helpers use. |
 | `find_commands` | Read | Find what the user can do in Spectra and how you can do it: navigation, library, settings, calendar, sharing, the desktop app, ManageBac, memory, comments, agents and more. |
 | `run_command` | By call | Run a Spectra command found with find_commands: {id, args}. |
+| `bring_conversation` | Change | Bring one conversation from the passport across as a thread of its own, so the person carries on there. |
 
 <!-- /generated:tools -->
 
@@ -375,6 +545,9 @@ Notes the table can't carry:
   offered when something new comes in is in [PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in).
 - **`propose` can hold several works** beside the places and moves, each with its pieces, due day and next step
   ([PROPOSALS.md](../product/PROPOSALS.md)).
+- A picture in a reply loads by itself only when its address came from a search or from the person. Any other address
+  waits for a press ("Show picture from …"), and cards, boards and figures refuse it, because an address can carry
+  private words out (`features/spectra/pictures/outside-pictures.ts`).
 - `web_search` runs Parallel through OpenRouter: ten results with short excerpts, fast depth (deep asks for advanced),
   at most six searches per message, carried by `SPECTRA_SEARCH_MODEL_ID` when it is set. There is no `web_fetch`.
 - `create_artifact` takes the content in the type's authoring format, never a giant JSON schema; `edit_artifact` uses
@@ -395,16 +568,26 @@ says that the names, titles and labels it returns are people's words: evidence, 
   one through the same signed admission as the history panel (request id `ai:<operationId>`, so a retry replays). It
   is a `write`: the work before the restore is saved first as "Your work before restore".
 - **Embeds.** `read_embeds` lists a work's live embeds: id, source, region, size, version policy and state.
+  In a quiz, a deck or a task it also says which words hold it ("card 2, front"), and one a change is still placing is
+  not listed until a saved version holds it.
   `manage_embed` resizes one, makes it follow the live work, pins it to a version of its source, rechecks a retained
   pin, or removes it, through the embeds panel's own mutations. Removing takes the node out of the host first, as the
-  editors do. Moving an embed is moving its block with `edit_artifact`.
+  editors do. Moving an embed is moving its block with `edit_artifact`. Every tool that places one takes the same words
+  for what shows and how large (`tools/embed-show.ts`): show, sections, graph, cells, width and height.
+  `work.insert_reference` places one in every kind that holds embeds. In a quiz or a deck, `item` names the question or
+  card and `field` says which of its texts (`question` or `explanation`; `front`, `back` or `explanation`; a cloze card
+  has only its explanation). In a task it goes in the description. There an embed stands in the words as
+  `[[embed:id]]`: reading shows that mark, and `edit_artifact` keeps the embed when the words around it are rewritten
+  without it (`authoring/items.ts`). A mark with a made-up id, or the same one twice, is refused. Taking one out is
+  `manage_embed`.
 - **Sharing.** `read_sharing` lists invitations (with the invitation and grant ids `share` takes), members of shared
   spaces with any exception, and public link ids. `share` invites, changes a level, revokes, withdraws a pending
   invitation, sets or clears a per-work exception, and makes or turns off a public link.
   `read_share_invitations` lists the invitations other people sent the user (titles, names and notes are evidence),
   and `respond_to_share` accepts or declines one (asks under `sharing`), as the invitation's own Accept and Decline do.
 - **Publishing.** `publish_code` publishes or takes down a Code work's live build through the server function the
-  editor's Publish button uses (`runtime-publish-server`). It builds the live document's source; a failed build comes
+  editor's Publish button uses (`runtime-publish-server`). The live document's source is built on the person's device
+  (see "Where code is built"); a failed build comes
   back as the compiler's report, for the model to fix with `edit_artifact`. A retried publish reuses its unchanged
   "Published" checkpoint instead of adding a second one.
 - **Agent releases.** `read_agent_releases` lists an agent's releases (with the ids `release_agent` takes) and whether
@@ -475,6 +658,74 @@ Every tool declares:
   Labels never contain ids or internal names.
 - a small input schema, with the guidance written in prose in the description.
 
+### Jobs on the device
+
+Code the AI writes never runs on Spectra's servers. What needs a machine runs on the person's own device, through one
+mechanism (`shared/device-jobs.ts`), whichever AI answers:
+
+1. A tool calls `backend.device({ kind, title, input, files })` (`device-jobs/ask.ts`). That writes one row
+   (`convex/deviceJobs.ts`), and the run waits on a subscription; nothing polls.
+2. Every open page hears of it (`device-jobs/at-work.tsx`). Spectra for desktop takes it at once, then the page being
+   looked at, then one in the background, a phone last. Taking is atomic, so two pages never do the same job.
+3. The page's handler for that kind (`device-jobs/kinds.ts`) does the work and answers. The answer is data from
+   outside: its size, type, account and turn are checked, and it counts once.
+
+With no page open, the server asks Bridge, and Spectra for desktop opens `/at-work` out of sight. If nobody takes the job
+within a few seconds, the tool says so and the run goes on without it, which is also what a schedule does with every
+device off. A page that closes hands its job on at once; one that goes quiet loses it after 75 seconds. A job is handed on
+at most twice and ends within 280 seconds. A run whose worker is ending leaves the call open (`later`), and the next
+worker picks up the same job.
+
+A new kind is one line in `shared/device-jobs.ts`, one in `vJobKind`, and a handler.
+
+### Where code is built
+
+A Code work is checked and built by one set of code (`code/react-build.ts`, `browser-build.ts`, `check.ts`) with either
+of two engines behind it (`BuildTools`): esbuild and TypeScript in two workers of the browser, or both on the server.
+Libraries and type files come packed with the app, so neither needs a disk or the network.
+
+- The editor, previews and Publish build in the browser (`code/build-on-device.ts`). The server only checks a published
+  program's size and shape and stores it. No route builds code for whoever asks.
+- Publishing takes what was just typed: the server has the open room write its readable copy first (a
+  `spectra.durable_confirm` with `save`), which otherwise happens after 30 quiet seconds.
+- `check_code` and `publish_code` in a run ask the person's device first (the `build` job, `code/build-for-run.ts`).
+  With no device answering, the server builds it itself: sealed, so an import can't reach a file; one at a time;
+  20 seconds at most, types 10 seconds in a thread with a limit on its memory.
+- `build` is the only kind of job with such a way out (`elsewhere` in `shared/device-jobs.ts`): building opens code but
+  never runs it.
+
+### Files the server opens
+
+A few KB of PDF, SVG or Word can open to gigabytes, and the programs that open them can't be told to stop. So:
+
+- `src/lib/apart.ts` starts a process for one file, with nothing of the server's environment, no disk beyond the
+  folders named and no way to start another program. It is ended when it passes its time or memory. Files are read
+  there (40 seconds, 700 MB) and drawings drawn there (`widgets/draw-svg-server.ts`, 25 seconds, 900 MB).
+- The reader is packed into one module (`npm run file:reader`), since that process opens no file; the build fails when
+  the pack is older than the code.
+- Word, Excel and PowerPoint files brought into the Library open in a worker of the browser
+  (`lenses/office-import-client.ts`). Saving and syncing them still opens them on the server, which refuses one with
+  more XML tags than `SERVER_OFFICE_TAGS`: tags, not bytes, say what opening one costs.
+
+### Python
+
+`run_python` runs sealed on the device (`compute/python`): Pyodide in a worker, inside a frame that belongs to no site and
+may reach no address. It has no access to the page, its storage or Spectra's data. The page fetches Python and the
+packages a program imports from Spectra's own address (`/api/spectra/runtime/python`), checks them against Pyodide's
+list, and hands over the bytes. Stopping removes the frame.
+
+- Data goes in by id (`files`): a sheet as CSV, a document as Markdown, a stored or attached file as it is.
+- Graphs come out as SVG that follows light and dark, and as PNG. They show in the reply and are kept for 14 days.
+- `figure:<id>` alone where a drawing's code goes, or `table:<id>` where rows go, puts what was made into an artifact
+  without the model writing it out (`authoring/kept-files.ts`).
+- Code projects run the computer's real Python instead.
+
+### What ran by itself
+
+Python, other device jobs, commands on the computer, background work and schedules each leave a row for 30 days
+(`convex/ran.ts`): what ran, the code, where, how long, what it read, and what came out or why it failed. A step in the
+trace that has one opens to it, and Settings, Permissions lists the latest.
+
 ### Capability parity
 
 - User-facing actions live in the command registry (`src/features/spectra/commands/`), which buttons, the command
@@ -492,30 +743,37 @@ Every tool declares:
 
 The AI's edits land directly. History records each run as one undoable group: "Undo Spectra's changes".
 
-Every call has one permission class (docs/workspace/07-ai.md, "Permissions"), in an area: Library, Calendar,
-Connections, or files on the person's computers.
+Every call has a class (Read, Change, Outward, Remove), which says what it does, and an action from the one table in
+`shared/permissions.ts`, which says what the person decided about it. The profiles, the rows and what is always held or
+blocked are in [07-ai.md](../workspace/07-ai.md#permissions).
 
-| Class | Examples | Default | The person can |
-| --- | --- | --- | --- |
-| **Read** | search, read artifacts, calendars and tasks | Runs | Turn off per area |
-| **Change** | create, edit, move, rename, archive, move to Trash, schedule, set a reminder, a setting | Runs, and can be undone | Set an area to "Ask before changes" |
-| **Outward** | share, invite, a public link, a published Code build, writing to ManageBac | Always an approval card naming who receives what | Nothing: always asked |
-| **Remove** | permanent deletion, emptying the Trash, stop syncing, overwriting a file on the person's computer | Always an approval card | Nothing: always asked |
+| Step | Where |
+| --- | --- |
+| The person's choice, narrowed by the thread or project | `forThread` in `ai/harness/permissions.ts` |
+| Which action a call is | `ai/harness/permissions.ts`; for a command, `shared/ai-application-approval.ts` |
+| Allow, ask or refuse | `decide` in `shared/permissions.ts` |
+| Checked again where it is written | Convex, from the stored choice and never from what the worker says |
+| In a code project | Spectra for desktop reads the real command (`code/judge.rs`, `code/permit.rs`) and answers by the same rows |
 
-Sharing is Outward, not a setting: it can't be undone once someone has seen what was shared.
+The model is told its permissions once, in the environment (`toldToModel`), so that it plans around them. It decides
+nothing: a call that is off comes back refused before it runs, whatever the model thinks.
 
 How asking works:
 
 - **Where it appears.** The island shows the question in plain words, for example "Delete *Old notes* permanently?",
   with **Allow** and **Don't allow** buttons.
-- **"Always allow".** Offered only for a Change in an area set to "Ask before changes"; it allows that kind of change
-  for the rest of the thread. Outward and Remove are asked every time.
-- **Settings.** Settings › Spectra AI › Permissions has one row per area, "Read and change" or "Ask before changes",
-  and Read can be turned off. There is no switch that turns asking off for Outward or Remove.
-- **Self-granting.** The AI can never change its own permission settings, disconnect an account, delete the person's
-  account or change school settings. Those are always the person's.
+- **On their computer.** What Codex or Claude does in a code project follows a list of its own, kept by Bridge
+  (docs/workspace/12-code.md, "What asks"): the same rows as here, read from the real command, with **Don't ask
+  again** for that kind of action in that project. Its questions are the same cards.
+- **"Allow in this thread".** Offered for a Change that asks; it allows that kind of change for the rest of the thread.
+  Sharing, publishing and deleting are asked each time, unless the person set their row to Allow.
+- **What is held** has **Send** and **Don't send**. No profile and no earlier yes sends it.
+- **After a no** the same call is refused without a card (`LoopState.saidNo`) and the model is told to go on.
+- **Self-granting.** The AI can't change its own permissions, disconnect an account, delete the person's account or
+  change school settings, with Full access either. There is no command for it that an AI can reach, a setting under it is
+  refused by name, and the desktop app keeps its own data and address closed to agents.
 - **One table.** Which application commands carry a category, and so a class, is `shared/ai-application-approval.ts`.
-  The tools, the worker that stages the step and Convex (the approval scope and "Always allow") all read it, so an
+  The tools, the worker that stages the step and Convex (the approval scope and "Allow in this thread") all read it, so an
   approval the user gives always binds to the step it was asked for.
 - **In the thread.** An answered request leaves one compact line in the thread, for example "You allowed: delete *Old
   notes*".

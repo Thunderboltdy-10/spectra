@@ -1,5 +1,6 @@
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isLongPrompt } from "../../../../shared/ai-price";
 
 /**
  * Token usage for one run execution. Every provider response is recorded here,
@@ -35,6 +36,8 @@ export type ModelTokens = {
   reportedCostMicros?: number;
   /** These calls also paid for something that isn't tokens (a web search), so the reported cost is the bill. */
   billedAsReported?: boolean;
+  /** Requests past the length where this model costs more (shared/ai-price.ts), counted apart. */
+  long?: boolean;
 };
 
 type Ledger = { kind: "run" | "side"; totals: RunUsageTotals };
@@ -101,7 +104,9 @@ export function recordProviderUsage(usage: unknown, call: { model?: string; sour
   totals.providerCalls += 1;
   const source = call.source ?? "spectra";
   const model = call.model?.trim() || "unknown";
-  const key = `${source}|${model}${call.billedAsReported ? "|billed" : ""}`;
+  // A program on a plan reports many requests as one, so its length says nothing.
+  const long = source === "spectra" && isLongPrompt(model, kinds.prompt);
+  const key = `${source}|${model}${call.billedAsReported ? "|billed" : ""}${long ? "|long" : ""}`;
   const entry = (totals.byModel[key] ??= { source, model, input: 0, cachedInput: 0, output: 0, reasoning: 0, calls: 0 });
   entry.input += kinds.prompt - kinds.cached;
   entry.cachedInput += kinds.cached;
@@ -110,6 +115,7 @@ export function recordProviderUsage(usage: unknown, call: { model?: string; sour
   entry.calls += 1;
   if (kinds.cacheWrite) entry.cacheWrite = (entry.cacheWrite ?? 0) + kinds.cacheWrite;
   if (call.billedAsReported) entry.billedAsReported = true;
+  if (long) entry.long = true;
   if (kinds.cost !== undefined) entry.reportedCostMicros = (entry.reportedCostMicros ?? 0) + kinds.cost;
 }
 

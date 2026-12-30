@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { textEmbedIds } from "../../../../shared/text-embeds";
 import type { PresentationParagraph } from "../presentation/model";
 import type { SpectraRichContentAst } from "./ast";
 import { richContentFromHtml } from "./html";
@@ -60,3 +61,6 @@ export function plainTextFromStored(value: string): string {
   return plain;
 }
 const PLAIN = new Map<string, string>();
+
+/** What a question, a card or a task is called by its words; one that only shows another artifact says so. */
+export const nameFromStored = (value: string, empty: string) => plainTextFromStored(value) || (textEmbedIds(value).length ? "An embedded artifact" : empty);

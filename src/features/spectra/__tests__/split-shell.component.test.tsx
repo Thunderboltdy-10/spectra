@@ -60,12 +60,12 @@ it("allows a route panel drag to grow within the actual canvas budget", () => {
 });
 it("retains the workbench row's existing responsive first-fit budget", () => {
   const changed = vi.fn(); render(<div className="spectra-wave-y" data-split-host><StudioSplitShell width={700} onWidthChange={changed} ariaLabel="Work"><p>Artifact</p></StudioSplitShell></div>);
-  expect(changed).toHaveBeenLastCalledWith(500);
+  expect(changed).toHaveBeenLastCalledWith(500, true);
 });
 
 it("keeps canvas padding out of the available panel budget", () => {
   const changed = vi.fn(); render(route(changed,600,32));
-  expect(changed).toHaveBeenLastCalledWith(468);
+  expect(changed).toHaveBeenLastCalledWith(468, true);
 });
 it("uses the content edge when dragging beside a padded route canvas", () => {
   const changed = vi.fn(); render(route(changed,420,32)); changed.mockClear();

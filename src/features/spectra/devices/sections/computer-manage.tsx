@@ -9,6 +9,7 @@ import { useHub } from "../hub-context";
 import { PairingPanel, THIS_COMPUTER_LIFE_KEY } from "../pairing-panel";
 import { OfficeSection } from "./office-section";
 import { SetUp } from "./computer-parts";
+import { useSetupScene } from "../../onboarding/setup-scene";
 import { useLayoutProfile } from "../../shell/layout-profile";
 
 /*
@@ -32,6 +33,7 @@ export function ComputerManage({
   actions: ReactNode;
 }) {
   const hub = useHub();
+  const settingUp = useSetupScene().on;
   const { ownWindow } = useLayoutProfile();
   const { here, model, now } = hub;
   const devices = useMemo(() => [...(here ? [here] : []), ...model.others], [here, model.others]);
@@ -61,14 +63,15 @@ export function ComputerManage({
           <strong>Your browser is blocking Spectra from reaching Spectra for desktop.</strong> {NETWORK_PERMISSION_FIX}
         </StudioNote>
       ) : null}
-      <PairingPanel state={hub.pairing} onCancel={hub.cancelPairing} onRetry={hub.connect} />
+      {/* While Setup asks about it, Setup says how the connecting goes; here only what there is to do, the download and its steps. */}
+      {settingUp && hub.pairing.phase !== "download" ? null : <PairingPanel state={hub.pairing} onCancel={hub.cancelPairing} onRetry={hub.connect} />}
       {!here ? <SetUp permission={permission} bridgeMissing={bridgeMissing} /> : null}
 
       {waiting ? (
         <p className="cx-computer-waiting">
           {waiting === 1 ? "1 thing on this computer waits for you." : `${waiting} things on this computer wait for you.`}{" "}
           <Link href="/connections/activity" className="cx-link">
-            See them in Activity
+            {waiting === 1 ? "See it in Activity" : "See them in Activity"}
           </Link>
         </p>
       ) : null}

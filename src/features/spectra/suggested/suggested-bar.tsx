@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { AnswerPair } from "../questions/answer-pair";
 import { foldUnchanged, wordDiff } from "../collaboration/word-diff";
 import type { InPlaceSuggestion } from "../editor/suggested-edit-decoration";
 import type { SuggestedEdits } from "./use-suggested-edits";
@@ -58,15 +59,9 @@ export function SuggestedBar({ edits }: { edits: SuggestedEdits }) {
           </span>
         )}
         {detail ? (
-          <>
-            <Button size="sm" onClick={() => edits.answer([current.id], "accepted")}>{current.kind === "remove" ? "Take out" : "Accept"}</Button>
-            <Button size="sm" variant="ghost" onClick={() => edits.answer([current.id], "declined")}>Decline</Button>
-          </>
+          <AnswerPair yes={{ label: current.kind === "remove" ? "Take out" : "Accept", onPress: () => edits.answer([current.id], "accepted") }} no={{ label: "Decline", onPress: () => edits.answer([current.id], "declined") }} />
         ) : (
-          <>
-            <Button size="sm" onClick={() => edits.answer(every, "accepted")}>{one ? "Accept" : "Accept all"}</Button>
-            <Button size="sm" variant="ghost" onClick={() => edits.answer(every, "declined")}>{one ? "Decline" : "Decline all"}</Button>
-          </>
+          <AnswerPair yes={{ label: one ? "Accept" : "Accept all", onPress: () => edits.answer(every, "accepted") }} no={{ label: one ? "Decline" : "Decline all", onPress: () => edits.answer(every, "declined") }} />
         )}
       </div>
     </section>

@@ -1,0 +1,17 @@
+/*
+ * One Spectra, arranged for where it is (layout-profile.tsx). Only arrangement
+ * lives here; the rest is the app's own.
+ */
+
+html[data-spectra-rail][data-spectra-rail="none"] {
+  --spectra-rail-width: 0px;
+}
+
+/* Beside a chat, whatever of the host's own lies over the foot is left free. */
+html[data-spectra-place="host-panel"] .spectra-sheet {
+  height: calc(100dvh - 16px - var(--host-foot, 0px));
+}
+html[data-spectra-place="host-panel"] .spectra-shell-sidebar {
+  bottom: var(--host-foot, 0px);
+}
+

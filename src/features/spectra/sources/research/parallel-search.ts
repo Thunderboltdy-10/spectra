@@ -37,7 +37,7 @@ function rows(value: unknown): Record<string, unknown>[] {
 
 export async function openRouterParallelSearch(search: PurposefulSearch, options: SearchOptions): Promise<ParallelSearchResult[]> {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) throw new Error("PROVIDER_UNAVAILABLE: OpenRouter is not configured.");
+  if (!apiKey) throw new Error("PROVIDER_UNAVAILABLE: Web search isn't set up here.");
   const profile = getSpectraModelProfile();
   const deadline = AbortSignal.timeout(PARALLEL_SEARCH_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;

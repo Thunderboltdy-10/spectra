@@ -7,6 +7,7 @@ import {
   richContentToMarkdown,
   richContentToPlainText,
   richContentToProseMirror,
+  type HeldEmbeds,
 } from "../rich-content";
 
 /*
@@ -21,13 +22,13 @@ import {
 export type FieldFormat = "html" | "markdown";
 
 /** What a field opens on: its HTML as is, or Markdown read through the model. */
-export function fieldContent(value: string): string | JSONContent {
-  return isStoredHtml(value) ? value.trim() : richContentToProseMirror(richContentFromStored(value));
+export function fieldContent(value: string, embeds?: HeldEmbeds): string | JSONContent {
+  return isStoredHtml(value) ? value.trim() : richContentToProseMirror(richContentFromStored(value), embeds);
 }
 
 /** The document a stored value becomes in a field's schema. */
-export function fieldDocument(schema: Schema, value: string): ProseMirrorNode {
-  const content = fieldContent(value);
+export function fieldDocument(schema: Schema, value: string, embeds?: HeldEmbeds): ProseMirrorNode {
+  const content = fieldContent(value, embeds);
   if (typeof content === "string") {
     // An inert document: nothing in a stored value loads or runs while it is read.
     const body = new window.DOMParser().parseFromString(`<body>${content}</body>`, "text/html").body;
@@ -50,7 +51,7 @@ export function fieldDocument(schema: Schema, value: string): ProseMirrorNode {
 /** What a field stores for what its editor holds; an empty field stores "". */
 export function fieldValue(editor: Pick<Editor, "getHTML" | "getJSON">, format: FieldFormat): string {
   if (format === "markdown") {
-    const markdown = richContentToMarkdown(richContentFromProseMirror(editor.getJSON()));
+    const markdown = richContentToMarkdown(richContentFromProseMirror(editor.getJSON()), { embeds: true });
     return markdown.trim() ? markdown : "";
   }
   const html = editor.getHTML();

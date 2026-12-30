@@ -27,6 +27,7 @@ const OPTIONAL_SECRETS = [
 ];
 const DEVELOPMENT_ONLY = {
   MANAGEBAC_API_KEY: "lets a blank admin token fall back to one shared ManageBac key",
+  SPECTRA_ANSWERS_TEST: "sends Spectra AI's answers through a test address",
   SPECTRA_TEST_INLINE_RUNS: "runs every AI run inside the request instead of the durable scheduler",
   SPECTRA_MANAGEBAC_TEST_FIXTURE_ORIGIN: "points ManageBac at a local fixture server",
   SPECTRA_ALLOW_LOCAL_MANAGEBAC_FIXTURE: "allows local ManageBac fixtures",
@@ -86,6 +87,7 @@ export function deployEnvProblems(env) {
   if (!value(env, "CLERK_WEBHOOK_SECRET")) add("CLERK_WEBHOOK_SECRET is missing (Clerk account sync).");
   if (!value(env, "OPENROUTER_API_KEY")) add("OPENROUTER_API_KEY is missing (all AI features).");
   if (!value(env, "SPECTRA_AGENT_HUB_URL")) add("SPECTRA_AGENT_HUB_URL is missing (Codex and Claude Code through the Bridge).");
+  if (value(env, "SPECTRA_APPS_ORIGIN")) add(remoteUrl(env, "SPECTRA_APPS_ORIGIN", ["https:"], "running apps on a person's other devices"));
   if (value(env, "SPECTRA_GATEWAY_URL")) add(remoteUrl(env, "SPECTRA_GATEWAY_URL", ["https:", "wss:"], "realtime gateway for policy pushes"));
   if (value(env, "SPECTRA_MCP_ENABLED") === "1" && !/^https:\/\/[\w.-]+\/mcp$/.test(value(env, "SPECTRA_MCP_ADDRESS")))
     add("SPECTRA_MCP_ADDRESS must be the public https address ending in /mcp (Spectra in ChatGPT and Claude).");
@@ -93,6 +95,9 @@ export function deployEnvProblems(env) {
 
   const key = Buffer.from(value(env, "SPECTRA_MASTER_ENCRYPTION_KEY"), "base64");
   if (key.length !== 32) add("SPECTRA_MASTER_ENCRYPTION_KEY must be 32 base64-encoded bytes.");
+  // Only there while the key is being replaced (docs/RUNBOOK.md, "Replacing keys").
+  const before = Buffer.from(value(env, "SPECTRA_MASTER_ENCRYPTION_KEY_BEFORE"), "base64");
+  if (before.length && before.length !== 32) add("SPECTRA_MASTER_ENCRYPTION_KEY_BEFORE must be 32 base64-encoded bytes.");
   for (const name of BRIDGE_SECRETS)
     if (value(env, name).length < 32) add(`${name} must be at least 32 characters.`);
   for (const name of OPTIONAL_SECRETS)

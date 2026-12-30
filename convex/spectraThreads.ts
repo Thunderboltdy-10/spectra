@@ -1,8 +1,10 @@
+import { onlyServer, vServerMark } from "./fromServer";
 import { query } from "./functions";
 import { deleteLiveState } from "./artifactLiveState";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { DatabaseReader } from "./_generated/server";
 import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identityShared";
 import {
   ensureThreadWorkspacePlacement,
@@ -22,9 +24,15 @@ import {
   evaluateArtifactAccessForActorWithSummary,
 } from "./authorityShared";
 import { releaseSnapshotObject } from "./artifactSnapshots";
-import { lastRunEventSequence, RUN_TAB_PROJECTION_VERSION } from "./spectraRunProjection";
+import { lastRunEventSequence, messageWithoutModels, RUN_TAB_PROJECTION_VERSION } from "./spectraRunProjection";
 import { isActiveRunStatus } from "./spectraRunLifecycle";
 import { isOwnChat } from "./workChats";
+import { asksFirst } from "./threadPermissions";
+import { dropWrittenDown } from "./threadHistoryShared";
+import { sessionsOf, type AgentSession } from "./agentSessionSchema";
+import { chatModelsOf, vModelPatch } from "./aiModelsSchema";
+import { heardBy } from "../shared/model-switch";
+import { readChoice } from "../shared/models";
 
 const vOrigin = v.union(
   v.literal("chat"),
@@ -184,7 +192,8 @@ function compactThread(thread: Doc<"spectraThreads">) {
     contextWorkspaceIds: thread.contextWorkspaceIds,
     contextArtifactIds: thread.contextArtifactIds,
     ...(thread.workUnitId ? { workUnitId: thread.workUnitId, workRole: thread.workRole } : {}),
-    ...(thread.helper ? { helper: { name: thread.helper.name } } : {}),
+    ...(thread.helper ? { workRole: thread.workRole, helper: { name: thread.helper.name }, ...(thread.helperOf ? { helperOf: thread.helperOf } : {}) } : {}),
+    ...(thread.hasHelpers ? { hasHelpers: true } : {}),
     pinned: thread.pinned,
     messageCount: thread.messageCount,
     lastRunId: thread.lastRunId,
@@ -197,7 +206,7 @@ function compactThread(thread: Doc<"spectraThreads">) {
     ...(thread.retainedBuiltinAgent ?? thread.retainedAgentId ? { agentId: thread.retainedBuiltinAgent ?? thread.retainedAgentId } : {}),
     ...(thread.importedFrom ? { importedFrom: thread.importedFrom } : {}),
     ...(thread.passport ? { passport: thread.passport } : {}),
-    ...(thread.runtime ? { runtime: thread.runtime } : {}),
+    models: chatModelsOf(thread),
   };
 }
 
@@ -680,6 +689,7 @@ const vPassportApp = v.union(v.literal("ChatGPT"), v.literal("Claude"), v.litera
  */
 export const importConversation = mutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     executionId: v.string(),
     title: v.string(),
@@ -689,6 +699,7 @@ export const importConversation = mutation({
     workspaceId: v.optional(v.id("spectraWorkspaces")),
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraThreads:importConversation", args.server);
     const actor = await requireActor(ctx);
     const run = await ctx.db.get(args.runId);
     if (!run || run.ownerAccountId !== actor._id || run.executionId !== args.executionId || !run.threadId)
@@ -769,6 +780,7 @@ export const importConversation = mutation({
 
 export const appendMessage = mutation({
   args: {
+    ...vServerMark,
     threadId: v.id("spectraThreads"),
     role: vRole,
     content: v.string(),
@@ -778,6 +790,7 @@ export const appendMessage = mutation({
     metadata: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraThreads:appendMessage", args.server);
     const { actor, thread } = await requireOwnedThread(ctx, args.threadId);
     const content = cleanContent(args.content);
     if (!content) throw new Error("Message content is required");
@@ -1098,7 +1111,7 @@ export const getChoiceContinuation = query({
         _id: message._id,
         content: message.content,
         runId: message.runId,
-        metadata: message.metadata,
+        metadata: messageWithoutModels(message).metadata,
       },
       askingRun: {
         userPrompt: askingRun.userPrompt,
@@ -1349,7 +1362,7 @@ export const get = query({
       .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId))
       .order("desc")
       .paginate({ cursor: null, numItems: INITIAL_MESSAGE_LIMIT });
-    const messages = [...messagePage.page].reverse();
+    const messages = messagePage.page.map(messageWithoutModels).reverse();
     const activeExecution = await selectedActiveExecution(ctx, { actor, thread });
     const derivedArtifactId = derivedArtifact
       ? "artifactId" in derivedArtifact
@@ -1395,137 +1408,90 @@ export const getSummary = query({
       // The Memory agent reading a passport: a longer run that may bring conversations across.
       passport: thread.passport,
       // The work it belongs to, and what it is there (convex/workChats.ts).
-      workRole: thread.workUnitId ? thread.workRole : undefined,
+      workRole: thread.workUnitId || thread.helper ? thread.workRole : undefined,
+      // Others help here, or have (convex/helpers.ts).
+      hasHelpers: thread.hasHelpers,
       // Neither the owner nor an earlier run has named it yet.
       needsTitle: !thread.titleSetByOwner && !thread.titleGeneratedAt,
       // What the user already allowed in this thread: it is not asked again here.
       allowedPermissionCategories: thread.allowedPermissionCategories ?? [],
-      runtime: thread.runtime,
+      models: chatModelsOf(thread),
+      // A helper asked for a plain job.
+      simple: thread.helper?.simple,
+      // Its conversations with Codex and Claude, and the project they work in (agentSessions.ts).
+      agentSessions: sessionsOf(thread),
+      agentProject: thread.agentProject,
+      agentMode: thread.agentMode,
+      // It keeps to Careful: by its own choice, its project's, or that of the chat it helps.
+      asksFirst: await asksFirst(ctx, thread),
     };
   },
 });
 
 /**
- * The runtime this conversation answers with from its next turn. A run stamps
- * the account default with `onlyIfUnset`, so changing the default later never
- * moves a conversation that already has one.
+ * Which model answers in this conversation from its next message, and which its
+ * helpers use (shared/models.ts). A field left out stays as it is; null goes
+ * back to what Settings says. A run stamps the account's own choice with
+ * `onlyIfUnset`, so changing that later never moves a conversation.
  */
-export const setRuntime = mutation({
+export const setModels = mutation({
   args: {
     threadId: v.id("spectraThreads"),
-    provider: v.union(v.literal("spectra"), v.literal("codex"), v.literal("claude")),
-    model: v.optional(v.string()),
+    ...vModelPatch,
     onlyIfUnset: v.optional(v.boolean()),
+    /** Also for the answer being written: it stops where it is and goes on with the new one. Otherwise from the next message. */
+    now: v.optional(v.boolean()),
   },
-  handler: async (ctx, args) => {
-    const { thread } = await requireOwnedThread(ctx, args.threadId);
-    if (args.onlyIfUnset && thread.runtime) return { runtime: thread.runtime };
-    const model = args.provider === "spectra" ? undefined : args.model?.trim().slice(0, 120) || undefined;
-    const runtime = { provider: args.provider, ...(model ? { model } : {}) };
-    await ctx.db.patch(args.threadId, { runtime });
-    return { runtime };
-  },
-});
-
-/**
- * What a run that broke off had got to, read from its last checkpoint: the
- * words it had written and the steps it had taken (each tool and the start of
- * its arguments, with whether it worked). Null when it had done nothing.
- */
-function brokenOff(state: unknown): { text: string; work: string[] } | null {
-  const loop = record(state);
-  const messages = Array.isArray(loop.messages) ? (loop.messages as unknown[]).map(record) : [];
-  const results = new Map(messages.filter((message) => message.role === "tool").map((message) => [String(message.tool_call_id ?? ""), String(message.content ?? "")]));
-  const work: string[] = [];
-  for (const message of messages) {
-    if (message.role !== "assistant" || !Array.isArray(message.tool_calls)) continue;
-    for (const call of (message.tool_calls as unknown[]).map(record)) {
-      const fn = record(call.function);
-      const name = String(fn.name ?? "");
-      if (!name) continue;
-      const args = String(fn.arguments ?? "").replace(/\s+/g, " ").slice(0, 160);
-      const result = results.get(String(call.id ?? ""));
-      const outcome = result === undefined ? "not finished" : /^\s*\{?\s*"?(error|ok"\s*:\s*false)/i.test(result) ? "failed" : "done";
-      work.push(`${name}(${args}) ${outcome}`);
+  handler: async (ctx, { threadId, onlyIfUnset, now: atOnce, ...patch }) => {
+    const { thread } = await requireOwnedThread(ctx, threadId);
+    const now = chatModelsOf(thread);
+    if (onlyIfUnset && now.main) return { models: now };
+    const next = { ...now };
+    for (const key of ["main", "helpers", "simple"] as const) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      if (value === null) delete next[key];
+      else if (readChoice(value) || (key === "helpers" && value === "same") || (key === "simple" && value === "cheapest")) next[key] = value;
+      else throw new Error("MODEL_UNKNOWN: Spectra doesn't know that model.");
     }
-  }
-  const text = typeof loop.text === "string" ? loop.text.trim().slice(-4_000) : "";
-  if (!text && !work.length) return null;
-  return { text, work: work.slice(-30) };
-}
-
-/**
- * What a run needs of its thread's past: the running notes and every message
- * after them (newest `limit`), as role and text only.
- */
-export const agentHistory = query({
-  args: { threadId: v.id("spectraThreads"), limit: v.optional(v.number()) },
-  handler: async (ctx, args) => {
-    const { thread } = await requireOwnedThread(ctx, args.threadId);
-    const limit = Math.max(1, Math.min(Math.round(args.limit ?? 80), 120));
-    const through = thread.summaryThrough ?? 0;
-    const read = await ctx.db
-      .query("spectraMessages")
-      .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId).gt("createdAt", through))
-      .order("desc")
-      .take(limit + 1);
-    const page = read.slice(0, limit).reverse();
-    const replied = new Set(page.flatMap((message) => (message.role === "assistant" && message.runId ? [message.runId] : [])));
-    // What came with a message, so a later run can open it again; newest first when there are many.
-    const withFiles = page.filter((message) => message.role === "user" && message.runId && Array.isArray(record(message.metadata).attachments)).slice(-12);
-    const files = new Map(
-      await Promise.all(
-        withFiles.map(async (message) => {
-          const names = new Set((record(message.metadata).attachments as unknown[]).map((file) => String(record(file).name ?? "")));
-          const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", message.runId!)).take(60);
-          const own = rows.filter((row) => row.ownerAccountId === thread.ownerAccountId && row.status !== "quarantined" && row.status !== "uploading" && (row.storageId || row.blobKey) && names.has(row.name));
-          return [message._id, [...new Map(own.map((row) => [row.sha256 ?? row.name, row])).values()].map((row) => ({ id: row._id, name: row.name, ...(row.handling === "image" ? { image: true, size: row.size } : {}) }))] as const;
-        }),
-      ),
-    );
-    // A run left without a reply: stopped at its question, or broken off mid-way (a runtime that went quiet, a
-    // failure). Its question, the words it had written and the work it had done are part of what was said, so a
-    // "carry on" picks up there instead of starting the request over.
-    const leftOff = new Map(
-      await Promise.all(
-        [...new Map(page.filter((message) => message.role === "user" && message.runId && !replied.has(message.runId)).map((message) => [message.runId!, message])).values()]
-          .slice(-4)
-          .map(async (message) => {
-            const row = await ctx.db.query("spectraHarnessStates").withIndex("by_run", (q) => q.eq("runId", message.runId!)).unique();
-            const pending = record(row?.pending);
-            const asked = pending.kind === "question" && typeof pending.question === "string" ? pending.question : null;
-            return [message._id, { asked, brokeOff: asked ? null : brokenOff(row?.state) }] as const;
-          }),
-      ),
-    );
-    return {
-      notes: thread.summaryLong,
-      through,
-      /** Older unfolded messages exist beyond this page. */
-      more: read.length > limit,
-      messages: page
-        .map((message) => ({
-          role: message.role, content: message.content, runId: message.runId, createdAt: message.createdAt,
-          ...(files.get(message._id)?.length ? { files: files.get(message._id) } : {}),
-          ...(leftOff.get(message._id)?.asked ? { asked: leftOff.get(message._id)!.asked } : {}),
-          ...(leftOff.get(message._id)?.brokeOff ? { brokeOff: leftOff.get(message._id)!.brokeOff } : {}),
-          ...(message.role === "user" && typeof record(message.metadata).answersInput === "string" ? { answersInput: record(message.metadata).answersInput } : {}),
-          ...(message.role === "assistant" && Array.isArray(record(message.metadata).answers) ? { answers: record(message.metadata).answers } : {}),
-          // Course guides the run read, so the next run starts with them instead of reading again.
-          ...(message.role === "assistant" && Array.isArray(message.metadata?.carriedReads) ? { carriedReads: message.metadata.carriedReads } : {}),
-          // What the reply read, in short, so a follow-up knows what is already known.
-          ...(message.role === "assistant" && typeof record(message.metadata).readDigest === "string" ? { readDigest: String(record(message.metadata).readDigest).slice(0, 4_000) } : {}),
-          // The sources the reply cited, so a follow-up can cite them again without searching again.
-          ...(message.role === "assistant" && Array.isArray(record(message.metadata).sources) ? { sources: (record(message.metadata).sources as unknown[]).slice(0, 12) } : {}),
-          // The runtime that wrote the reply, so a run can tell it is taking the conversation over.
-          ...(message.role === "assistant" && typeof record(message.metadata).answeredWith === "string" ? { answeredWith: record(message.metadata).answeredWith } : {}),
-        })),
-    };
+    await ctx.db.patch(threadId, { models: next, runtime: undefined });
+    const run = atOnce && thread.lastRunId ? await ctx.db.get(thread.lastRunId) : null;
+    if (run?.status === "running") await ctx.db.patch(run._id, { changeNow: true });
+    return { models: next };
   },
 });
 
 /** Messages a rewind may take back in one go; a longer tail is refused rather than half removed. */
 const REWIND_MESSAGE_LIMIT = 400;
+
+/** The message by the name Codex or Claude knows it: the run it began. One added while a run worked has none. */
+async function backTo(ctx: { db: DatabaseReader }, message: Doc<"spectraMessages">) {
+  if (!message.runId) return "gone";
+  const first = (await ctx.db.query("spectraMessages").withIndex("by_run", (q) => q.eq("runId", message.runId)).take(20)).filter((each) => each.role === "user").sort((a, b) => a.createdAt - b.createdAt)[0];
+  // Its own row is deleted by now: an earlier one of the same run means this came later.
+  return first && first.createdAt < message.createdAt ? "gone" : String(message.runId);
+}
+
+/**
+ * Where a kept conversation has to go back to, now that `message` and all after
+ * it are taken back. An AI only heard the messages it answered itself, and with
+ * the first of them what the others had said meanwhile: that is where it goes.
+ */
+async function takenBack(ctx: { db: DatabaseReader }, session: AgentSession, message: Doc<"spectraMessages">, tail: Doc<"spectraMessages">[]): Promise<AgentSession> {
+  const runs = [...new Set(tail.flatMap((each) => (each.runId ? [each.runId] : [])))];
+  const answered = (runId: Id<"spectraAiRuns">) => {
+    const replies = tail.filter((each) => each.runId === runId && each.role === "assistant");
+    // Of one kept before that was noted, nobody knows: it may have heard it.
+    return !replies.length || replies.some((reply) => (heardBy(reply.metadata).size ? heardBy(reply.metadata).has(session.provider) : true));
+  };
+  const last = await ctx.db.query("spectraMessages").withIndex("by_run", (q) => q.eq("runId", session.throughMessageId as Id<"spectraAiRuns">)).first().catch(() => null);
+  // All it heard is still there.
+  if (last && !runs.includes(last.runId!)) return session;
+  const run = runs.find(answered);
+  if (!run) return session.backTo ? session : { ...session, backTo: "gone" };
+  const its = tail.find((each) => each.runId === run && each.role === "user");
+  return { ...session, backTo: its ? await backTo(ctx, its._id === message._id ? message : its) : "gone" };
+}
 
 /**
  * Takes a thread back to just before one of its own questions, so it can be
@@ -1551,6 +1517,7 @@ export const rewindThread = mutation({
       .take(REWIND_MESSAGE_LIMIT + 1);
     if (tail.length > REWIND_MESSAGE_LIMIT) throw new Error("Too much follows that message to take back at once.");
     for (const row of tail) await ctx.db.delete(row._id);
+    await dropWrittenDown(ctx, thread._id, message.createdAt);
     const kept = await ctx.db
       .query("spectraMessages")
       .withIndex("by_thread_created", (q) => q.eq("threadId", thread._id))
@@ -1564,33 +1531,10 @@ export const rewindThread = mutation({
       lastMessageAt: kept?.createdAt,
       lastRunId: kept?.runId,
       ...(notesReachBack ? { summaryLong: undefined, summaryThrough: undefined } : {}),
+      ...(sessionsOf(thread).length ? { agentSessions: await Promise.all(sessionsOf(thread).map((session) => takenBack(ctx, session, message, tail))), agentSession: undefined } : {}),
       updatedAt: Date.now(),
     });
     return { removed: tail.length, prompt: message.content };
-  },
-});
-
-const THREAD_NOTES_CHARS = 16_000;
-
-/** A run folds the thread's oldest messages into its running notes. Notes only move forward. */
-export const recordThreadNotes = mutation({
-  args: {
-    threadId: v.id("spectraThreads"),
-    runId: v.id("spectraAiRuns"),
-    executionId: v.string(),
-    notes: v.string(),
-    through: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const { thread } = await requireOwnedThread(ctx, args.threadId);
-    const run = await ctx.db.get(args.runId);
-    if (!run || run.threadId !== args.threadId || run.executionId !== args.executionId)
-      throw new Error("These notes belong to an older run attempt.");
-    const notes = args.notes.trim().slice(0, THREAD_NOTES_CHARS);
-    if (!notes || args.through <= (thread.summaryThrough ?? 0)) return { recorded: false };
-    // Not a change the user made: the thread keeps its place in their lists.
-    await ctx.db.patch(args.threadId, { summaryLong: notes, summaryThrough: args.through });
-    return { recorded: true };
   },
 });
 
@@ -1603,7 +1547,8 @@ export const liveName = query({
     const thread = await ctx.db.get(args.threadId);
     if (!thread || thread.ownerAccountId !== actor.accountId || thread.schoolId !== actor.schoolId || thread.status === "deleted")
       return null;
-    return { _id: thread._id, title: thread.title, summaryShort: thread.summaryShort, previewText: thread.previewText, runtime: thread.runtime };
+    const work = thread.workUnitId ? await ctx.db.get(thread.workUnitId) : null;
+    return { _id: thread._id, title: thread.title, summaryShort: thread.summaryShort, previewText: thread.previewText, models: chatModelsOf(thread), workRole: thread.workRole, helper: Boolean(thread.helper), code: Boolean(work?.code) };
   },
 });
 
@@ -1722,7 +1667,7 @@ export const listMessages = query({
       .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId))
       .order("desc")
       .paginate({ cursor: cursor?.cursor ?? null, numItems: limit });
-    const messages = [...page.page].reverse();
+    const messages = page.page.map(messageWithoutModels).reverse();
     return {
       messages,
       hasOlder: !page.isDone,
@@ -1787,7 +1732,8 @@ export const listMessagesFrom = query({
       }
       messages.push(message);
     }
-    return { messages: older ? messages.reverse() : messages, more };
+    const shown = messages.map(messageWithoutModels);
+    return { messages: older ? shown.reverse() : shown, more };
   },
 });
 

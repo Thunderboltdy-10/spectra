@@ -64,6 +64,7 @@ export function TodayBrief({ brief, agenda }: { brief: BriefState; agenda: Today
               spectraBus.emit("island.compose", {
                 fresh: true,
                 text: "Help me plan ahead: look at what's coming up in my calendar and tasks, and suggest what to do this week.",
+                send: true,
               })
             }
           >

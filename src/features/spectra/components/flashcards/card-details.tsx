@@ -5,6 +5,7 @@ import { SelectField } from "@/components/ui/select";
 import { targetAttrs } from "../../collaboration/target-attributes";
 import { aiRegionAttr } from "../ai-region-path";
 import type { DeckCard } from "../artifact-content-model";
+import { ArtifactRichTextEditor } from "../artifact-rich-text-editor";
 
 /** The languages cards are most often written in; any other can be typed. */
 const LANGUAGES = [
@@ -162,18 +163,21 @@ export function CardDetails({
           />
         </label>
       ) : null}
-      <label className="sheet-option sheet-option--wide">
+      <div className="sheet-option sheet-option--wide">
         <span>Why it is right</span>
-        <textarea
-          className="sheet-input sheet-input--text"
-          value={card.explanation ?? ""}
-          placeholder="Shown after the answer, in a sentence or two"
-          aria-label="Explanation"
-          readOnly={!canEdit}
-          onChange={(event) => onChange({ explanation: event.target.value })}
-          {...control("explanation")}
-        />
-      </label>
+        <div className="min-w-0" data-ai-region={aiRegionAttr(aiField("explanation"))}>
+          <ArtifactRichTextEditor
+            key={card.id}
+            value={card.explanation ?? ""}
+            format="markdown"
+            placeholder="Shown after the answer, in a sentence or two"
+            label="Explanation"
+            disabled={!canEdit}
+            onChange={(explanation) => onChange({ explanation })}
+            path={`${cardPath}/explanation`}
+          />
+        </div>
+      </div>
       <label className="sheet-option sheet-option--wide">
         <span>Also accept</span>
         <input

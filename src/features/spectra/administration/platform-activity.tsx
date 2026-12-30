@@ -283,7 +283,7 @@ export function PlatformActivityOverview({
           title="Who is using Spectra"
           action={
             activity.schools.length > 1 ? (
-              <div className="w-56">
+              <div className="max-w-56">
                 <SelectField
                   label=""
                   ariaLabel="School"

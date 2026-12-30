@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type ReactNode } from "react";
-import { useMutation, useQueries } from "convex/react";
+import { useMutation, useQueries, useQuery } from "convex/react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Providers } from "@/components/providers";
 import { LayoutPlace } from "../../shell/layout-profile";
@@ -15,6 +15,8 @@ import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 import { go, listen, pathNow, searchNow } from "./address";
 import { ChatBesideProvider } from "../beside-chat";
+import { publishDeviceState } from "../../bridge/device-works";
+import { WorkHomeQuestion } from "../../bridge/work-home-question";
 import { spectraBus } from "../../events";
 import { askForThreads } from "../../chat/use-thread-column";
 import { passedOn } from "../pass-on";
@@ -23,6 +25,7 @@ import { assistantSees, keepPlace, openInSpectra, sayInChat, tellAssistant, tell
 import { Pages, preparePage } from "./pages";
 import { readArtifactAhead } from "../../data/api";
 import { endView, viewer } from "./session";
+import "./looking";
 
 export { preparePage, readArtifactAhead };
 
@@ -37,6 +40,7 @@ export function SpectraApp({ place }: { /** Where to land, new each time somethi
     <LayoutPlace place="host-panel" window>
       <Providers>
         <Connected />
+        <NewWorkHome />
         <Beside>
           <AppShell onOpenElsewhere={openInSpectra} seenBy={assistantSees() ? viewer()?.assistantName : undefined}>
             <Pages />
@@ -91,6 +95,17 @@ function Beside({ children }: { children: ReactNode }) {
     };
   }, []);
   return <ChatBesideProvider value={chat}>{children}</ChatBesideProvider>;
+}
+
+/** Where something new is kept. What the app learns from Spectra for desktop, this page asks Spectra for. */
+function NewWorkHome() {
+  const settings = useQuery(api.deviceWorks.settings, {});
+  const looking = viewer()?.looking;
+  useEffect(() => {
+    // Nothing is made over a connection that only reads, so there is nothing to ask first.
+    if (looking || settings) publishDeviceState({ storage: looking ? "cloud" : settings!.storage, storageKnown: true });
+  }, [looking, settings]);
+  return <WorkHomeQuestion />;
 }
 
 /** Follows the connection, and lets the host and its assistant know what is open. */

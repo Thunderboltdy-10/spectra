@@ -6,6 +6,7 @@ import {
   joinHrefForToken,
   readJoinTokenCookie,
 } from "@/lib/invitation-session";
+import { ownPath } from "@/lib/own-path";
 
 const APP_HOME = "/workspace";
 
@@ -19,7 +20,7 @@ export function SignedInContinue({ to, keepQuery = false }: { to?: string; /** T
   useEffect(() => {
     if (!isLoaded || !isSignedIn) return;
     const explicitTarget =
-      to?.startsWith("/") && !to.startsWith("//") ? `${to}${keepQuery ? window.location.search : ""}` : "";
+      to && ownPath(to) ? `${to}${keepQuery ? window.location.search : ""}` : "";
     const joinToken = readJoinTokenCookie(document.cookie);
     const recoveredJoin = joinToken ? joinHrefForToken(joinToken) : "";
     const here = `${window.location.pathname}${window.location.search}`;

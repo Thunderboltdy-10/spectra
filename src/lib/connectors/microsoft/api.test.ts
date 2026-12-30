@@ -113,6 +113,12 @@ describe("talking to Graph", () => {
     expect((init?.headers as Record<string, string>).authorization).toBe("Bearer old-access");
   });
 
+  it("gives the person's token to Microsoft only, whatever address was kept", async () => {
+    for (const address of ["https://graph.microsoft.com.example.org/v1.0/x", "https://example.org/v1.0/x"])
+      await expect(graphClient(CONNECTION).delta(address)).rejects.toThrow("MICROSOFT_ADDRESS_REFUSED");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("turns a 429 into a wait the binding sits out", async () => {
     fetchMock.mockResolvedValueOnce(answer(429, { error: { code: "tooManyRequests" } }, { "retry-after": "17" }));
     await expect(graphClient(CONNECTION).item("abc")).rejects.toThrow("RATE_LIMITED:17");

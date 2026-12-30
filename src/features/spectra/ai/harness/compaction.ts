@@ -7,15 +7,20 @@ import type { HarnessMessage } from "./types";
  * verbatim. The user sees an "Earlier messages summarised" divider.
  */
 
-export const COMPACTION_THRESHOLD = 0.8;
 /**
- * The most of a window Spectra fills, whatever the model takes. OpenAI charges
- * double for a request past 272,000 tokens, and every later turn sends it all
- * again; 80% of this is 260,000 by the estimate below, which counts high.
+ * The most a conversation holds before its older part is summed up, by the
+ * estimate below, which counts high; for every AI alike. OpenAI charges double
+ * for a request past 272,000 tokens, and every later turn sends it all again.
  */
-export const COMPACTION_WINDOW_LIMIT = 325_000;
+export const COMPACT_AT = 260_000;
+/** Of a model with less room, this share. */
+export const COMPACT_SHARE = 0.8;
+export const compactAt = (contextWindow: number) => Math.min(COMPACT_AT, Math.floor(contextWindow * COMPACT_SHARE));
+
+/** What of that stays word for word. */
+const KEPT = 0.3;
 /** Under this a transcript fits every model Spectra runs on, so the window isn't looked up. */
-const FITS_ANY_WINDOW = 60_000;
+export const FITS_ANY_WINDOW = 60_000;
 export const SUMMARY_MARKER = "[Earlier messages summarised]";
 
 /** A cheap, conservative token estimate (about 3.5 characters per token). */
@@ -167,29 +172,41 @@ function isHarnessNote(message: HarnessMessage) {
 }
 
 /*
- * A thread keeps its whole past across runs, weeks apart or not: once enough
- * messages have built up, the oldest are folded into the thread's running
- * notes and only the recent ones are replayed verbatim.
+ * A thread keeps its whole past across runs, weeks apart or not. An ordinary
+ * thread is replayed word for word until it nears the limit; then the oldest
+ * go into its running notes and the recent ones stay as they are. The main
+ * chat of a work or project goes on for good and has a record beside it, so it
+ * keeps a short summary of itself instead, brought up to date as it grows.
  */
 
-/** Unfolded messages a thread may build up before the oldest are folded. */
-export const THREAD_FOLD_AT = 40;
-/** Messages that stay verbatim after a fold. */
-export const THREAD_KEEP_MESSAGES = 16;
+/** Room beside the thread's words for the instructions, the tools and what the run itself reads. */
+const BESIDE = 40_000;
+/** Of an ordinary thread, what stays word for word after a fold. */
+const THREAD_KEEP = 0.25;
+/** A main chat folds this much talk into its summary, and keeps the last exchanges. */
+export const MAIN_CHAT = { at: 11_500, keep: 4_000 };
 
-/**
- * A work's chat goes on for weeks and its record already says where the work
- * stands, so it is tidied sooner: a few exchanges stay word for word, and
- * however few there are, long ones are folded too.
- */
-export const WORK_CHAT_FOLD = { at: 18, keep: 8, chars: 40_000 };
+type Said = HarnessMessage & { createdAt: number; runId?: string };
 
-export function threadFold<T extends HarnessMessage & { createdAt: number }>(unfolded: readonly T[], workChat = false) {
-  const { at, keep, chars } = workChat ? WORK_CHAT_FOLD : { at: THREAD_FOLD_AT, keep: THREAD_KEEP_MESSAGES, chars: Number.POSITIVE_INFINITY };
-  const heavy = unfolded.length > keep && estimateTokens(unfolded) * 3.5 > chars;
-  if (unfolded.length <= at && !heavy) return null;
-  const older = unfolded.slice(0, unfolded.length - keep);
+/** What goes into the notes now, or null. Never splits what was said around one request. */
+export function threadFold<T extends Said>(said: readonly T[], room: { at: number; keep: number }) {
+  if (estimateTokens(said) <= room.at) return null;
+  let cut = 0;
+  for (let kept = 0, index = said.length - 1; index > 0; index -= 1) {
+    kept += estimateTokens([said[index]!]);
+    if (cut && kept > room.keep) break;
+    const before = said[index - 1]!;
+    if (said[index]!.role === "user" && (said[index]!.runId !== before.runId || !before.runId) && said[index]!.createdAt > before.createdAt) cut = index;
+  }
+  if (!cut) return null;
+  const older = said.slice(0, cut);
   return { older, through: older.at(-1)!.createdAt };
+}
+
+/** How much an ordinary thread may hold with this model, and what it keeps. */
+export function threadRoom(contextWindow: number) {
+  const at = Math.max(FITS_ANY_WINDOW, compactAt(contextWindow) - BESIDE);
+  return { at, keep: Math.floor(at * THREAD_KEEP) };
 }
 
 /** What a work's chat keeps of what was said: only what its record and the artifacts themselves don't already hold. */
@@ -220,23 +237,15 @@ export type Summariser = (input: { transcript: string; signal: AbortSignal }) =>
 export function createCompactor(options: {
   contextWindow: number | (() => Promise<number>);
   summarise: Summariser;
-  threshold?: number;
-  /** Share of the window kept verbatim. */
-  keepShare?: number;
 }): Compactor {
-  const threshold = options.threshold ?? COMPACTION_THRESHOLD;
-  const keepShare = options.keepShare ?? 0.25;
   // A summary that failed isn't paid for again before the transcript has grown by a tenth.
   let failedAt = 0;
   return async ({ system, messages, signal }) => {
     const size = estimateTokens([system, ...messages]);
     if (typeof options.contextWindow !== "number" && size < FITS_ANY_WINDOW) return null;
-    const window = Math.min(
-      COMPACTION_WINDOW_LIMIT,
-      typeof options.contextWindow === "number" ? options.contextWindow : await options.contextWindow(),
-    );
-    if (size < window * threshold || size < failedAt * 1.1) return null;
-    const { older, kept } = compactionParts(messages, Math.floor(window * keepShare));
+    const at = compactAt(typeof options.contextWindow === "number" ? options.contextWindow : await options.contextWindow());
+    if (size < at || size < failedAt * 1.1) return null;
+    const { older, kept } = compactionParts(messages, Math.floor(at * KEPT));
     if (older.length <= 1) return null;
     let summary = "";
     try {

@@ -10,7 +10,7 @@ vi.mock("next/navigation", () => ({
 const readers = vi.hoisted(() => ({
   school: vi.fn(),
   managebac: vi.fn(),
-  analytics: vi.fn(),
+  activity: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", async (original) => ({
   ...(await original<typeof import("@/lib/auth-server")>()),
@@ -32,16 +32,16 @@ vi.mock("@/features/spectra/pages/managebac-integration-shell", () => ({
   },
 }));
 
-vi.mock("@/features/spectra/pages/analytics-shell", () => ({
-  AnalyticsShell: () => {
-    readers.analytics();
-    return <p>Analytics reader mounted</p>;
+vi.mock("@/features/spectra/profile/activity-page", () => ({
+  ActivityPage: () => {
+    readers.activity();
+    return <p>Activity reader mounted</p>;
   },
 }));
 
 vi.mock("@/features/spectra/data/use-session", () => ({ useSession: () => session.now }));
 
-import { ProfileAnalytics } from "@/features/spectra/profile/profile-analytics";
+import { ProfileActivity } from "@/features/spectra/profile/profile-activity";
 import SchoolPage, { dynamic } from "@/app/(app)/school/page";
 import ManageBacPage from "@/app/(app)/managebac/page";
 
@@ -52,7 +52,7 @@ beforeEach(() => {
 
 describe.each([
   ["/school", SchoolPage],
-  ["/profile/activity", ProfileAnalytics],
+  ["/profile/activity", ProfileActivity],
 ] as const)("school membership boundary on %s", (_path, Page) => {
   it("explains missing membership instead of mounting school readers", () => {
     session.now = { catalog: null };
@@ -61,7 +61,7 @@ describe.each([
     expect(html).toContain("Accept your school invitation");
     expect(html).toContain('href="/join"');
     expect(readers.school).not.toHaveBeenCalled();
-    expect(readers.analytics).not.toHaveBeenCalled();
+    expect(readers.activity).not.toHaveBeenCalled();
   });
 
   it("mounts the page for a current member, and at once while the session is on its way", () => {

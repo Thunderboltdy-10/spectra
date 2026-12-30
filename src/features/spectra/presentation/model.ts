@@ -576,7 +576,7 @@ export function nativePresentationParagraph(
     const face = code || block === "code" ? NATIVE_CODE_FACE : math || block === "math" ? NATIVE_MATH_FACE : undefined;
     return {
       ...run,
-      ...(math || block === "math" ? { text: run.text.replace(/\s*\r?\n\s*/g, " ") } : {}),
+      ...(math || block === "math" ? { text: run.text.replace(/(?<!\s)\s*\n\s*/g, " ") } : {}),
       ...(face ? { fontFamily: face } : {}),
       ...((block === "quote" || block === "callout") && run.italic === undefined ? { italic: true } : {}),
     };
@@ -736,10 +736,10 @@ function waitingBox(slide: PresentationSlide) {
 /** What a slide already shows, which something new should not cover. */
 const takenOn = (slide: PresentationSlide) => slide.objects.filter((other) => !other.hidden && other.type !== "group" && (other.type !== "text" || presentationObjectText(other).trim()));
 
-/** Moves a table, graph or picture to the nearest room for it, a little smaller where that is what it takes. On a full slide it stays. */
-function moveToRoom(slide: PresentationSlide, object: PresentationObject, canvasHeight: number) {
+/** Moves a table, graph or picture to the nearest room for it, a little smaller where that is what it takes. On a full slide it stays, though never exactly on top of another. */
+function moveToRoom(slide: PresentationSlide, object: PresentationObject, canvasHeight: number): boolean {
   const taken = takenOn(slide);
-  if (!taken.length) return;
+  if (!taken.length) return true;
   const middle = { x: object.x + object.width / 2, y: object.y + object.height / 2 };
   for (const scale of [1, 0.85, 0.7, 0.55]) {
     const width = object.width * scale, height = object.type === "table" ? object.height : object.height * scale;
@@ -749,8 +749,14 @@ function moveToRoom(slide: PresentationSlide, object: PresentationObject, canvas
         const far = Math.hypot(x + width / 2 - middle.x, y + height / 2 - middle.y);
         if ((!best || far < best.far) && taken.every((other) => other.y >= y + height + 10 || other.y + other.height + 10 <= y || other.x >= x + width + 10 || other.x + other.width + 10 <= x)) best = { x, y, far };
       }
-    if (best) return void Object.assign(object, { x: best.x, y: best.y, width, height });
+    if (best) {
+      Object.assign(object, { x: best.x, y: best.y, width, height });
+      return true;
+    }
   }
+  const covers = () => taken.some((other) => Math.abs(other.x - object.x) < 12 && Math.abs(other.y - object.y) < 12);
+  while (covers() && object.y + 24 + object.height <= canvasHeight) Object.assign(object, { x: object.x + 24, y: object.y + 24 });
+  return false;
 }
 
 /** Puts something new on a slide where it belongs: in the box waiting for it, or clear of what is already there. */
@@ -760,11 +766,11 @@ export function placeOnSlide(slide: PresentationSlide, object: PresentationObjec
     const free = (y: number) => taken.every((other) => other.y >= y + object.height || other.y + other.height <= y || other.x >= object.x + object.width || other.x + other.width <= object.x);
     const rows = Array.from({ length: Math.max(0, Math.floor((canvasHeight - object.height - 20) / 20)) }, (_, index) => object.y + index * 20).filter((y) => y + object.height <= canvasHeight - 20);
     object.y = rows.find(free) ?? object.y;
-  } else if (["table", "chart", "image", "video", "shape"].includes(object.type)) {
+  } else if (["table", "chart", "image", "video", "shape", "embed"].includes(object.type)) {
     const box = object.type === "shape" ? undefined : waitingBox(slide);
     if (box) {
       const rows = record(object.content).rows;
-      if (object.type === "image") {
+      if (object.type === "image" || object.type === "embed") {
         // A picture keeps its shape, in the middle of the box.
         const fit = Math.min(box.width / object.width, box.height / object.height);
         const width = object.width * fit, height = object.height * fit;
@@ -774,6 +780,19 @@ export function placeOnSlide(slide: PresentationSlide, object: PresentationObjec
     } else moveToRoom(slide, object, canvasHeight);
   }
   slide.objects.push(object);
+}
+
+/** Something sent here from another artifact: on the last slide where that has room, otherwise on one of its own after it. Says which slide it is on. */
+export function placeAtEnd(deck: PresentationContent, object: PresentationObject, label: string, canvasHeight = 562.5): string {
+  const last = deck.slides.at(-1);
+  const held = structuredClone(object);
+  if (last && (waitingBox(last) || moveToRoom(last, held, canvasHeight))) {
+    placeOnSlide(last, object, canvasHeight);
+    return last.id;
+  }
+  const id = `slide-${object.id}`;
+  deck.slides.push({ id, title: label, objects: [{ ...object, readingOrder: 0 }], speakerNotes: "", accessibility: { label } });
+  return id;
 }
 
 /** A new slide for this deck: a PowerPoint deck's own title and text boxes, waiting for words, or Spectra's. */

@@ -59,7 +59,7 @@ html[data-spectra-scene="thread"] .spectra-page-scroll {
 }
 
 /* What a finger can press reaches past what is drawn. */
-html[data-spectra-phone] .touch-target:not(.absolute, .fixed) {
+html[data-spectra-phone] .touch-target:not(.absolute, .fixed, .rail-chat-fold) {
   position: relative;
 }
 html[data-spectra-phone] .touch-target::after {
@@ -265,10 +265,14 @@ html[data-spectra-phone] [data-island-dock] {
   bottom: var(--keyboard-inset, 0px);
 }
 html[data-spectra-phone] .island-band {
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  --island-under: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+/* The bar and its cards run nearly the width of the screen. */
+html[data-spectra-phone] [data-island-root] {
+  --island-margins: 16px;
 }
 html[data-spectra-phone][data-spectra-keyboard] .island-band {
-  padding-bottom: 8px;
+  --island-under: 8px;
 }
 html[data-spectra-phone] .island-seal-seat {
   bottom: calc(max(env(safe-area-inset-bottom, 0px) - 8px, 0px) + 1px);

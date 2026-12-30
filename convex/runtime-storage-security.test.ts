@@ -89,3 +89,22 @@ it("rejects false publication integrity without deleting the caller-specified ob
     .rejects.toThrow("RUNTIME_UPLOAD_INTEGRITY_FAILED");
   expect(await f.t.run(async ctx => (await ctx.storage.get(f.args.storageId))?.text())).toBe(f.bytes);
 });
+
+it("taking a project offline ends the address somebody kept, unless an artifact still shows that version", async () => {
+  for (const pinned of [false, true]) {
+    const f = await fixture();
+    await f.actor.mutation(api.spectraRuntimeBuilds.finalize, f.args);
+    if (pinned)
+      await f.t.run(async ctx => {
+        const source = (await ctx.db.get(f.ids.artifactId))!;
+        await ctx.db.insert("artifactEmbeds", {
+          containerType: "artifact", containerId: f.ids.artifactId, containerRegionId: "r", sourceArtifactId: f.ids.artifactId, schoolId: source.schoolId,
+          mode: "compact", interaction: "read", versionPolicy: "pinned", pinnedVersionId: f.ids.artifactVersionId, contextPolicy: "summary",
+          createdByAccountId: source.ownerAccountId, createdAt: Date.now(), updatedAt: Date.now(),
+        });
+      });
+    expect(await f.actor.mutation(api.spectraRuntimeBuilds.unpublish, { artifactId: f.ids.artifactId })).toEqual({ unpublished: true });
+    expect(Boolean(await f.t.run(ctx => ctx.db.system.get(f.args.storageId)))).toBe(pinned);
+    expect(await f.actor.query(api.spectraRuntimeBuilds.getPublished, { artifactId: f.ids.artifactId })).toBeNull();
+  }
+});

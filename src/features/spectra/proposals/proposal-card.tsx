@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
+import { AnswerPair } from "../questions/answer-pair";
 import type { ProposalRead } from "../../../../convex/proposals";
 import { presentNode, presentWork, type PresentedWorkType } from "../artifacts/presentation";
 import { useWorkPreviews } from "../artifacts/use-work-previews";
@@ -128,12 +128,11 @@ export function ProposalCard({ proposal, onAnswered, onLook }: { proposal: Propo
         </p>
       ) : null}
       <div className="proposal-foot">
-        <Button variant="primary" className="proposal-accept" disabled={busy || !something} onClick={() => void respond(true)}>
-          {several ? "Add it all" : "Accept"}
-        </Button>
-        <Button variant="ghost" disabled={busy} onClick={() => void respond(false)}>
-          {several ? "Not now" : "Decline"}
-        </Button>
+        <AnswerPair
+          busy={busy}
+          yes={{ label: several ? "Add it all" : "Accept", className: "proposal-accept", disabled: !something, onPress: () => void respond(true) }}
+          no={{ label: several ? "Not now" : "Decline", onPress: () => void respond(false) }}
+        />
       </div>
     </article>
   );

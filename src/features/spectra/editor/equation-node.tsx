@@ -16,6 +16,9 @@ import { TYPED_MATH_RULE, typedMath } from "./equation-typing";
  * from the Equation tab, shows the same spot as LaTeX instead.
  */
 
+/** Where the word begins that a rule matched, before the one key that ended it. Whether that key is in the page yet, and so counts in `range.to`, is Tiptap's to say. */
+const wordStart = (range: { from: number }, match: { 0: string }, word: string) => range.from + match[0].length - 1 - word.length;
+
 /** True only when this node is the selection, not when a range merely covers it. */
 function isFocusedNode({ editor, getPos }: Pick<NodeViewProps, "editor" | "getPos">) {
   if (!editor || typeof getPos !== "function") return false;
@@ -251,7 +254,7 @@ export const InlineEquation = Node.create({
           if (!typedMath(`${token}^2`) || /[\^_\\]/.test(token)) return null;
           const $from = state.doc.resolve(range.from);
           if ($from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
-          const start = range.to - token.length;
+          const start = wordStart(range, match, token);
           const { tr } = state;
           tr.replaceWith(start, range.to, this.type.create({ latex: token }));
           tr.setSelection(NodeSelection.create(tr.doc, start));
@@ -269,8 +272,7 @@ export const InlineEquation = Node.create({
           if (!latex) return null;
           const $from = state.doc.resolve(range.from);
           if ($from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
-          // The typed space is not in the page yet: the word ends at the caret.
-          const start = range.to - token.length;
+          const start = wordStart(range, match, token);
           const { tr } = state;
           tr.replaceWith(start, range.to, this.type.create({ latex }));
           tr.insertText(" ", tr.mapping.map(range.to));

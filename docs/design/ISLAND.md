@@ -55,7 +55,7 @@ Settings → Spectra → "The dock at rest" offers:
 | --- | --- |
 | **Rest** | The prism alone, about 30 px. It is still until the pointer comes near; then it leans toward it, and on hover it spins round once. |
 | **Working** | The prism turns in 3D, and the spectrum flows round its edges. Faint spectral particles shed from it and drift into the field. When more than one thread is working, a small count sits beside it. |
-| **Finished** | The prism spins once with momentum and settles. A short ripple runs through the field. The reply peek rises from the thread's tab (see Sending). After it folds away, the prism keeps the full spectrum on its edges until the thread has been seen. |
+| **Finished** | The prism spins once with momentum and settles. A short ripple runs through the field. The finished card rises from the thread's tab (see Sending). After it folds away, the prism keeps the full spectrum on its edges until the thread has been seen. |
 | **Needs you** | The question card (below) comes up over the island at once. A warm orange light leans out of the prism. |
 | **Hover** | The rail stands up on the bar's top edge (below) |
 | **Composing** | The dock opens into the composer, with the rail standing on it |
@@ -68,9 +68,9 @@ Settings → Spectra → "The dock at rest" offers:
 The threads stand on the island's top edge as folder tabs, in the bar's own paper:
 
 ```text
-              in play                ┆           put away
-   ╭ ◐ Chemistry quiz ╮╭ ● Essay plan ╮ ┆ ╭ ✓ Notes ╮╭ ✓ Timetable ╮╭ 6 more ╮
- ( ◉ Ask Spectra anything                    Ctrl J │ New thread  Threads )
+                  in play                ┆           put away
+   ╭ + ╮╭ ◐ Chemistry quiz ╮╭ ● Essay plan ╮ ┆ ╭ ✓ Notes ╮╭ ✓ Timetable ╮╭ ✓ ╮
+ ( ◭ Ask Spectra anything                                        attach  speak )
 ```
 
 - **At rest** the tabs are tucked behind the bar. Only the threads in play show, as a lip a few pixels high in the
@@ -83,8 +83,8 @@ The threads stand on the island's top edge as folder tabs, in the bar's own pape
   a sheet behind, with the bar's edge running under them. From the dock, the tab in hand is the one whose card is
   open; in the composer, the thread the composer writes into.
 - **Width.** The rail stands on the straight part of the bar's top edge and never overhangs it. It shows the threads
-  in play and as many put-away threads as keep their titles readable; the rest are behind "N more", which opens
-  Threads.
+  in play and as many put-away threads as keep their titles readable; the rest slide along under the hand. *New thread* stands
+  before them. Everything else is in the menu, *Mark all as read* too, in words, while something is unread.
 
 ### In play and put away
 
@@ -116,7 +116,8 @@ The user arranges tabs:
 
 ### Tabs
 
-- A tab shows the title and one status cue: the working light, the needs-you glint or the done mark.
+- A tab is its title, as much of it as fits. Its state is its colour, on the lip and faintly in the paper: violet
+  working, amber waiting for the person, red stopped, green finished and not seen, none once read. No icon.
 - It has no buttons. Actions live in its menu and in its chat.
 - The maximum width is about 190 px, and the title truncates.
 
@@ -134,8 +135,8 @@ all the island shows of them.
   heading of its thinking ("Checking the latest draft…"); at rest, "Continue in Biology IA".
 - **Moving through them:** Ctrl Tab, or Ctrl with the left and right arrows, opens the next one from any page.
 - Tabs never change places while the pointer is among them.
-- **Room.** With more than three tabs the bar widens (900 px at most, less on a narrow page), so about five stand
-  across it with readable names. The rest are behind "N more".
+- **Room.** With more than four tabs the bar widens (900 px at most, less on a narrow page), so six stand across it
+  with readable names. The rest slide along.
 - **Watch** is the one button for following a task: pressed in its thread, the page goes where Spectra goes until the
   task ends or the person does anything themselves (`docs/workspace/07-ai.md`).
 - A tab's menu: Open its chat, Open the work, Show it over the island, Take off the island. A work's chat can't be
@@ -175,16 +176,48 @@ Typing @ opens a semantic picker of the user's artifacts, threads and events. A 
 This is the only way the user points Spectra at something explicitly. There are no automatic context chips:
 Spectra finds what the user means itself (see [HARNESS.md](../ai/HARNESS.md#context)).
 
-### The agent switch
+### The menu
 
-The agent switch is at the left end of the field.
+The icon at the left end of the field opens one menu (`island-menu.tsx`). It holds everything about the island itself, so
+the rail is left to the threads:
 
-- **Default.** It shows the prism, which means **Auto**: Spectra picks the right agent for each request.
-- **Choosing an agent.**
-  - Clicking cycles through Auto and the user's agents, most-used first, up to five.
-  - Shift-click goes back.
-  - The last stop is "All agents…", which opens a searchable list.
-- **What it looks like.** The glyph morphs between agents through the field, and hovering names the current one.
+| Row | Beside it | Opens |
+| --- | --- | --- |
+| **Agent** | the one chosen, or Auto | Auto first, then the user's own, then Spectra's, a search, and a link to make one |
+| **Model** | who answers, and how hard it thinks | The model menu, below |
+| *a line* | | |
+| *What the page adds* | the choice now | In a code project: **Project**, **Branch**, **Works in** and **Permissions** |
+| *a line* | | |
+| **Threads** | Ctrl Shift F | The switcher with every thread |
+| **When I'm not using it** | the choice now | How the island rests |
+
+**The field looks the same on every page.** A page with choices of its own puts them in this menu (`menu-rows.tsx`,
+`IslandMenuRow`), never in a row under the words. In a code project on a phone the field is the thread's reply bar, as in any chat.
+
+**The model menu** (`ai/model-panel.tsx`) is as narrow as the menu it opens from and about 250 px high. The chat's header opens the same one.
+
+- **On its rail** are the makers' marks (ChatGPT, Claude, Spectra AI), a bar beside the one that answers, and a gear at the foot.
+- **The search** has the keyboard as it opens, except on a phone, and looks through all makers at once (`model-search.ts`): by name, version ("opus 5.5",
+  older versions too), maker ("anthropic", "openai"), what it is good for ("cheap", "strongest") and thinking ("sonnet high" chooses both). A
+  slip of one letter is forgiven when nothing else fits. A model of a plan that isn't connected answers with "Connect Claude".
+- **The models** of the maker looked at. One that is used up says until when.
+- **Thinking** is one row: Low, Medium and High, and in code Extra high too, where the longer wait is worth it. A higher level that was asked for in
+  words or chosen before stays in sight until another is picked; it is never changed silently.
+- **What is left of the plan** is two short bars, for now and for this week (`plan-left.tsx`), amber under 15%; pointing at one says when it is full
+  again. When the chosen family has a week of its own that is fuller, that one shows. An API key says that it is billed separately.
+- **The gear** (`model-setup.tsx`) turns the same place to "This chat" (or "This work"): its **Helpers** and **Simple helpers**; and "Every new
+  chat": main model, helpers, simple helpers and who goes on at a limit. The second part is Settings, Models, kept in the same place. Each row opens its
+  list where it stands, so nothing opens over the menu.
+
+- In **Threads**, resting on a row shows its last exchanges on a sheet beside the list, for works too, also one where
+  nothing was said yet. The sheet stands on the right, narrower when it must (340 px at least), else on the left; with room
+  on neither side (a phone) it stays away (`previewSeat` in `thread-preview.tsx`).
+- A panel opens in the same place as the menu; Esc or the arrow at its top goes back one step, then closes it.
+- The thinking level is remembered for each model (`ai.thinkingFor`). In a thread, the model is that thread's own.
+- The icon is the prism for **Auto**, where Spectra picks the right agent for each request, and the agent's own mark otherwise.
+- **Signing in** to Codex or Claude happens in the Model panel, where their models will be (`provider-setup.tsx`).
+- **A tip**, once, the third time someone sends from the island and never during Setup: "Press the icon to change the
+  agent or model."
 - **How long it lasts.** An agent the user chose stays for that thread until they switch back to Auto.
 - **Colour.** Each agent has a hue, and the composer's edge takes the hue of the agent the focused thread is with.
   The ordinary edge is Spectra's and is never an agent's. When an agent hands the thread to another mid-reply, the edge
@@ -199,15 +232,57 @@ The agent switch is at the left end of the field.
 - Nothing opens at send. The thread arrives as a tab and the field says the step it is on ("Reading *Physics
   progress*…"); focused, it says "Ask something else". A reply to a thread still working joins its run instead of
   starting another.
-- When the answer is ready and its card is not open, a **reply peek** rises out of its tab (`reply-peek.tsx`):
-  - a plain answer shows its first lines, fading where they are cut;
-  - an edit says in one line what changed, with **Undo** and **Show** (Show opens the work at the changed region);
-  - a new work is named, with **Open**.
-  It never takes focus and has no header or close button. It folds back into its tab after 8 seconds; the pointer on
-  it holds it, resting there grows it into the whole thread, and Esc folds it. It does not rise while a menu or dialog
-  is open, or when the thread is already on screen.
+- When a chat finishes while the person is elsewhere, a small card (320 px, `reply-peek.tsx`) rises out of its tab. That is a
+  work's one chat, a code project's chat or a thread of its own, never a helper:
+  - its name, and one or two sentences of what came of it, in the answer's own words (`gist`: past an opener like "Done!", past a
+    heading or a list to the words that sum it up; no other model call);
+  - the works it made or changed, two at most and "+2", each a press that opens it at the change, and **Undo**;
+  - others that finish while it is up stand under it, a line each.
+  Pressing it opens the chat. It comes as a question does ([How a card comes and goes](#how-a-card-comes-and-goes)). It never takes focus and has no close button. It
+  goes back into its tab by itself ([Cards that leave by themselves](#cards-that-leave-by-themselves)); Esc sends it there too. It does not rise while a menu or dialog of the page is open or when the thread is already on screen, and it
+  waits until a finished work has been sealed ([WORK.md](../product/WORK.md#finishing-a-work)).
 - The setting "Open the thread when I send" (`ai.openConversationAfterSend`, off by default) opens it at send
   instead, beside the page when it was chosen in Setup.
+- **Under a schedule's result** the island stands at the foot of the sheet, always open. What is sent there starts a thread that
+  begins with that result, and the sheet gives way to it ([SCHEDULES.md](../product/SCHEDULES.md)).
+
+### One at a time
+
+One thing stands over the island at a time (`islandFront` in `island-model.ts`). What the person opened comes first: the menu, Threads, a thread's
+pinned card. Then a question. Then what only came by: a card shown by pointing at a tab, and "It's finished".
+
+- What isn't in front waits out of sight and whole: a half-made answer is still there after. Its time doesn't run while it waits.
+- A pinned card gives way to the question its own thread asks. Pointing at a tab never takes a question away.
+- The tabs go down while the island's own menu is up, which stands where they do.
+- A card stands over its tab wherever the tab has gone since (`over-tab.ts`). A question stands in the middle.
+- Up to 1100 px wide the question about cookies waits too.
+
+### How a card comes and goes
+
+A question, an OK and "Finished" are brought up by the island itself, and the light on its border does it (`card-light.ts`). Cards the person
+opens (the menu, Threads, a thread's card) grow out of what was pressed instead.
+
+- **It comes** in about 0.8 s. Two violet lights run in along the island's top border, one from each end, meet under the card, go up into its foot
+  and round it anticlockwise, and that draws its border. The words are there as soon as the light reaches the card. Then the border takes its
+  own colour and nothing of the light stays. Folded, the island sends it from round its icon.
+- **It is answered**: the card folds down to the question and the answer, its border lights once, the tick is set, and after 1.2 s it goes.
+- **It goes**, answered, put aside or left alone: it sinks a little and fades, in 170 ms. The next one waits for that.
+- With reduced motion it is simply there, and simply gone.
+
+### Cards that leave by themselves
+
+The card of a finished chat and a question each stay 15 seconds, then go to where they wait (`card-life.ts`). Settings >
+Appearance > The island has a choice for each: 5 seconds to a minute, "Until I put it away", or "Never" (it doesn't come up at all).
+
+- **The count stands still** while the pointer is on the island, the keyboard is in the card, words or a choice are in it, or
+  the window is hidden. Let go of, it stays at least 3 seconds more.
+- **Where it waits lights once** as it goes: its tab; the side of the rail its tab is past; Spectra's icon while the island is folded.
+- **A question that left is not answered**, neither yes nor no: the run goes on waiting. Its tab counts it, a red dot at the side of the
+  rail says that one waits past it, and Spectra's icon wears a "?". Pressing the tab brings the card back.
+  Pressing the icon opens the field, with the tab over it: a question from another chat never keeps anyone from writing.
+  Only a question with no tab on the rail comes back from the icon itself.
+  "Never" keeps the card down, never the mark; an island that hides leaves its icon up while a question waits.
+- A screen reader is told that the question waits on its tab.
 
 ### Cancelling
 
@@ -215,14 +290,14 @@ Esc, or moving away with an empty field, cancels. Unsent text is kept as a draft
 
 ## The first time
 
-Setup brings the island out and shows it by using it ([08](../workspace/08-first-run.md#the-island-shown-by-using-it)): the prism draws its edge once,
-it folds to its icon, and the person picks how it waits and whether a thread opens beside the page, each seen on the island as it is chosen.
+Setup brings the island out once the person knows what a work is, and shows it by using it on one ([08](../workspace/08-first-run.md#the-island-shown-by-using-it)): the prism lands
+in the middle, the island opens out of it as it does when it is pointed at, it folds to its icon, and the person picks how it waits and whether a thread opens beside the page, each seen on the island as it is chosen.
 Until Setup ends its answers are practice, and a thread stays in the card over the page. The island isn't asked where to stand: it is in the middle.
 
 ## Questions and approvals
 
 When a run calls `ask_user` or needs permission (see [HARNESS.md](../ai/HARNESS.md#permissions)), the question card
-is there at once and the skeleton's band crosses it once as it lands. The prism radiates yellow and its
+comes up at once ([How a card comes and goes](#how-a-card-comes-and-goes)). The prism radiates yellow and its
 status dot turns yellow. Neither the composer nor the tabs open.
 
 **The card.**
@@ -232,14 +307,16 @@ status dot turns yellow. Neither the composer nor the tabs open.
   - The question has the control that is quickest to answer: one or several options as rows, a dropdown, yes or no, a
     search for artifacts, a place, a day and time (with what the calendar already holds), an amount, an order,
     versions side by side, or pointing at a part of what is open.
-  - Under it is a box: with nothing picked it is the answer, with something picked it is a note to go with it.
+  - Under a pick that isn't sent at once is a box for a note to go with it.
   - A short form has up to four questions under each other and is sent once.
   - The card is wider only for versions side by side. While the user points at a part, the island steps aside.
-  - For approvals:
-    - **Allow** is a split button whose menu has one short item, "Always allow". Its second line names the category
-      in a few words ("Deleting files").
-    - **Don't allow**.
-  - The split button is one rounded shape: the menu segment has its own rounded end and is never clipped.
+  - **Every choice is a row**, never a loose button, whatever is asked: allowing, choosing, deleting, sending. The last row
+    is for words of their own ("Or write your own answer", "Or say what to do instead") and opens to write in when pressed.
+  - **A yes or no is answered by its press.** An OK has Allow, whatever else the question brings ("Allow in this
+    thread", "Don't ask again", with what it covers under it) and Don't allow; what goes to other people has Send and Don't send (`questions/approval.ts`). Anything else picked can take a note and is sent.
+  - A press within 450 ms of the card coming up is not taken: it was meant for the page.
+  - Where rows don't fit (a suggestion's card, an invitation in a list, the bar over an artifact), yes and no are one shape in
+    two parts (`questions/answer-pair.tsx`). A dialog's Cancel and Save stay as they are.
 - **"Open thread"** is a quiet text link.
 - **Several pending questions** stack, showing "1 of 3", and the card steps through them.
 - **Typing in the reply field** answers a question or declines an approval, with the text as what to do instead. The
@@ -306,10 +383,11 @@ The island lives in `src/features/spectra/island/`.
   - the Agents page lends its engine, so an open agent is what Spectra is asked about;
   - elsewhere, the thread open in the route's Side (the `side.thread` bus query) is the focus.
 - **No page has its own composer.** `CommandBar` remains only on the landing page.
-- **Sending** follows "Sending" above; the peek's life (8 s, held while the pointer is on it) is in `island.tsx`.
+- **Sending** follows "Sending" above; how long its card and a question stay is in `card-life.ts`.
 - **Tabs** come from one shared store (`run-tabs.ts`); `island-model.ts` arranges them and ranks the one status.
   Which threads the user has seen is kept per browser (`seen.ts`).
-- **Questions** (`questions.ts`) are one or more parts (`shared/questions.ts`). They merge the live harness question with saved runs waiting on the user, and each
+- **Questions** (`questions.ts`) are one or more parts (`shared/questions.ts`). They merge the live harness question with saved runs waiting on the user
+  (the open thread's own first; while it asks, other threads' stay on their tabs, `sortQuestions`), and each
   answers through the right path (harness answer, card action, choice continuation or a new turn).
 - **The rail** (`island-rail.tsx`) draws the tabs and measures the shape it stands on (`useRailSeat`).
 - **Arranging.** `arrange.ts` keeps the user's order per side and the threads moved across the divider (a choice
@@ -337,6 +415,7 @@ The island is on every page, so at rest it must cost nothing: no animation runs 
 - **The light** drifts for about nine seconds after it comes up, changes level or the field is taken, then holds where
   it is. While Spectra works, only the tide moves, fifteen times a second on one shared beat. Under a page it is a plain
   layer, never a blend mode, which would make a weak GPU read the whole page back on every frame.
+- **The light that draws a card** is a few lines in one SVG, there for about a second and never at rest.
 - **Movement** is `transform` and `opacity` only: the lap's lights, the rail following the bar, tabs changing places.
 - **An answer's words** never redraw the island. It reads the engine through `useQuietIslandEngine`; what shows the words
   (the thread card, the thread beside the page) reads them with `useIslandExchange`.

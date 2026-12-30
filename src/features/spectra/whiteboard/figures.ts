@@ -5,7 +5,10 @@
  */
 
 /** Past this a figure is refused: a board figure is a diagram, not an archive. */
-export const MAX_BOARD_FIGURE_CHARS = 40_000;
+export const MAX_BOARD_FIGURE_CHARS = 60_000;
+
+/** A picture written into the drawing itself, such as a graph's thousands of points. */
+const PICTURE_WITHIN = /^data:image\/(?:png|jpeg);base64,[a-z0-9+/=\s]+$/i;
 
 /** A picture on the web, over https. */
 export const boardWebPicture = (value: unknown): value is string =>
@@ -28,11 +31,11 @@ export function cleanBoardFigure(markup: unknown): { svg: string; width: number;
     .replace(/<(script|foreignObject|iframe|style)\b[\s\S]*?<\/\1\s*>/gi, "")
     .replace(/<(script|foreignObject|iframe|style)\b[^>]*\/>/gi, "")
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    // Inside the figure, addresses point at its own parts; only an <image> may show a web picture.
+    // Inside the figure, addresses point at its own parts; only an <image> may show a web picture or one written into it.
     .replace(/<([a-z][\w:-]*)(\s[^>]*)?>/gi, (_tag, name: string, attributes = "") =>
       `<${name}${String(attributes).replace(/\s(?:xlink:)?href\s*=\s*("([^"]*)"|'([^']*)')/gi, (attribute, _quoted, double, single) => {
         const value = String(double ?? single ?? "").trim();
-        return value.startsWith("#") || (name.toLowerCase() === "image" && boardWebPicture(value)) ? attribute : "";
+        return value.startsWith("#") || (name.toLowerCase() === "image" && (boardWebPicture(value) || PICTURE_WITHIN.test(value))) ? attribute : "";
       })}>`)
     .replace(/url\(\s*['"]?\s*(?!#)[^)]*\)/gi, "none")
     .replace(/(?:java|vb)script:/gi, "");

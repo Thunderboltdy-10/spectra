@@ -1,6 +1,7 @@
 //! Keeps works on the side their owner chose, with no page open: moves them
 //! when the choice changes, brings home what was made online while this
-//! computer was away, and backs up what is kept here.
+//! computer was away, sends online what is in a shared place now, and backs up
+//! what is kept here.
 //!
 //! A work is only let go of on one side once the other holds it, so this can
 //! stop anywhere and be taken up again.
@@ -28,6 +29,9 @@ pub struct WorksSignal {
     pub going: Option<MoveSignal>,
     /// The first work made online while a computer was away and waiting for one.
     pub awaiting: Option<String>,
+    /// The newest work in a shared place that a computer still keeps: the
+    /// others can only open it once it is online.
+    pub shared: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,7 @@ const MOVE_DONE: &str = "move-done";
 /// Sent online without hearing back, by work, with the change it was sent at.
 const UNSURE: &str = "sent:";
 const AWAITING_KEY: &str = "awaiting";
+const SHARED_KEY: &str = "shared";
 
 /// Runs until `stopped`. `paused` holds everything, as it holds folders.
 pub async fn run(
@@ -272,6 +277,15 @@ impl Keeper {
                 next = Next::In(LATER_MOST);
             }
         }
+        // Sent without hearing back, it isn't named any more once it arrived: this computer still lets go of it.
+        if now.shared.is_some() || !self.rooms.store().notes(UNSURE)?.is_empty() {
+            if self.send_shared(&store_id, tell).await? {
+                next = Next::Later;
+            } else if matches!(next, Next::Settled) {
+                // What is left is another computer's, or too large for this.
+                next = Next::In(LATER_MOST);
+            }
+        }
         Ok(next)
     }
 
@@ -474,6 +488,68 @@ impl Keeper {
         Ok(waiting)
     }
 
+    /// Works in a shared place that are kept here: online, so the others can
+    /// open them. Says whether any still waits, being open or not written yet.
+    async fn send_shared(&self, store_id: &str, tell: &impl Fn(KeeperEvent)) -> anyhow::Result<bool> {
+        let (mut moved, mut waiting) = (0, false);
+        let mut looked = HashSet::<String>::new();
+        let mut unsure: Vec<String> = self.rooms.store().notes(UNSURE)?.into_iter().map(|(id, _)| id).collect();
+        // Whatever stops it, what went is told and the rest is asked for again.
+        let mut pass = async || -> anyhow::Result<()> {
+            loop {
+                let skip: Vec<String> = looked.iter().cloned().collect();
+                let ids: Vec<String> = self.call("query", "deviceMoves:sharedHere", json!({ "storeId": store_id, "skip": skip }), CALL_TIMEOUT).await?;
+                let mut ids: Vec<String> = ids.into_iter().filter(|id| !looked.contains(id)).collect();
+                for id in std::mem::take(&mut unsure) {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                if ids.is_empty() {
+                    return Ok(());
+                }
+                for id in ids {
+                    looked.insert(id.clone());
+                    if locked(&self.held_up).left.get(&id).is_some_and(|until| *until > Instant::now()) {
+                        continue;
+                    }
+                    let went = match self.bring_up(SHARED_KEY, store_id, &id).await {
+                        // One work Spectra can't handle doesn't hold up the rest.
+                        Err(error) if error.downcast_ref::<CloudRefused>().is_some() => {
+                            eprintln!("[works] sending {id} online for the others: {error:#}");
+                            Went::Left
+                        }
+                        other => other?,
+                    };
+                    match went {
+                        Went::Moved => moved += 1,
+                        Went::Later => {
+                            self.waits_for(&id);
+                            waiting = true;
+                        }
+                        // An open Spectra sends the ones too large for this.
+                        Went::Left => {
+                            locked(&self.held_up).left.insert(id, Instant::now() + LEFT_AGAIN);
+                        }
+                        Went::Stays | Went::Gone => {
+                            let stopped: bool = self.call("mutation", "deviceMoves:stopShared", json!({ "artifactId": id }), CALL_TIMEOUT).await?;
+                            if !stopped {
+                                self.waits_for(&id);
+                                waiting = true;
+                            }
+                        }
+                        Went::Stop => return Ok(()),
+                    }
+                }
+            }
+        };
+        let passed = pass().await;
+        if moved > 0 {
+            tell(KeeperEvent::WentOnline(moved));
+        }
+        passed.map(|()| waiting)
+    }
+
     /// Merges what other computers left for this one, then makes a backup when
     /// one is due. Says how many works it held.
     async fn back_up(&self) -> anyhow::Result<Option<i64>> {
@@ -651,7 +727,7 @@ mod tests {
     }
 
     fn going(to_device: bool) -> (WorksSignal, watch::Sender<WorksSignal>, watch::Receiver<WorksSignal>) {
-        let now = WorksSignal { going: Some(MoveSignal { key: "m:1".into(), to_device, store_id: None }), awaiting: None };
+        let now = WorksSignal { going: Some(MoveSignal { key: "m:1".into(), to_device, store_id: None }), awaiting: None, shared: None };
         let (sender, receiver) = watch::channel(now.clone());
         (now, sender, receiver)
     }
@@ -755,9 +831,68 @@ mod tests {
         let Next::In(wait) = keeper.follow(&now, &receiver, &|_| ()).await.unwrap() else { panic!() };
         assert!(wait >= Duration::from_secs(9));
         let going = MoveSignal { key: "m:2".into(), to_device: true, store_id: Some("other".into()) };
-        let elsewhere = WorksSignal { going: Some(going), awaiting: None };
+        let elsewhere = WorksSignal { going: Some(going), awaiting: None, shared: None };
         assert!(matches!(keeper.follow(&elsewhere, &receiver, &|_| ()).await.unwrap(), Next::Settled));
         assert_eq!(calls(&asked, "deviceMoves:begin").len(), 1);
+    }
+
+    /// Works in a shared place, with what the cloud answers for each.
+    #[tokio::test]
+    async fn what_is_in_a_shared_place_goes_online_and_what_cannot_waits() {
+        let (endpoint, asked) = cloud(|path, args| match path {
+            "deviceMoves:sharedHere" => listed(&["fine", "private", "broken", "unwritten"], args)["ids"].clone(),
+            "deviceMoveContent:bringUp" => {
+                assert_eq!(args["key"], "shared");
+                match args["artifactId"].as_str().unwrap() {
+                    "private" => json!({ "result": "stays" }),
+                    "broken" => json!({ "refuse": "Server Error" }),
+                    _ => json!({ "result": "moved" }),
+                }
+            }
+            "deviceMoves:stopShared" => json!(args["artifactId"] != "unwritten"),
+            other => panic!("{other}"),
+        })
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let keeper = keeper(&endpoint, folder.path()).await;
+        for id in ["fine", "private", "broken"] {
+            keeper.rooms.store().import(id, &work(id), &words(id)).unwrap();
+        }
+        let now = WorksSignal { going: None, awaiting: None, shared: Some("newest".into()) };
+        let (_sender, receiver) = watch::channel(now.clone());
+        let told = Mutex::new(Vec::new());
+        let next = keeper.follow(&now, &receiver, &|event| told.lock().unwrap().push(event)).await.unwrap();
+        assert!(matches!(next, Next::Later), "the first words of one are still on their way");
+        assert_eq!(*told.lock().unwrap(), vec![KeeperEvent::WentOnline(1)]);
+        let here = |id: &str| keeper.rooms.store().rev_of(id).unwrap().is_some();
+        assert!(!here("fine") && here("private") && here("broken"));
+        let stopped: Vec<_> = calls(&asked, "deviceMoves:stopShared").iter().map(|args| args["artifactId"].as_str().unwrap().to_owned()).collect();
+        assert!(stopped.contains(&"private".to_owned()) && !stopped.contains(&"broken".to_owned()));
+        // The one Spectra refused isn't sent again straight away.
+        keeper.follow(&now, &receiver, &|_| ()).await.unwrap();
+        let sent = calls(&asked, "deviceMoveContent:bringUp").iter().filter(|args| args["artifactId"] == "broken").count();
+        assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
+    async fn one_that_arrived_without_an_answer_is_let_go_of_here() {
+        let (endpoint, _asked) = cloud(|path, _| match path {
+            // Online already, so it is named no more.
+            "deviceMoves:sharedHere" => json!([]),
+            "deviceMoveContent:bringUp" => json!({ "result": "moved" }),
+            other => panic!("{other}"),
+        })
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let keeper = keeper(&endpoint, folder.path()).await;
+        keeper.rooms.store().import("sent", &work("Sent"), &words("hello")).unwrap();
+        let rev = keeper.rooms.store().rev_of("sent").unwrap().unwrap();
+        keeper.rooms.store().set_note(&format!("{UNSURE}sent"), &rev.to_string()).unwrap();
+        let now = WorksSignal::default();
+        let (_sender, receiver) = watch::channel(now.clone());
+        keeper.follow(&now, &receiver, &|_| ()).await.unwrap();
+        assert!(keeper.rooms.store().rev_of("sent").unwrap().is_none());
+        assert!(keeper.rooms.store().notes(UNSURE).unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -776,7 +911,7 @@ mod tests {
         .await;
         let folder = tempfile::tempdir().unwrap();
         let keeper = keeper(&endpoint, folder.path()).await;
-        let now = WorksSignal { going: None, awaiting: Some("broken".into()) };
+        let now = WorksSignal { going: None, awaiting: Some("broken".into()), shared: None };
         let (_sender, receiver) = watch::channel(now.clone());
         for _ in 0..3 {
             assert!(matches!(keeper.follow(&now, &receiver, &|_| ()).await.unwrap(), Next::In(LATER_MOST)));

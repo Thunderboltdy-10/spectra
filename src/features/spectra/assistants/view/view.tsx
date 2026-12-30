@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExtern
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
-import { setDocumentDark } from "@/lib/document-theme";
+import { holdDocumentDark } from "@/lib/document-theme";
 import { LayoutPlace } from "../../shell/layout-profile";
 import { readyPart } from "../../shell/ready-part";
 import { ContinueCard } from "../../work/continue-card";
@@ -113,7 +113,7 @@ export function View() {
 
   useEffect(() => {
     window.localStorage.setItem("ai-school-theme", room.theme);
-    setDocumentDark(room.theme === "dark");
+    holdDocumentDark(room.theme === "dark");
     window.dispatchEvent(new Event("ai-school:consent-updated"));
   }, [room.theme]);
   useEffect(() => document.documentElement.style.setProperty("--host-foot", `${room.bottom}px`), [room.bottom]);

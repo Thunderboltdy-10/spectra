@@ -26,7 +26,7 @@ const names = {
   timetable: "Calendar",
   presentation: "Presentation",
   sheets: "Sheet",
-  code: "Code",
+  code: "Code project",
   whiteboard: "Board",
 } satisfies Record<ArtifactTypeKey, string>;
 

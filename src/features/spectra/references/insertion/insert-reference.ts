@@ -40,9 +40,26 @@ export function createNativeReferenceInsertion(hostWorkType: ArtifactTypeKey, re
   return { hostWorkType, primitive: contract.insertion, origin, referenceId: reference.embedId, payload };
 }
 
-export function parseSpectraWorkUrl(value: string) {
-  const match = value.trim().match(/(?:https?:\/\/[^/]+)?\/(?:library|artifacts)\/([^/?#]+)(?:\?[^#]*)?(?:#(.+))?$/i);
-  return match ? { workId: decodeURIComponent(match[1]!), fragment: match[2] ? decodeURIComponent(match[2]) : undefined } : null;
+const WORK_ID = /^[a-z0-9_-]{6,120}$/i;
+
+/**
+ * The artifact a link leads to, when a link to one in this Spectra is all the
+ * text there is: its own address, or a page of the app with it open.
+ */
+export function parseSpectraWorkUrl(value: string, origin = typeof window === "undefined" ? undefined : window.location.origin) {
+  const text = value.trim();
+  if (!/^(?:https?:\/\/|\/(?!\/))\S+$/i.test(text)) return null;
+  let url: URL;
+  try {
+    url = new URL(text, origin ?? "https://spectra.invalid");
+  } catch {
+    return null;
+  }
+  if (origin && url.origin !== origin) return null;
+  const named = /^\/(?:library|artifacts)\/([^/]+)\/?$/i.exec(url.pathname)?.[1];
+  const workId = named ?? url.searchParams.get("artifactId") ?? url.searchParams.get("artifact");
+  if (!workId || !WORK_ID.test(workId)) return null;
+  return { workId, fragment: url.hash.length > 1 ? decodeURIComponent(url.hash.slice(1)) : undefined };
 }
 
 export function insertionFromPaste(hostWorkType: ArtifactTypeKey, value: string, build: (target: { workId: string; fragment?: string }) => ReferenceNode) {

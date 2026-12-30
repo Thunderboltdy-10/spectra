@@ -21,8 +21,8 @@ function hubTicket(accountId: string) {
 }
 
 /** The hub's address for one provider, on the computer holding `store` when it is named. */
-const hubAddress = (hub: string, provider: "rooms" | "store", store?: string | null) =>
-  `${hub}/_spectra/agent-hub/server?provider=${provider}${store ? `&store=${encodeURIComponent(store)}` : ""}`;
+const hubAddress = (hub: string, provider: "rooms" | "store" | "store-at", store?: string | null, computer?: string | null) =>
+  `${hub}/_spectra/agent-hub/server?provider=${provider}${store ? `&store=${encodeURIComponent(store)}` : ""}${computer ? `&computer=${encodeURIComponent(computer)}` : ""}`;
 
 /**
  * How a server connection reaches a room on the person's computer: the one
@@ -48,13 +48,19 @@ export async function deviceStoreCall<T = unknown>(
   params: Record<string, unknown> = {},
   timeoutMs = CALL_TIMEOUT_MS,
   store?: string | null,
+  /** The computer it is about, for someone with more than one on. */
+  computer?: string | null,
+  /** That one or none: what is sent is for no other computer. A hub from before this knows no such line and refuses it. */
+  only = false,
 ): Promise<T> {
+  if (only && !computer) throw new Error("DEVICE_STORE_UNAVAILABLE: No computer was named.");
   const hub = hubUrl();
   const started = Date.now();
   const relay = hub ? null : await localBridgeRelay(accountId, Math.min(timeoutMs, 2_500));
+  if (only && relay && relay.deviceId !== computer) throw new Error("DEVICE_STORE_UNAVAILABLE: That is another computer.");
   const ticket = hub ? await hubTicket(accountId) : null;
   const socket = hub
-    ? new WebSocket(hubAddress(hub, "store", store), ["spectra-agent", ticket!])
+    ? new WebSocket(hubAddress(hub, only ? "store-at" : "store", store, computer), ["spectra-agent", ticket!])
     : new WebSocket(`${LOCAL_BRIDGE}/v1/store?${relay!.query}`, ["spectra-agent", relay!.token]);
   return new Promise<T>((resolve, reject) => {
     const finish = (settle: () => void) => {
@@ -88,7 +94,12 @@ export async function deviceStoreCall<T = unknown>(
 /** This computer's store, if Bridge answers quickly. Work never waits on it for long. */
 export async function reachableDeviceStore(accountId: string) {
   try {
-    const summary = await deviceStoreCall<{ storeId?: string }>(accountId, "summary", {}, 2_500);
+    const ask = (ms: number) => deviceStoreCall<{ storeId?: string }>(accountId, "summary", {}, ms);
+    // A computer that is away says so at once. One that is only busy is asked again: "it isn't open" would be wrong.
+    const summary = await ask(2_500).catch((error: unknown) => {
+      if (error instanceof Error && error.message.endsWith("didn't answer.")) return ask(6_000);
+      throw error;
+    });
     return summary.storeId ?? null;
   } catch {
     return null;

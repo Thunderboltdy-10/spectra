@@ -142,6 +142,24 @@ describe("Spectra embed placementOperationId idempotency", () => {
     expect((await t.run((ctx) => ctx.db.get(embedId)))?.removedAt).toBeTypeOf("number");
   });
 
+  it("finds one that stands in a question's words by its id", async () => {
+    const t = setupTest();
+    const fixture = await seedPlacementFixture(t);
+    const asOwner = t.withIdentity(identity);
+    const args = createArgs(fixture, "in-words");
+    const { embedId } = await asOwner.mutation(api.artifactEmbeds.create, args);
+    const saved = (prompt: string) => t.run(async (ctx) => {
+      await ctx.db.patch(fixture.containerArtifactId, { blueprintKey: "quiz" });
+      const host = (await ctx.db.get(fixture.containerArtifactId))!;
+      const versionId = await ctx.db.insert("spectraArtifactVersions", { artifactId: host._id, ownerAccountId: host.ownerAccountId, schoolId: host.schoolId, source: "ai", createdAt: Date.now(), after: { content: { questions: [{ id: "q", prompt }] } } });
+      return { versionId, confirmed: await confirmCanonicalPlacements(ctx, versionId) };
+    });
+    expect((await saved("Why?")).confirmed).toBe(0);
+    const { versionId, confirmed } = await saved(`Why?\n\n[[embed:${embedId}|${fixture.sourceArtifactId}]]`);
+    expect(confirmed).toBe(1);
+    expect(await asOwner.query(api.artifactEmbeds.getPlacementReceipt, { embedId, placementOperationId: args.placementOperationId })).toMatchObject({ versionId, phase: "canonical_write" });
+  });
+
   it("rejects a receipt whose stored version does not contain the placement", async () => {
     const t = setupTest();
     const fixture = await seedPlacementFixture(t);

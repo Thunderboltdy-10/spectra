@@ -195,7 +195,7 @@ const APP_SPECS: readonly AppSpec[] = [
   {
     id: "app.sharing.change",
     description:
-      "Change access to an artifact or space through the shared permissions path.",
+      "Change access to an artifact, space, folder or work through the shared permissions path.",
     risk: "always-confirm",
     availability: "editable",
     choreography: { target: "sharing-control" },
@@ -240,10 +240,10 @@ const APP_SPECS: readonly AppSpec[] = [
   },
   {
     id: "app.reference.begin-picking",
-    description: "Begin semantic reference picking in the mounted artifact surface.",
+    description: "Open the picker that shows another artifact in the open one.",
     risk: "safe",
     availability: "editable",
-    choreography: { target: "workbar-command", region: "reference.beginPicking" },
+    choreography: { target: "workbar-command", region: "reference.add" },
   },
   {
     id: "app.settings.change",
@@ -284,9 +284,9 @@ const APP_SPECS: readonly AppSpec[] = [
   },
   {
     id: "app.security.authority-mode",
-    description: "AI cannot change the policy that governs its own authority.",
-    risk: "always-confirm",
-    availability: { reason: "AI cannot change its own authority mode." },
+    description: "How freely an AI works for you. Only a person changes it.",
+    risk: "safe",
+    availability: "readable",
     choreography: { target: "settings-security" },
   },
   {

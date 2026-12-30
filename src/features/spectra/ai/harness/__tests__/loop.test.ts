@@ -61,7 +61,7 @@ function tool(partial: Partial<AnyHarnessTool> & { name: string }): AnyHarnessTo
 function deps(overrides: Partial<LoopDeps> & Pick<LoopDeps, "callModel" | "tools">): LoopDeps {
   return {
     systemPrompt: "You are Spectra.",
-    policy: (effect) => (effect === "read" || effect === "write" ? "allow" : "ask"),
+    decide: ({ effect }) => (effect === "read" || effect === "write" ? "allow" : "ask"),
     runId: "run_1",
     signal: new AbortController().signal,
     ...overrides,
@@ -391,6 +391,20 @@ describe("runHarnessLoop", () => {
     const resumed = await runHarnessLoop(JSON.parse(JSON.stringify(paused.state)), options, { kind: "approval", allowed: true });
     expect(resumed.status).toBe("completed");
     expect(edit).toHaveBeenCalledOnce();
+  });
+
+  it("goes on without what would ask, when nobody is there to answer", async () => {
+    const ran: string[] = [];
+    const remove = tool({ name: "remove", effect: "irreversible", category: () => "permanent_delete", question: () => "Delete it?", execute: async () => { ran.push("remove"); return { ok: true, content: "gone" }; } });
+    const keep = tool({ name: "keep", execute: async () => ({ ok: false, content: "", pause: { kind: "question", question: "Keep it online instead?" } }) });
+    const look = tool({ name: "look", execute: async () => { ran.push("look"); return { ok: true, content: "looked" }; } });
+    const model = scripted([{ text: "", toolCalls: [call("a", "remove"), call("b", "keep"), call("c", "look")] }, { text: "Done", toolCalls: [] }]);
+    const ended = await runHarnessLoop(emptyLoopState([user("go")]), deps({ callModel: model.caller, tools: [remove, keep, look], nobodyThere: true }));
+    expect(ended.status).toBe("completed");
+    expect(ran).toEqual(["look"]);
+    const said = JSON.stringify(ended.state.messages);
+    expect(said).toContain("Delete it?");
+    expect(said).toContain("Keep it online instead?");
   });
 
   it("does not run a reversal ahead of an earlier deferred write", async () => {
@@ -783,7 +797,7 @@ describe("runHarnessLoop", () => {
           { text: "Done.", toolCalls: [] },
         ]).caller,
         tools: [settings],
-        policy: () => "allow",
+        decide: () => "allow",
       }),
     );
     expect(allowed.status).toBe("completed");
@@ -951,7 +965,7 @@ describe("runHarnessLoop", () => {
       deps({
         callModel: script().caller,
         tools: [move],
-        policy: (effect, category) => (effect === "read" || effect === "write" || category === "bridge_files" ? "allow" : "ask"),
+        decide: ({ effect, category }) => (effect === "read" || effect === "write" || category === "bridge_files" ? "allow" : "ask"),
       }),
     );
     expect(allowed.status).toBe("completed");
@@ -1022,5 +1036,27 @@ describe("a tool that never returns", () => {
     );
     expect(outcome.status).toBe("completed");
     expect(toldToStop).toBe(true);
+  });
+});
+
+describe("a turn that goes on in the next request", () => {
+  const parts = (more: string): Script => [
+    { text: "The first ha", toolCalls: [], finishReason: "goes_on", goesOn: true } as ModelTurn,
+    { text: more, toolCalls: [], finishReason: "stop" } as ModelTurn,
+  ];
+
+  it("joins its words where they were cut", async () => {
+    const model = scripted(parts("lf and the rest."));
+    const outcome = await runHarnessLoop(emptyLoopState([user("Go")]), deps({ callModel: model.caller, tools: [] }));
+    expect(outcome.state.text).toBe("The first half and the rest.");
+    expect(model.count()).toBe(2);
+  });
+
+  it("lets what the person added in between", async () => {
+    let once = false;
+    const model = scripted(parts("lf."));
+    const checkpoint = () => (once ? undefined : ((once = true), { steers: [{ text: "And in Spanish" }] }));
+    await runHarnessLoop(emptyLoopState([user("Go")]), deps({ callModel: model.caller, tools: [], hooks: { checkpoint } }));
+    expect(model.seen[1]!.at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("And in Spanish") });
   });
 });

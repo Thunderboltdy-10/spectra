@@ -45,6 +45,8 @@ const eslintConfig = defineConfig([
       "spectra/no-raw-hex-in-styles": "error",
     },
   },
+  // What goes into a Word file or a slide keeps its own colours: tokens mean nothing there.
+  { files: ["src/**/__fixtures__/**"], rules: { "spectra/no-raw-hex-in-styles": "off" } },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

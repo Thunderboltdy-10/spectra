@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { ownPath } from "@/lib/own-path";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { COMMAND_HANDOFF_EVENT, handoffInPath } from "./command-handoff";
 
@@ -16,7 +17,7 @@ export function DesktopOpenListener() {
     window.__spectraDesktopOpens = true;
     const onOpen = (event: Event) => {
       const path = (event as CustomEvent<{ path?: unknown }>).detail?.path;
-      if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return;
+      if (typeof path !== "string" || !ownPath(path)) return;
       const handoff = handoffInPath(path);
       if (handoff) {
         window.dispatchEvent(new CustomEvent(COMMAND_HANDOFF_EVENT, { detail: handoff }));

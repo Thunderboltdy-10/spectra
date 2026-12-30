@@ -3,8 +3,6 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-import { SEEN_MS, SEEN_THRESHOLDS, seenEnough, UNSEEN_FALLBACK_MS, UNSEEN_LONGEST_MS } from "../components/ai-unseen";
-
 export type AiRegionDecorationTarget = {
   all: boolean;
   indices: number[];
@@ -16,42 +14,7 @@ export type AiRegionDecorationTarget = {
 type AiRegionDecorationState = {
   target: AiRegionDecorationTarget | null;
   decorations: DecorationSet;
-  /** What Spectra wrote and the user has not seen yet (MOTION.md, "Afterwards"). */
-  unseen: DecorationSet;
-  /** Both, for the view. */
-  all: DecorationSet;
 };
-
-/** Seeing a written block: "fade" starts its tint fading (every tint's, without a place), "clear" drops every faded tint. */
-type UnseenAction = { unseen: "fade"; pos?: number } | { unseen: "clear" };
-const UNSEEN_META = "spectraAiUnseen";
-/** The tint's fade before it is removed (--motion-slow and a little). */
-const FADE_MS = 700;
-
-const unseenMark = (from: number, to: number, state: "true" | "fading") =>
-  Decoration.node(from, to, { "data-ai-unseen": state }, { unseen: state });
-
-/** The regions Spectra just finished writing become unseen tints, replacing any older tint on the same block. */
-function leaveUnseen(doc: ProseMirrorNode, unseen: DecorationSet, written: DecorationSet) {
-  let next = unseen;
-  for (const region of written.find()) {
-    next = next.remove(next.find(region.from, region.to, (spec) => spec.unseen !== undefined).filter((mark) => mark.from === region.from));
-    next = next.add(doc, [unseenMark(region.from, region.to, "true")]);
-  }
-  return next;
-}
-
-function applyUnseen(doc: ProseMirrorNode, unseen: DecorationSet, action: UnseenAction) {
-  if (action.unseen === "clear") return unseen.remove(unseen.find(undefined, undefined, (spec) => spec.unseen === "fading"));
-  const marks = unseen.find(action.pos, action.pos, (spec) => spec.unseen === "true");
-  // ProseMirror empties the list it is given to remove, so it gets one of its own.
-  return unseen.remove([...marks]).add(doc, marks.map((mark) => unseenMark(mark.from, mark.to, "fading")));
-}
-
-const withAll = (doc: ProseMirrorNode, state: Omit<AiRegionDecorationState, "all">): AiRegionDecorationState => ({
-  ...state,
-  all: state.unseen === DecorationSet.empty ? state.decorations : DecorationSet.create(doc, [...state.decorations.find(), ...state.unseen.find()]),
-});
 
 export const aiRegionDecorationKey = new PluginKey<AiRegionDecorationState>(
   "spectraAiRegionDecoration",
@@ -159,104 +122,19 @@ export const AiRegionDecoration = Extension.create({
           init: () => ({
             target: null,
             decorations: DecorationSet.empty,
-            unseen: DecorationSet.empty,
-            all: DecorationSet.empty,
           }),
           apply(transaction, previous) {
             const meta = transaction.getMeta(aiRegionDecorationKey) as
               AiRegionDecorationTarget | null | undefined;
-            const action = transaction.getMeta(UNSEEN_META) as UnseenAction | undefined;
-            if (meta === undefined && !action && !transaction.docChanged) return previous;
-            const doc = transaction.doc;
-            let unseen = previous.unseen.map(transaction.mapping, doc);
-            // A new target, or none: what Spectra was writing is written, and waits to be seen.
-            if (meta !== undefined) unseen = leaveUnseen(doc, unseen, previous.decorations.map(transaction.mapping, doc));
-            if (action) unseen = applyUnseen(doc, unseen, action);
+            if (meta === undefined && !transaction.docChanged) return previous;
             const target = meta === undefined ? previous.target : meta;
-            if (!target) return withAll(doc, { target: null, decorations: DecorationSet.empty, unseen });
-            if (meta !== undefined || transaction.docChanged) {
-              return withAll(doc, { target, decorations: decorationsFor(doc, target), unseen });
-            }
-            return action ? withAll(doc, { ...previous, unseen }) : previous;
+            return { target, decorations: target ? decorationsFor(transaction.doc, target) : DecorationSet.empty };
           },
         },
         props: {
           decorations(state) {
-            return aiRegionDecorationKey.getState(state)?.all;
+            return aiRegionDecorationKey.getState(state)?.decorations;
           },
-        },
-        view(editorView) {
-          // Seeing a tinted block for a moment lets its tint fade.
-          const timers = new Map<Element, ReturnType<typeof setTimeout>>();
-          const run = (action: UnseenAction) => {
-            if (!editorView.isDestroyed) editorView.dispatch(editorView.state.tr.setMeta(UNSEEN_META, action).setMeta("addToHistory", false));
-          };
-          const seen = (element: Element) => {
-            timers.delete(element);
-            observer?.unobserve(element);
-            if (!element.isConnected) return;
-            let pos: number;
-            try {
-              pos = editorView.posAtDOM(element, 0);
-            } catch {
-              return;
-            }
-            run({ unseen: "fade", pos });
-            setTimeout(() => run({ unseen: "clear" }), FADE_MS);
-          };
-          const wait = (element: Element, ms: number) => {
-            clearTimeout(timers.get(element));
-            timers.set(element, setTimeout(() => seen(element), ms));
-          };
-          const observer =
-            typeof IntersectionObserver === "undefined"
-              ? null
-              : new IntersectionObserver(
-                  (entries) => {
-                    for (const entry of entries) {
-                      if (seenEnough(entry) && document.visibilityState === "visible") {
-                        if (!timers.has(entry.target)) wait(entry.target, SEEN_MS);
-                      } else {
-                        clearTimeout(timers.get(entry.target));
-                        timers.delete(entry.target);
-                      }
-                    }
-                  },
-                  { threshold: SEEN_THRESHOLDS },
-                );
-          const watched = new Set<Element>();
-          // A block that is never scrolled to, or cannot be found again, lets go too.
-          let longest: ReturnType<typeof setTimeout> | undefined;
-          const letGo = () => {
-            longest = undefined;
-            run({ unseen: "fade" });
-            setTimeout(() => run({ unseen: "clear" }), FADE_MS);
-          };
-          const sync = () => {
-            for (const element of watched) {
-              if (element.isConnected && element.getAttribute("data-ai-unseen") === "true") continue;
-              watched.delete(element);
-              observer?.unobserve(element);
-            }
-            for (const element of editorView.dom.querySelectorAll("[data-ai-unseen='true']")) {
-              if (watched.has(element)) continue;
-              watched.add(element);
-              clearTimeout(longest);
-              longest = setTimeout(letGo, UNSEEN_LONGEST_MS);
-              if (observer) observer.observe(element);
-              else wait(element, UNSEEN_FALLBACK_MS);
-            }
-          };
-          sync();
-          return {
-            update: sync,
-            destroy() {
-              observer?.disconnect();
-              clearTimeout(longest);
-              for (const timer of timers.values()) clearTimeout(timer);
-              timers.clear();
-            },
-          };
         },
       }),
     ];

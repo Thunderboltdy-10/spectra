@@ -4,27 +4,32 @@ import { modelMemoryReflector, worthReflecting, type ReflectionRequest } from "@
 import type { MemoryChangeResult } from "../../../../../../shared/memory-files";
 import { traceEvent, withRunTrace } from "@/features/spectra/ai/harness/run-trace";
 import { createRunItem } from "@/features/spectra/actions/protocol";
-import { WORK_NOTES_INSTRUCTIONS, notesMessage, summaryWithFiles, threadFold, threadFoldTranscript } from "@/features/spectra/ai/harness/compaction";
+import { FITS_ANY_WINDOW, MAIN_CHAT, WORK_NOTES_INSTRUCTIONS, estimateTokens, notesMessage, summaryWithFiles, threadFold, threadFoldTranscript, threadRoom } from "@/features/spectra/ai/harness/compaction";
 import { modelSummariser, runHarness, type HarnessEvent, type RunCheckpoint } from "@/features/spectra/ai/harness/run";
-import {
-  RUNTIME_NAMES,
-  RuntimeOrderExhaustedError,
-  subscriptionProviderFrom,
-  type UnreachableRuntime,
-} from "@/features/spectra/ai/harness/subscription-runtime";
-import { answeredLabel, type LoopState } from "@/features/spectra/ai/harness/loop";
-import { RunStalledError } from "@/features/spectra/ai/harness/types";
-import { alwaysAllowLabel, withThreadAllows } from "@/features/spectra/ai/harness/permissions";
+import { subscriptionProviderFrom } from "@/features/spectra/ai/harness/subscription-runtime";
+import { whenAgain } from "../../../../../../shared/model-switch";
+import { orderOf, RuntimeOrderExhaustedError, type UnreachableRuntime } from "@/features/spectra/ai/harness/who-answers";
+import { aiOf, firstOf, roomOf, type ChosenRuntime, type Standing } from "@/features/spectra/ai/harness/answering";
+import { beginsAfresh } from "@/features/spectra/ai/harness/session-runtime";
+import { answeredLabel, type AnsweredBy, type LoopState } from "@/features/spectra/ai/harness/loop";
+import { NotLetInError, ProjectAwayError, RunStalledError } from "@/features/spectra/ai/harness/types";
+import { forThread, threadAllowLabel, withThreadAllows } from "@/features/spectra/ai/harness/permissions";
+import { isPermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
 import { citedSources, mergeSources, withoutCitations } from "@/features/spectra/ai/harness/sources";
-import { partsOf } from "../../../../../../shared/questions";
+import { partsOf, pickedKey } from "../../../../../../shared/questions";
+import { forCode, modeFor, type Permissions } from "../../../../../../shared/permissions";
+import type { HarnessRunInput } from "@/features/spectra/ai/harness/run";
+import { CODE_AVAILABLE } from "@/features/spectra/code/projects/available";
+import type { EnvironmentProject } from "@/features/spectra/ai/harness/prompt";
 import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } from "@/features/spectra/ai/harness/types";
 import { SPECTRA_RUN_HEARTBEAT_INTERVAL_MS, SPECTRA_RUN_QUIET_HEARTBEAT_MS } from "@/features/spectra/ai/run-lease";
 import { runLog, withSpectraRunLog } from "@/features/spectra/ai/run-log";
 import { mainRunModel, runUsageSnapshot, withRunUsageLedger } from "@/features/spectra/ai/run-usage";
 import { countedSideWork, mayUseAi } from "@/features/spectra/ai/side-usage";
-import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { plainEmphasis } from "@/features/spectra/ai/inline-emphasis";
 import type { PreparedAttachment, ResultAction, RunPointers, Surface } from "./contract";
+import { isMaker, MAKER_NAME, onPlan, usualOf, writeChoice, type Maker } from "../../../../../../shared/models";
+import { changedFiles, undoOf } from "./folder-undo";
 import { AGENT_UNAVAILABLE, AgentUnavailableError, loadAgent, readAgentCandidates, readAgentInstructions, readThreadSummary, routeRequest, type LoadedAgent, type ThreadSummary } from "./agents";
 import type { MarkerClass } from "../../../../../../shared/agents/builtin";
 import { loadRunAttachments, prepareStoredAttachments, type StoredAttachment } from "./attachments";
@@ -40,15 +45,19 @@ import {
   type RunOrigin,
   readThreadHistory,
   handoffImages,
+  forAnswerer,
+  saidSince,
   validTimeZone,
-  type RunPreferences,
   type ThreadHistory,
   readMemoryHead,
   readPlaces,
 } from "./environment";
-import { readWorkChat, reportBack, type WorkChat } from "./helpers";
+import { forgetDeletedThreads } from "./agent-forgets";
+import { helperAsks, readWorkChat, reportBack, type WorkChat } from "./helpers";
+import { talkPort } from "./talk";
 import { workRecord } from "./works";
 import { mutate, query } from "./io";
+import { ranKey, ranNotes } from "@/features/spectra/device-jobs/ran-notes";
 import {
   coalesceTextDeltas,
   latestCard,
@@ -102,7 +111,7 @@ export async function tellMemory(actorClerkId: string, said: string): Promise<{ 
   const [preferences, head] = await Promise.all([readRunPreferences(actorClerkId), readMemoryHead(actorClerkId)]);
   if (!head.enabled) return { ok: false, saved: 0, message: "Memory is turned off in Settings." };
   const runtime = await runtimeFor(actorClerkId, preferences.runtime);
-  const changes = subscriptionProviderFrom(runtime.provider) || (await mayUseAi())
+  const changes = aiOf(firstOf(runtime)).theirPlan || (await mayUseAi())
     ? await countedSideWork(() => modelMemoryReflector({ prompt: said, reply: "", told: true, runtime, head }, AbortSignal.timeout(90_000))).catch(() => [])
     : [];
   // The model kept nothing, or the month's AI is used: their words still go in, as they wrote them.
@@ -287,6 +296,8 @@ function dedupeTouches(touches: ArtifactTouch[]) {
  * Every agent but the current one is listed, Spectra's own always among them.
  */
 async function readAgents(params: AttemptParams, thread: Promise<ThreadSummary | null>, saved: Promise<SavedHarnessState | null>) {
+  // A schedule is asked for in its own words, once: it isn't handed to anybody.
+  if (params.origin === "schedule") return { agent: null, agents: [] };
   const routing = { actorClerkId: params.actorClerkId, runId: params.runId, executionId: params.executionId };
   const classes = readPlaces(params.actorClerkId).then(({ places }) =>
     places.filter((place) => place.isClass).map((place): MarkerClass => ({ id: place.id, title: place.title, ...(place.syllabus ? { syllabus: place.syllabus } : {}) })),
@@ -324,21 +335,27 @@ const FOLD_TIMEOUT_MS = 90_000;
 
 /**
  * Fold the oldest of a long thread's messages into its running notes, so the
- * next run, however much later, still knows the whole conversation.
+ * next run, however much later and whichever AI answers it, still knows the
+ * whole conversation.
  */
-async function foldThreadHistory(params: AttemptParams, history: ThreadHistory, runtime: RunPreferences["runtime"] & { accountId?: string }, workChat: boolean) {
-  const fold = params.threadId ? threadFold(history.unfolded, workChat) : null;
-  if (!fold) return;
+async function foldThreadHistory(params: AttemptParams, history: ThreadHistory, runtime: ChosenRuntime, mainChat: boolean) {
+  if (!params.threadId) return;
+  const room = mainChat ? MAIN_CHAT : estimateTokens(history.unfolded) > FITS_ANY_WINDOW ? threadRoom(await roomOf(firstOf(runtime))) : null;
+  const fold = room && threadFold(history.unfolded, room);
+  if (!fold) {
+    if (history.long) await mutate("threadHistory:writeDown", { actorClerkId: params.actorClerkId, threadId: params.threadId });
+    return;
+  }
   const notes = (
     await modelSummariser({
       runtime,
       transcript: threadFoldTranscript(history.notes, fold.older),
-      ...(workChat ? { instructions: WORK_NOTES_INSTRUCTIONS } : {}),
+      ...(mainChat ? { instructions: WORK_NOTES_INSTRUCTIONS } : {}),
       signal: AbortSignal.timeout(FOLD_TIMEOUT_MS),
     })
   ).trim();
   if (!notes) return;
-  await mutate("spectraThreads:recordThreadNotes", {
+  await mutate("threadHistory:fold", {
     actorClerkId: params.actorClerkId,
     threadId: params.threadId,
     runId: params.runId,
@@ -382,14 +399,26 @@ type SavedHarnessState = {
   answer: InputAnswer | null;
 };
 
-/** What the saved reply says about the run itself: how long it worked, which runtime answered, and who finished it if the run moved. */
-function runAccount(result: { state: LoopState; finishedWith: keyof typeof RUNTIME_NAMES; moved: boolean }) {
-  return {
-    workedMs: result.state.elapsedMs,
-    answeredWith: result.finishedWith,
-    ...(result.moved ? { finishedWith: RUNTIME_NAMES[result.finishedWith] } : {}),
-  };
+/** What the saved reply says about the run itself: how long it worked, who answered, and where that changed. */
+function runAccount({ state, answered: { by, instead, moves } }: { state: LoopState; answered: AnsweredBy }) {
+  return { workedMs: state.elapsedMs, answeredWith: by.maker, answeredBy: by, ...(instead ? { insteadOf: instead } : {}), ...(moves.length ? { moves } : {}) };
 }
+
+/** Of one that is used up and doesn't say until when, this long nothing is asked. */
+const LIMIT_UNKNOWN_MS = 20 * 60_000;
+
+/** What a run hears of a plan's limit is there for the next one, so none starts on a model that is used up. */
+const noteStanding =
+  (actorClerkId: string, runtime: ChosenRuntime) =>
+  ({ who, spent }: Standing) => {
+    if (!onPlan(who.maker)) return;
+    if (!spent && !runtime.uncertain) return;
+    void mutate("aiModels:note", {
+      actorClerkId,
+      maker: who.maker,
+      ...(spent ? { spent: { ...(spent.whole || !who.family ? {} : { family: who.family }), until: spent.until ?? Date.now() + LIMIT_UNKNOWN_MS } } : who.family ? { answered: who.family } : {}),
+    }).catch(() => null);
+  };
 
 /**
  * Everything the first model turn needs, read in parallel. These are reads
@@ -413,28 +442,92 @@ async function loadSavedState(params: AttemptParams) {
 
 /** The work the conversation belongs to, as its chat or its helper is told it. */
 function workChatEnvironment(chat: WorkChat) {
-  const about = { workId: String(chat.work.workUnitId), title: chat.work.title, record: workRecord(chat.work) };
-  if (chat.role === "helper") return { ...about, role: "helper" as const, name: chat.helper.name, edits: chat.helper.edits };
-  if (chat.role === "earlier") return { ...about, role: "earlier" as const };
+  const about = chat.work ? { workId: String(chat.work.workUnitId), title: chat.work.title, record: workRecord(chat.work), ...(chat.work.code ? { project: true } : {}) } : undefined;
+  if (chat.role === "helper") return { role: "helper" as const, name: chat.helper.name, edits: chat.helper.edits, ...(about ? { work: about } : {}) };
   // Back since the last thing said here: the chat has not told it yet.
   const heard = chat.lastMessageAt ?? 0;
+  const helpers = chat.helpers.map((helper) => ({ ...helper, fresh: (helper.reportedAt ?? 0) > heard }));
+  if (chat.role === "chat") return { role: "chat" as const, helpers };
+  if (chat.role === "earlier") return { role: "earlier" as const, work: about! };
   // Until the record holds something, what was said before it was a work's chat is only in the conversation.
   const { next, decisions, openQuestions } = chat.work;
   const unwritten = chat.older === true && !next && !decisions.length && !openQuestions.length;
-  return { ...about, role: "main" as const, ...(unwritten ? { unwritten } : {}), earlier: chat.earlier, helpers: chat.helpers.map((helper) => ({ ...helper, fresh: (helper.reportedAt ?? 0) > heard })) };
+  return { role: "main" as const, work: about!, ...(unwritten ? { unwritten } : {}), earlier: chat.earlier, helpers };
+}
+
+/** What the run needs to go on with the thread's own conversation on the person's computer, and what of it is written down. */
+function computerPorts(params: AttemptParams, thread: ThreadSummary | null, workChat: WorkChat | null, history: ThreadHistory, permissions: Permissions): HarnessRunInput["computer"] {
+  const { threadId, actorClerkId, runId } = params;
+  if (!threadId || !thread || thread.passport || params.origin === "schedule") return undefined;
+  const code = CODE_AVAILABLE ? workChat?.work?.code : undefined;
+  const copyId = (workChat?.role === "helper" ? workChat.helper.copyId : undefined) ?? code?.copyId;
+  // Another project opened in the thread since stands before the one the thread is about.
+  const own = code?.place ? { projectId: code.place.projectId, ...(code.place.computerId ? { computerId: code.place.computerId } : {}), name: workChat!.work!.title, ...(copyId ? { copyId } : {}) } : undefined;
+  const at = CODE_AVAILABLE ? (thread.agentProject ?? own) : undefined;
+  const lastSaidAt = history.unfolded.at(-1)?.createdAt ?? Date.now();
+  const kept = thread.agentSessions.filter((session) => !(params.mode === "start" && thread.workRole === "main" && beginsAfresh(session, lastSaidAt)));
+  const quietly = (name: string, args: Record<string, unknown>) => void mutate(name, { actorClerkId, ...args }).catch(() => null);
+  return {
+    threadId,
+    kept: kept.map((record) => ({ record, since: saidSince(history, record) })),
+    ...(at ? { project: { place: { projectId: at.projectId, ...(at.copyId ? { copyId: at.copyId } : {}) }, name: at.name, ...(at.computerId ? { computerId: at.computerId } : {}) } } : {}),
+    mode: modeFor(permissions, code?.mode ?? thread.agentMode),
+    permissions: forCode(permissions),
+    onWindows: (maker, windows) => quietly("aiModels:note", { maker, windows }),
+    onRecord: (session) => quietly("agentSessions:record", { threadId, runId, session }),
+    onProject: ({ place, name, computerId }) => {
+      if (place.projectId === own?.projectId && !thread.agentProject) return;
+      quietly("agentSessions:setAgentProject", { threadId, project: { projectId: place.projectId, computerId, name, ...(place.copyId ? { copyId: place.copyId } : {}) } });
+    },
+    onMode: (mode) => (code ? quietly("codeProjects:set", { artifactId: code.artifactId, mode }) : quietly("agentSessions:setAgentMode", { threadId, mode })),
+  };
+}
+
+/** The code project of the conversation, as the model is told it. */
+async function projectEnvironment(actorClerkId: string, computer: NonNullable<HarnessRunInput["computer"]>, workChat: WorkChat | null, ownTools: boolean): Promise<{ project?: EnvironmentProject }> {
+  const code = CODE_AVAILABLE ? workChat?.work?.code : undefined;
+  const at = computer.project;
+  if (!at && !code) return {};
+  const own = !at || at.place.projectId === code?.place?.projectId ? code : undefined;
+  const named = await query<unknown & object, { everywhere: boolean; here: boolean }>("github:attribution", { actorClerkId, ...(own ? { artifactId: own.artifactId } : {}) }).catch(() => null);
+  return {
+    project: {
+      name: at?.name ?? workChat!.work!.title,
+      ...(own ? { artifactId: String(own.artifactId) } : {}),
+      open: Boolean(at) && ownTools,
+      ...(at?.place.copyId ? { copy: true } : {}),
+      ...(own?.repository ? { repository: own.repository } : {}),
+      ...(own?.start ? { start: own.start } : {}),
+      coauthor: named ? named.everywhere && named.here : true,
+      mode: computer.mode ?? "ask",
+    },
+  };
+}
+
+/** The thread's past, as the one that answers first is told it. */
+async function toldTo({ actorClerkId, threadId }: AttemptParams, history: ThreadHistory, runtime: ChosenRuntime) {
+  if (!history.unfolded.length) return history;
+  const maker = firstOf(runtime);
+  return forAnswerer(history, { actorClerkId, threadId, maker, room: await roomOf(maker) });
 }
 
 async function readBeforeFirstTurn(params: AttemptParams) {
   const { actorClerkId, runId } = params;
   const thread = readThreadSummary(actorClerkId, params.threadId);
   const saved = loadSavedState(params);
-  const [loaded, agents, preferences, environment, history, threadSummary, workChat] = await Promise.all([
+  // The conversation's own runtime wins over the account default.
+  const chosen = Promise.all([readRunPreferences(actorClerkId), thread]).then(([preferences, summary]) =>
+    preferencesForThread(preferencesForOrigin(preferences, params.origin), summary?.models.main, params.origin, summary?.simple),
+  );
+  // A continued run has its own transcript. Should that be gone, the thread's own words stand in for it.
+  const said =
+    params.mode === "start"
+      ? Promise.all([readThreadHistory(actorClerkId, params.threadId, runId), chosen]).then(([history, { runtime }]) => toldTo(params, history, runtime))
+      : Promise.resolve(EMPTY_HISTORY);
+  const [loaded, agents, preferences, environment, history, threadSummary, workChat, schedule, talk] = await Promise.all([
     saved,
     readAgents(params, thread, saved),
-    // The conversation's own runtime wins over the account default.
-    Promise.all([readRunPreferences(actorClerkId), thread]).then(([preferences, summary]) =>
-      preferencesForThread(preferencesForOrigin(preferences, params.origin), summary?.runtime, params.origin),
-    ),
+    chosen,
     buildEnvironment({
       actorClerkId,
       currentView: params.currentView,
@@ -447,23 +540,35 @@ async function readBeforeFirstTurn(params: AttemptParams) {
       workspaceId: params.workspaceId,
       attachments: params.attachments,
     }),
-    // A continued run has its own transcript. Should that be gone, the thread's own words stand in for it.
-    params.mode === "start" ? readThreadHistory(actorClerkId, params.threadId, runId) : Promise.resolve(EMPTY_HISTORY),
+    said,
     thread,
-    thread.then((summary) => (summary?.workRole ? readWorkChat(actorClerkId, params.threadId) : null)),
+    thread.then((summary) => (summary?.workRole || summary?.hasHelpers ? readWorkChat(actorClerkId, params.threadId) : null)),
+    params.origin === "schedule"
+      ? query<unknown & object, { mail: boolean; made: string[] } | null>("schedules:forRun", { actorClerkId, threadId: params.threadId ?? "" }).then((found) => found ?? { mail: false, made: [] })
+      : undefined,
+    // A schedule's run is a conversation of one message, and one with Codex or Claude is kept on the person's computer.
+    params.origin === "schedule" ? undefined : chosen.then(async ({ runtime }) => {
+      const at = orderOf(runtime).findIndex((who) => who.maker === "spectra" && !who.simple);
+      // One that may only take over has a talk of its own to go on with when it has spoken here before.
+      if (at < 0 || (at > 0 && !(await said).unfolded.some((message) => message.by === "spectra"))) return undefined;
+      return talkPort(params, said);
+    }),
   ]);
-  return { loaded, agents, preferences, environment, history, threadSummary, workChat };
+  return { loaded, agents, preferences, environment, history, threadSummary, workChat, schedule, talk };
 }
 
 /**
  * A runtime taking a conversation over sees its earlier pictures again, the
- * newest that fit (07, "The handoff packet"). Every runtime has the rest by
+ * newest that fit (07, "Switching runtime"). Every runtime has the rest by
  * name and id in the history, and read_attachment opens them.
  */
-async function handoffPictures(params: AttemptParams, history: ThreadHistory, provider: unknown) {
-  if (params.mode !== "start" || !params.threadId || !history.lastRuntime || history.lastRuntime === provider || !history.images?.length) return [];
+async function handoffPictures(params: AttemptParams, history: ThreadHistory, maker: Maker, computer: HarnessRunInput["computer"]) {
+  if (params.mode !== "start" || !params.threadId || !history.lastRuntime || history.lastRuntime === maker || !history.images?.length) return [];
+  // One that was here before has seen those of its time.
+  const own = computer?.kept?.find((each) => each.record.provider === maker && each.since !== null)?.record;
+  const heardAt = own ? (history.unfolded.findLast((message) => message.runId === own.throughMessageId)?.createdAt ?? 0) : 0;
   const found = await Promise.all(
-    handoffImages(history.images).map((image) =>
+    handoffImages(history.images.filter((image) => (image.at ?? Infinity) > heardAt)).map((image) =>
       query<unknown & object, { file: StoredAttachment | null }>("spectraRuns:threadAttachment", {
         actorClerkId: params.actorClerkId,
         runId: params.runId,
@@ -480,9 +585,16 @@ async function handoffPictures(params: AttemptParams, history: ThreadHistory, pr
   return parts.length ? [{ type: "text" as const, text: "Pictures from earlier in this conversation, newest first:" }, ...parts] : [];
 }
 
+/** Who wrote the chat's last reply. Of older ones only the maker is known: that tells a change of maker, and no other. */
+function lastOf(history: ThreadHistory, runtime: ChosenRuntime): Pick<ChosenRuntime, "before"> {
+  if (history.lastAnswered) return { before: history.lastAnswered };
+  const maker = history.lastRuntime;
+  return isMaker(maker) && maker !== firstOf(runtime) ? { before: { who: { maker, name: MAKER_NAME[maker] } } } : {};
+}
+
 /** Bind the attempt's owner once for its main and auxiliary CLI calls. */
-async function runtimeFor(actorClerkId: string, runtime: RunPreferences["runtime"]) {
-  if (!subscriptionProviderFrom(runtime.provider)) return runtime;
+async function runtimeFor(actorClerkId: string, runtime: ChosenRuntime) {
+  if (!orderOf(runtime).some((who) => onPlan(who.maker))) return runtime;
   const me = await query<unknown & object, { accountId?: unknown } | null>("identity:me", { actorClerkId }).catch(() => null);
   return me?.accountId ? { ...runtime, accountId: String(me.accountId) } : runtime;
 }
@@ -494,7 +606,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
   // A lost claim ends the attempt before anything is written; the reads'
   // own failures surface below, inside the run's error handling.
   reads.catch(() => undefined);
-  await mutate("spectraRuns:claimExecution", { actorClerkId, runId, executionId, workerId: params.workerId });
+  const claimed = await mutate<unknown & object, { goAhead?: string } | null>("spectraRuns:claimExecution", { actorClerkId, runId, executionId, workerId: params.workerId });
+  /** What the person's computer knows their words by, while everything said into the run came with one (convex/letIn.ts). */
+  let goAhead = claimed?.goAhead;
   traceEvent("attempt.claimed", {});
 
   // Live and durable events.
@@ -507,16 +621,25 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
   let wroteText = false;
   // Title writes finish before the worker ends, never before the reply.
   const titleWrites: Array<Promise<unknown>> = [];
+  const ran = ranNotes(runId, params.threadId);
   let steerWaiting = false;
+  /** They chose another model for the answer being written: this worker stops where it is, and the next goes on with it. */
+  const changeNow = new AbortController();
   let lostRun: (() => void) | null = null;
-  /** This run is a helper's job: how it ends is told to the work's chat, and nothing of it waits on the person. */
+  /** This run is a helper's job: how it ends, and what it lacks, is told to the chat that gave it. */
   let helping = false;
+  /** A schedule's run was started by the clock: nothing of it waits on the person, and how it ends is kept with the schedule. */
+  const scheduled = params.origin === "schedule";
   const tellChat = (said: string, failed = false) =>
     helping
-      ? reportBack({ actorClerkId, runId, executionId, timeZone: validTimeZone(params.timeZone) ?? "UTC" }, said, failed).catch((error) =>
+      ? reportBack({ actorClerkId, runId, executionId }, said, failed).catch((error) =>
           runLog().warn("spectra.harness.helper_report", { error: error instanceof Error ? error.message : String(error) }),
         )
-      : Promise.resolve();
+      : scheduled
+        ? mutate("schedules:report", { actorClerkId, threadId: params.threadId }).catch((error) =>
+            runLog().warn("spectra.harness.schedule_report", { error: error instanceof Error ? error.message : String(error) }),
+          )
+        : Promise.resolve();
   const storedReasoning = new Map<string, number>();
   let storedReasoningTotal = 0;
   const persist = () => {
@@ -529,10 +652,11 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     if (!events.length) return eventWrite;
     eventWrite = eventWrite
       .then(() =>
-        mutate<unknown & object, { stopped?: boolean; steerWaiting?: boolean }>("spectraRuns:appendEvents", { actorClerkId, runId, executionId, events }),
+        mutate<unknown & object, { stopped?: boolean; steerWaiting?: boolean; changeNow?: boolean }>("spectraRuns:appendEvents", { actorClerkId, runId, executionId, events }),
       )
       .then((result) => {
         if (result?.steerWaiting) steerWaiting = true;
+        if (result?.changeNow) changeNow.abort();
         if (result?.stopped) lostRun?.();
         return result;
       })
@@ -610,7 +734,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     if (!awaitedOperationId && Date.now() - lastHeartbeat < SPECTRA_RUN_QUIET_HEARTBEAT_MS) return;
     lastHeartbeat = Date.now();
     const usage = runUsageSnapshot();
-    void mutate<unknown & object, { alive: boolean; observation?: unknown }>("spectraRuns:heartbeat", {
+    void mutate<unknown & object, { alive: boolean; steerWaiting?: boolean; changeNow?: boolean; observation?: unknown }>("spectraRuns:heartbeat", {
       actorClerkId,
       runId,
       executionId,
@@ -623,6 +747,8 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           lease.abort();
           cancelUiObservation(runId, executionId);
         }
+        if (result.steerWaiting) steerWaiting = true;
+        if (result.changeNow) changeNow.abort();
         if (awaitedOperationId && result.observation)
           notifyUiObservation({ runId, executionId, operationId: awaitedOperationId }, result.observation as never);
       })
@@ -645,7 +771,11 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     mutate("spectraArtifacts:settleStagedForRun", { actorClerkId, runId, executionId, outcome }).catch(() => null);
 
   try {
-    const { loaded, agents, preferences, environment, history: startHistory, threadSummary, workChat } = await reads;
+    const { loaded, agents, preferences, environment, history: startHistory, threadSummary, workChat, schedule, talk } = await reads;
+    // Convex holds each step to the same (runPermissions in spectraHarness.ts).
+    // What the person allowed in the chat a helper works for holds for the helper too.
+    const allowedThere = workChat?.role === "helper" ? (workChat.helper.chat?.allowed.filter(isPermissionCategory) ?? []) : [];
+    const permissions = withThreadAllows(forThread(preferences.permissions, threadSummary), allowedThere);
     helping = workChat?.role === "helper";
     let history = startHistory;
     const sameAttempt = loaded?.executionId === executionId;
@@ -659,10 +789,12 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       scopeNodeId: params.scopeNodeId,
       prompt: params.prompt,
       timeZone,
-      permissions: withThreadAllows(preferences.permissions, threadSummary?.allowedPermissionCategories),
+      permissions,
       toolOperations: sameAttempt ? loaded?.toolOperations : {},
       openItemIds: openItemIds(params),
       workChat,
+      ...(schedule ? { schedule } : {}),
+      goAhead: () => goAhead,
       onUiEvent: (event) => publish({ type: "ui_event", runId, key: event.key, ...(event.payload ? { payload: event.payload } : {}) }),
     });
 
@@ -679,10 +811,12 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       if (loaded?.pending?.kind === "question" && loaded.answer?.kind === "question" && saved.pending)
         resume = { state: { ...saved, ...FRESH_COUNTS }, answer: loaded.answer };
       else restore = retriedState(saved);
+      // The page began again with an empty reply; what was written stands.
+      if (saved.text) publish({ type: "text_replace", runId, content: saved.text });
     }
     let prompt = params.prompt;
     if (!resume && !restore && params.mode !== "start") {
-      history = await readThreadHistory(actorClerkId, params.threadId, runId);
+      history = await toldTo(params, await readThreadHistory(actorClerkId, params.threadId, runId), preferences.runtime);
       // The transcript is gone: the request, its question and the answer carry on in its place.
       if (loaded?.pending?.kind === "question" && loaded.answer?.kind === "question")
         prompt = `${params.prompt}\n\n(You already asked me: "${loaded.pending.question}" My answer: "${answeredLabel(loaded.pending, loaded.answer)}". Carry on with the request above.)`;
@@ -702,10 +836,11 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     let lastSaved = 0;
     const takeSteers = async () => {
       steerWaiting = false;
-      const result = await mutate<unknown & object, { steers: Array<{ text: string; attachmentIds?: string[] }>; active: boolean }>(
+      const result = await mutate<unknown & object, { steers: Array<{ text: string; attachmentIds?: string[] }>; active: boolean; goAhead?: string }>(
         "spectraHarness:takeSteers",
         { actorClerkId, runId, executionId },
       );
+      goAhead = result.goAhead;
       if (!result.active) lease.abort();
       return { steers: await Promise.all(result.steers.map((steer) => withFiles(steer))) };
     };
@@ -722,7 +857,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       lastSaved = Date.now();
       steerWaiting = false;
       const save = () =>
-        mutate<unknown & object, { steers: Array<{ text: string; attachmentIds?: string[] }>; active: boolean }>("spectraHarness:saveCheckpoint", {
+        mutate<unknown & object, { steers: Array<{ text: string; attachmentIds?: string[] }>; active: boolean; goAhead?: string }>("spectraHarness:saveCheckpoint", {
           actorClerkId,
           runId,
           executionId,
@@ -738,6 +873,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       });
       progressSaved = true;
       firstCheckpoint = false;
+      goAhead = result.goAhead;
       if (!result.active) lease.abort();
       return { steers: await Promise.all(result.steers.map((steer) => withFiles(steer))) };
     };
@@ -754,7 +890,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           publish({ type: "step", runId, id: event.id, label: event.label, status: "running", ...(event.work ? { work: event.work } : {}), ...(event.hand ? { hand: event.hand } : {}), ...(event.detail ? { detail: event.detail } : {}) });
           return;
         case "step_end":
-          publish({ type: "step", runId, id: event.id, label: event.label, status: event.ok ? "done" : "error", durationMs: event.durationMs, ...(event.detail ? { detail: event.detail } : {}), ...(event.change ? { added: event.change.added, removed: event.change.removed } : {}) });
+          publish({ type: "step", runId, id: event.id, label: event.label, status: event.ok ? "done" : "error", durationMs: event.durationMs, ...(event.detail ? { detail: event.detail } : {}), ...(event.change ? { added: event.change.added, removed: event.change.removed } : {}), ...(event.ran ? { ran: ranKey(runId, event.id) } : {}) });
+          if (event.ran && !event.noted) ran.add(event.id, event.ran);
+          if (event.output) publish({ type: "step_output", runId, id: event.id, output: event.output });
           return;
         case "reasoning":
           publish({ type: "reasoning_delta", runId, id: event.id, content: event.delta, ...(event.done ? { done: true } : {}) });
@@ -769,7 +907,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           publish({ type: "sources", runId, sources: event.sources });
           return;
         case "widget":
-          publish({ type: "widget", runId, id: event.id, title: event.widget.title, html: event.widget.html });
+          publish({ type: "widget", runId, id: event.id, title: event.widget.title, html: event.widget.html, ...(event.widget.file ? { file: event.widget.file } : {}) });
           return;
         case "agent":
           publish({
@@ -780,6 +918,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
             ...(event.start ? { start: true } : {}),
             ...(event.handoff ? { callId: event.handoff.callId, ...(event.handoff.reason ? { reason: event.handoff.reason } : {}) } : {}),
           });
+          return;
+        case "answering":
+          publish({ type: "answering", runId, by: event.by, ...(event.move ? { move: event.move } : {}) });
           return;
         case "visual_draft":
           publish({ ...event, type: "visual_draft", runId });
@@ -812,29 +953,42 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       }
     };
 
-    const runtime = {
+    // Asked to go on with Codex or Claude for work on their computer: from this step on the conversation is with that one.
+    const goOnWith = loaded?.pending?.toolName === "open_code" && resume?.answer?.kind === "question" ? subscriptionProviderFrom(pickedKey(resume.answer)) : null;
+    if (goOnWith) {
+      const choice = usualOf(goOnWith, preferences.models);
+      preferences.runtime = preferencesForThread(preferences, choice, params.origin).runtime;
+      if (params.threadId) await mutate("spectraThreads:setModels", { actorClerkId, threadId: params.threadId, main: writeChoice(choice) }).catch(() => null);
+    }
+    const computer = computerPorts(params, threadSummary, workChat, history, permissions);
+    let inProject = Boolean(computer?.project);
+    if (computer) {
+      computer.goAhead = () => goAhead;
+      const { onProject } = computer;
+      computer.onProject = (project) => {
+        inProject = true;
+        onProject?.(project);
+      };
+    }
+    /** The thread, when this run left files of a project other than it found them: its Undo takes those back too. */
+    const folderLeftChanged = async () => (inProject && params.threadId && (await changedFiles(actorClerkId, params.threadId, runId)) ? params.threadId : undefined);
+    const runtime: ChosenRuntime = {
       ...(await runtimeFor(actorClerkId, preferences.runtime)),
       ...(params.mode === "start" && params.unreachable?.length ? { unreachable: params.unreachable } : {}),
+      ...lastOf(history, preferences.runtime),
+      // Pressed again with everybody used up as far as is known: they are asked all the same.
+      ...(params.mode === "retry" && !preferences.runtime.order?.length ? { order: preferences.runtime.skipped?.map(({ who }) => who), skipped: undefined, uncertain: true } : {}),
     };
     // A conversation's first run keeps the account default for it, so a later
     // change of default leaves this conversation where it is.
-    const chosen = preferences.runtime.provider;
-    if (params.mode === "start" && params.threadId && !threadSummary?.runtime && params.origin !== "schedule" && (chosen === "spectra" || chosen === "codex" || chosen === "claude"))
-      titleWrites.push(
-        mutate("spectraThreads:setRuntime", {
-          actorClerkId,
-          threadId: params.threadId,
-          provider: chosen,
-          ...(preferences.runtime.model ? { model: preferences.runtime.model } : {}),
-          onlyIfUnset: true,
-        }).catch(() => null),
-      );
+    if (params.mode === "start" && params.threadId && !threadSummary?.models.main && params.origin !== "schedule")
+      titleWrites.push(mutate("spectraThreads:setModels", { actorClerkId, threadId: params.threadId, main: writeChoice(preferences.models.main), onlyIfUnset: true }).catch(() => null));
     const result = await runHarness({
       runId,
       backend,
       signal,
       prompt,
-      attachments: [...attachmentParts(params.attachments), ...(await handoffPictures(params, history, preferences.runtime.provider))],
+      attachments: [...attachmentParts(params.attachments), ...(await handoffPictures(params, history, firstOf(runtime), computer))],
       history: history.messages,
       ...(history.carriedReads?.length ? { carriedReads: history.carriedReads } : {}),
       environment: {
@@ -844,13 +998,15 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         ...(agents.agents.length ? { agents: agents.agents } : {}),
         ...(threadSummary?.passport ? { passport: threadSummary.passport } : {}),
         ...(workChat ? { workChat: workChatEnvironment(workChat) } : {}),
+        ...(computer ? await projectEnvironment(actorClerkId, computer, workChat, orderOf(runtime).some((who) => aiOf(who.maker).ownTools)) : {}),
       },
       refreshEnvironment: environmentRefresher(actorClerkId, { bridge: environment.bridge, app: environment.app }),
       // Reading a passport is long, careful work done in the background.
       ...(threadSummary?.passport ? { budgets: PASSPORT_BUDGETS } : {}),
-      permissions: withThreadAllows(preferences.permissions, threadSummary?.allowedPermissionCategories),
+      permissions,
       runtime,
       workspaceId: params.workspaceId,
+      ...(schedule ? { schedule: { mail: schedule.mail } } : {}),
       // Any attempt names a thread that still needs it, resumed ones too.
       wantTitle: Boolean(threadSummary?.needsTitle),
       otherThreadTitles: async () => {
@@ -864,8 +1020,17 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           .slice(0, 12);
       },
       ...(resume ? { resume } : restore ? { restore } : {}),
+      ...(computer ? { computer } : {}),
+      ...(talk ? { talk } : {}),
+      onStanding: noteStanding(actorClerkId, runtime),
+      steerWaiting: () => steerWaiting,
+      stoppedByPerson: async () => {
+        const now = await query<unknown & object, { run: { status: string; executionId?: string } }>("spectraRuns:get", { actorClerkId, runId });
+        return now.run.status !== "running" && now.run.status !== "queued";
+      },
       textFlushMs: TEXT_FLUSH_MS,
       shouldYield: params.scheduled ? () => Date.now() - started > YIELD_AFTER_MS : undefined,
+      ...(params.scheduled ? { changeNow: changeNow.signal } : {}),
       sink: {
         emit: onEvent,
         checkpoint,
@@ -905,9 +1070,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       return;
     }
 
-    // A helper has nobody to ask: what it would need the person for goes in its report.
-    if (result.status === "paused" && helping) await mutate("spectraOperations:cancelPending", { actorClerkId, runId, executionId }).catch(() => null);
-    if (result.status === "paused" && !helping) {
+    // Nobody is there to ask: what it would need the person for goes in its answer.
+    if (result.status === "paused" && scheduled) await mutate("spectraOperations:cancelPending", { actorClerkId, runId, executionId }).catch(() => null);
+    if (result.status === "paused" && !scheduled) {
       const pending = result.pending;
       await flushEvents();
       await settleArtifacts("clear");
@@ -926,8 +1091,8 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         resultActions:
           pending.kind === "approval"
             ? [
-                { key: "confirm", label: "Allow", targetType: "run", targetId: runId },
-                { key: "cancel", label: "Don't allow", targetType: "run", targetId: runId },
+                { key: "confirm", label: pending.options?.find((option) => option.key === "allow")?.label ?? "Allow", targetType: "run", targetId: runId },
+                { key: "cancel", label: pending.options?.find((option) => option.key === "deny")?.label ?? "Don't allow", targetType: "run", targetId: runId },
               ]
             : params.threadId
               ? [{ key: "continue", label: "Answer in the conversation", targetType: "thread", targetId: params.threadId }]
@@ -935,8 +1100,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         ...(usage ? { usage } : {}),
       });
       callsReported = usage?.providerCalls ?? 0;
+      if (helping) await mutate("helpers:asks", { actorClerkId, runId, executionId, ...helperAsks(pending) });
       const card = await latestCard(actorClerkId, runId);
-      const allowLabel = pending.kind === "approval" ? alwaysAllowLabel(pending.category) : undefined;
+      const allowLabel = pending.kind === "approval" ? threadAllowLabel(pending.category) : undefined;
       publish({
         type: "input_required",
         runId,
@@ -972,12 +1138,15 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         widgets: result.state.widgets,
         ...agentRecord(result.state),
         sources: citedSources(content, mergeSources(history.earlierSources, result.state.sources)),
-        model: getSpectraModelId(),
         carriedReads: result.carriedReads,
         readDigest: result.readDigest,
         answers: result.state.answers,
         ...runAccount(result),
       }).catch(() => null);
+      const folder = await folderLeftChanged();
+      const stopped = folder ? await latestCard(actorClerkId, runId).catch(() => null) : null;
+      if (stopped)
+        await mutate("spectraRuns:patchResultCard", { resultCardId: stopped._id, executionId, actions: [...stopped.actions.filter((action) => action.key !== "revert"), undoOf(runId, folder)] }).catch(() => null);
       publish({ type: "stopped", runId, partial: Boolean(reply || touches.length) });
       await flushEvents();
       return;
@@ -987,13 +1156,17 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       const stalled = result.error instanceof RunStalledError;
       runLog().error(stalled ? "spectra.harness.stalled" : "spectra.harness.provider_unreachable", result.error);
       // An order the person emptied ends in their own words; anything else is Spectra's model failing.
-      const message = stalled
+      const waits = result.error instanceof RuntimeOrderExhaustedError ? result.error.waits : undefined;
+      const message = waits
+        ? `${waits.who.name} is used up until ${whenAgain(waits.until, Date.now(), timeZone)}, and nobody else you've chosen can go on now. What was done so far is kept.`
+        : stalled
         ? "Spectra stopped because it wasn't making progress. Your artifact so far is kept."
-        : result.error instanceof RuntimeOrderExhaustedError
+        : result.error instanceof RuntimeOrderExhaustedError || result.error instanceof ProjectAwayError || result.error instanceof NotLetInError
           ? result.error.message
           : "Spectra could not reach the AI model just now. Your artifact so far is kept; try again in a moment.";
       await flushEvents();
       await settleArtifacts("clear");
+      const folder = await folderLeftChanged();
       await mutate("spectraRuns:updateStatus", {
         actorClerkId,
         runId,
@@ -1001,16 +1174,36 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         status: "failed",
         error: message,
         finalSummary: message,
-        resultTitle: stalled ? "Stopped: no progress" : "Could not reach the AI",
+        resultTitle: stalled ? "Stopped: no progress" : waits ? "Used up for now" : result.error instanceof NotLetInError ? "This device isn’t let in" : "Could not reach the AI",
         resultSummary: message,
         resultVariant: "status",
-        resultActions: [{ key: "retry", label: stalled ? "Retry" : "Try again", targetType: "run", targetId: runId }],
+        resultActions: [{ key: "retry", label: stalled ? "Retry" : "Try again", targetType: "run", targetId: runId }, ...(folder ? [undoOf(runId, folder)] : [])],
         recoveryState: "interrupted",
         retryable: true,
         preservedPartial: Boolean(reply || touches.length),
         ...(usage ? { usage } : {}),
       });
       callsReported = usage?.providerCalls ?? 0;
+      // It waits for hours perhaps: what it wrote stays in the chat, and "Go on at 20:00" can stand under it.
+      if (waits && params.threadId && !scheduled && !helping) {
+        await saveAssistantMessage({
+          actorClerkId,
+          threadId: params.threadId,
+          runId,
+          executionId,
+          content: [reply, message].filter(Boolean).join("\n\n"),
+          affected: backend.affected,
+          artifacts: touches,
+          widgets: result.state.widgets,
+          ...agentRecord(result.state),
+          sources: citedSources(reply, mergeSources(history.earlierSources, result.state.sources)),
+          carriedReads: result.carriedReads,
+          readDigest: result.readDigest,
+          answers: result.state.answers,
+          ...runAccount(result),
+        }).catch(() => null);
+        await mutate("limitWaits:begin", { actorClerkId, runId, executionId, resultCardId: params.resultCardId, until: waits.until, maker: waits.who.maker, name: waits.who.name, payload: { ...resumePayload(params), mode: "retry", relayId: undefined, withAttachments: false } }).catch(() => null);
+      }
       await tellChat(`${reply ? `${reply}\n\n` : ""}${message}`, true);
       const card = await latestCard(actorClerkId, runId);
       publish({ type: "error", runId, message, card: streamCard(card) });
@@ -1019,14 +1212,18 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     }
 
     // Completed.
+    const folder = await folderLeftChanged();
     const artifactIds = [...new Set(touches.map((touch) => touch.id))].slice(0, 24);
-    const changed = backend.changedWorkspace || touches.some((touch) => touch.action !== "referenced");
+    const changed = backend.changedWorkspace || touches.some((touch) => touch.action !== "referenced") || Boolean(folder);
     const actions: ResultAction[] = [
       ...artifactIds.map((targetId) => ({ key: "open", label: "Open", targetType: "artifact" as const, targetId })),
-      ...(changed ? [{ key: "revert", label: "Undo this run", targetType: "run" as const, targetId: runId }] : []),
+      ...(changed ? [undoOf(runId, folder)] : []),
     ];
     const needed = result.status === "paused" ? `Not done, because it needs the person: ${plainEmphasis(result.pending.question)}` : "";
-    const content = [reply || (touches.length ? "Done." : needed ? "" : "I could not put an answer together. Please try again."), needed].filter(Boolean).join("\n\n");
+    // A schedule's answer is read by itself: what was said on the way to it isn't part of it.
+    const only = scheduled && closing && reply.endsWith(closing) ? closing : reply;
+    const widgets = result.state.widgets?.map((widget) => (only === reply ? widget : { ...widget, textAt: Math.max(0, (widget.textAt ?? 0) - (reply.length - only.length)) }));
+    const content = [only || (touches.length ? "Done." : needed ? "" : "I could not put an answer together. Please try again."), needed].filter(Boolean).join("\n\n");
     if (needed) await mutate("spectraHarness:discardCheckpoint", { actorClerkId, runId }).catch(() => null);
     await flushEvents();
     await settleArtifacts("clear");
@@ -1052,9 +1249,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
         workedMs: Math.round(result.state.elapsedMs),
       },
-      providerUsed: result.finishedWith,
+      providerUsed: result.answered.by.maker,
       outcome: backend.executedAny ? "canonical_saved" : "answer_only",
-      modelUsed: mainRunModel() ?? getSpectraModelId(),
+      modelUsed: mainRunModel(),
       ...(usage ? { usage } : {}),
     });
     callsReported = usage?.providerCalls ?? 0;
@@ -1067,10 +1264,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       decision: backend.executedAny ? "operate" : "answer",
       affected: backend.affected,
       artifacts: touches,
-      widgets: result.state.widgets,
+      widgets,
       ...agentRecord(result.state),
       sources: citedSources(content, mergeSources(history.earlierSources, result.state.sources)),
-      model: getSpectraModelId(),
       carriedReads: result.carriedReads,
       readDigest: result.readDigest,
         answers: result.state.answers,
@@ -1096,10 +1292,12 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     // A short run can end before its thread is named; the reply is already out.
     await settleTitle(result.titling);
     titleWrites.push(
-      foldThreadHistory(params, history, runtime, Boolean(threadSummary?.workRole)).catch((error) =>
+      foldThreadHistory(params, history, runtime, threadSummary?.workRole === "main").catch((error) =>
         runLog().warn("spectra.harness.thread_fold", { error: error instanceof Error ? error.message : String(error) }),
       ),
     );
+    // Their computer has just answered: what was deleted while it was off can go now.
+    if (onPlan(result.answered.by.maker)) titleWrites.push(forgetDeletedThreads(actorClerkId, runtime.accountId).catch(() => null));
     runLog().info("spectra.harness.completed", { durationMs: Date.now() - started, turns: result.state.turns });
   } catch (error) {
     clearInterval(heartbeat);
@@ -1136,6 +1334,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     clearInterval(heartbeat);
     liveAttempts.delete(`${runId}:${executionId}`);
     await Promise.all(titleWrites);
+    await ran.flush();
     await reportUsage();
     if (flushTimer) clearTimeout(flushTimer);
     relay?.close();

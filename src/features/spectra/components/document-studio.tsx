@@ -1,7 +1,6 @@
 ﻿"use client";
 
-import { exportFileNames } from "../files/export-plan";
-import { offerPrinting } from "../files/printers";
+import { exportNow } from "../files/export-now";
 import { Autocorrect } from "../editor/autocorrect";
 import { applyProofFix, ignoreProofFinding, PROOF_KIND_LABEL, Proofing, proofFindingAt, proofFindings, refreshProofing, type ProofFinding } from "../editor/proofing";
 import { ProofingReview } from "../editor/proofing-review";
@@ -53,7 +52,6 @@ import {
   Table2,
 } from "lucide-react";
 import {
-  memo,
   startTransition,
   useCallback,
   useEffect,
@@ -63,6 +61,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { steady } from "@/components/ui/steady";
 import { createPortal } from "react-dom";
 import { layerRoot } from "@/components/ui/layer-root";
 import { CircleSlash, MoreHorizontal, BookmarkPlus, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Square, Columns3, Trash2, Unplug, ImageIcon, Minus } from "@/components/icons/glyph-icons";
@@ -85,7 +84,6 @@ import { DOCUMENT_EXPORT_COPIES } from "../capabilities";
 import { activeWordStyle, wordStyleOptions } from "../editor/word-style-options";
 import { linkAddress } from "../editor/link-address";
 import { crossReferenceAnchor } from "../lenses/word-bookmarks";
-import { countContentsPages } from "../editor/contents-view";
 import { captionLabelAt, contentsBlocks, nextCaptionNumber, documentHeadings, nextSpectraCaptionNumber, wordSeqField } from "../editor/word-fields";
 import { spectraLookCatalogue } from "../lenses/spectra-document-looks";
 import { DOCUMENT_STYLE_OPTIONS, documentCommandBindings, type DocumentCommandHandlers } from "../commands/office/document-commands";
@@ -164,18 +162,19 @@ import { spectraBus } from "../events";
 import type { WorkRegion } from "../anchors/locate";
 import { documentBlockFor } from "../anchors/document-region";
 import { useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
-import { parseSpectraWorkUrl, type ReferenceNode } from "../references";
+import type { ReferenceNode } from "../references";
+import { embedElement, embedOfRegion } from "../references/embed-region";
+import { blockGapAt } from "../editor/block-gap";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { enforcePdfInput, OFFICE_ARCHIVE_LIMITS, readBoundedArchive } from "../../../../shared/parser-limits";
 import type { SourceRecord } from "../sources/records/source-record";
 import { createDocumentRelativeSelection } from "../work/models/yjs";
 import { availableWorkModes } from "../work/registry";
 import { documentContentFromJson, documentJsonFromContent } from "./artifact-studio";
-import { exportDocxCopy, importDocxPayload, type DocxAssetResolver } from "../lenses/docx-adapter";
+import { importDocxPayload } from "../lenses/docx-adapter";
 import { record } from "./artifact-content-model";
 import {
   artifactBlobSha256,
-  downloadDocumentBlob,
   downloadDocumentText,
   escapeDocumentHtml,
   markdownToDocumentHtml,
@@ -187,9 +186,10 @@ import { useStudioContract } from "./studio-contract";
 import { useStudioViewportReady } from "./studio-viewport-ready";
 import { readPdfTextPages } from "../editor/pdf-text-pages";
 import { imageEmuAttributes, materializeJsonImages } from "../organization/library-import";
-import { requestSpectra } from "../data/request";
 import { cleanOfficeHtml } from "../rich-content/clipboard";
 import { documentReferenceIds } from "./document-reference-ids";
+import { useCopiedEmbeds } from "./use-copied-embeds";
+import { embedCopies, settleCopy } from "../editor/embed-copies";
 import { entryOf, withStacked } from "../editor/reference-stack";
 import { wordFontVariables } from "../editor/word-fonts";
 import { wordStyleSheet } from "../editor/word-style-sheet";
@@ -211,56 +211,8 @@ function pageStyle(geometry: PageGeometry) {
 }
 
 const NO_SPECULATION: readonly SpeculativeBlockText[] = [];
-
-function documentMarkdown(json: JSONContent) {
-  const renderInline = (node: JSONContent): string => {
-    if (node.type === "text") {
-      let value = node.text ?? "";
-      const marks = node.marks ?? [];
-      if (marks.some((mark) => mark.type === "code")) value = `\`${value}\``;
-      if (marks.some((mark) => mark.type === "bold")) value = `**${value}**`;
-      if (marks.some((mark) => mark.type === "italic")) value = `*${value}*`;
-      const link = marks.find((mark) => mark.type === "link");
-      if (link?.attrs?.href) value = `[${value}](${String(link.attrs.href)})`;
-      return value;
-    }
-    if (node.type === "inlineEquation")
-      return `$${String(node.attrs?.latex ?? "")}$`;
-    return (node.content ?? []).map(renderInline).join("");
-  };
-  const render = (node: JSONContent, depth = 0): string => {
-    if (node.type === "heading")
-      return `${"#".repeat(Number(node.attrs?.level) || 2)} ${renderInline(node)}`;
-    if (node.type === "paragraph") return renderInline(node);
-    if (node.type === "blockquote")
-      return renderInline(node)
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-    if (node.type === "bulletList" || node.type === "orderedList")
-      return (node.content ?? [])
-        .map((item, index) => {
-          const prefix = node.type === "orderedList" ? `${index + 1}.` : "-";
-          return `${"  ".repeat(depth)}${prefix} ${renderInline(item)}`;
-        })
-        .join("\n");
-    if (node.type === "equation")
-      return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;
-    if (node.type === "codeBlock")
-      return `\`\`\`${String(node.attrs?.language ?? "")}\n${renderInline(node)}\n\`\`\``;
-    if (node.type === "callout") return `> ${renderInline(node)}`;
-    if (node.type === "table")
-      return (node.content ?? [])
-        .map(
-          (row) => `| ${(row.content ?? []).map(renderInline).join(" | ")} |`,
-        )
-        .join("\n");
-    return (node.content ?? [])
-      .map((child) => render(child, depth + 1))
-      .join("\n\n");
-  };
-  return render(json).trim();
-}
+/** The caret someone had when their editor was built again is theirs for this long. */
+const KEPT_CARET_MS = 10_000;
 
 /** Points, from whatever unit the font-size mark stored. */
 /** A document's body text, in points: `--prose-size` on the studio (spectra-document-desk.css). */
@@ -802,7 +754,7 @@ function whenDrawn(editor: Editor | null, run: (editor: Editor) => void) {
  * Drawn again only when something it is given changes: the studio around it is
  * redrawn by every keystroke, save and presence beat, and a long document must not be.
  */
-export const DocumentStudio = memo(function DocumentStudio({
+export const DocumentStudio = steady(function DocumentStudio({
   artifactId,
   title,
   content,
@@ -853,6 +805,7 @@ export const DocumentStudio = memo(function DocumentStudio({
   const migrateLegacyReference = useMutation(api.artifactEmbeds.migrateLegacy);
   const removeReference = useMutation(api.artifactEmbeds.remove);
   const restoreReference = useMutation(api.artifactEmbeds.restore);
+  const copyEmbeds = useCopiedEmbeds(artifactId);
   const migratingLegacyReferencesRef = useRef(new Set<string>());
   const referenceLifecycleRef = useRef(new Map<string, Promise<void>>());
   const enqueueReferenceLifecycle = useCallback(
@@ -1282,7 +1235,7 @@ export const DocumentStudio = memo(function DocumentStudio({
             !readOnly,
           delayMs: preferences.writing.delayMs,
         }),
-        QuietPlaceholder.configure({ placeholder: "Type / for commands" }),
+        QuietPlaceholder.configure({ placeholder: "Type / for commands, @ for an artifact" }),
         SlashCommand.configure({
           suggestion: {
             char: "/",
@@ -1335,50 +1288,6 @@ export const DocumentStudio = memo(function DocumentStudio({
             return false;
           },
         },
-        handlePaste: (view, event) => {
-          const target = parseSpectraWorkUrl(
-            event.clipboardData?.getData("text/plain") ?? "",
-          );
-          const nodeType = view.state.schema.nodes.spectraReference;
-          if (!target || !nodeType) return false;
-          if (strictNative) {
-            toast.error(
-              "An Office file holds only what Office can, so artifacts can't be embedded in it.",
-            );
-            return true;
-          }
-          void createLiveReference({
-            sourceArtifactId: target.workId,
-            target: target.fragment
-              ? {
-                  workType: "document",
-                  kind: "fragment",
-                  path: [target.fragment],
-                  schemaVersion: 1,
-                }
-              : undefined,
-          })
-            .then((reference) => {
-              if (view.isDestroyed) {
-                void removeReference({
-                  embedId: reference.embedId as Id<"artifactEmbeds">,
-                });
-                return;
-              }
-              const node = nodeType.create(reference);
-              // An embed is the writer's change, even before the first key.
-              editorReadyForUserChanges.current = true;
-              view.dispatch(
-                view.state.tr.replaceSelectionWith(node).scrollIntoView(),
-              );
-            })
-            .catch((error) =>
-              toast.error(
-                describeFailure(error, { fallback: "The embed could not be added." }).message,
-              ),
-            );
-          return true;
-        },
       },
       onUpdate: ({ editor, transaction }) => {
         // The first screens stand in for the document; they are never saved as it.
@@ -1398,8 +1307,22 @@ export const DocumentStudio = memo(function DocumentStudio({
         if (localChange) {
           const before = documentReferenceIds(transaction.before);
           const after = documentReferenceIds(transaction.doc);
-          for (const embedId of before)
-            if (!after.has(embedId))
+          const brought = transaction.getMeta("paste") || transaction.getMeta("uiEvent") === "drop" ? embedCopies(transaction.doc, artifactId) : [];
+          const elsewhere = new Set(brought.flatMap(({ embedId, from }) => (from === "elsewhere" ? [embedId] : [])));
+          if (brought.length)
+            void copyEmbeds(brought)
+              .then((made) => {
+                if (editor.isDestroyed || !editor.isEditable) return;
+                const tr = editor.state.tr;
+                brought.forEach((copy, index) => settleCopy(tr, artifactId, copy, made[index] ?? null));
+                if (tr.docChanged) editor.view.dispatch(tr.setMeta("addToHistory", false).setMeta("spectra-embed-restored", true));
+              })
+              .catch((error) => toast.error(describeFailure(error, { fallback: "The embedded artifact could not be copied." }).message));
+          const left = [...before].filter((embedId) => !after.has(embedId));
+          // One still named after the artifact it was copied from is that artifact's, not removed there.
+          const theirs = new Set(left.length ? embedCopies(transaction.before, artifactId).flatMap(({ embedId, from }) => (from === "elsewhere" ? [embedId] : [])) : []);
+          for (const embedId of left)
+            if (!theirs.has(embedId))
               void enqueueReferenceLifecycle(embedId, () =>
                 removeReference({
                   embedId: embedId as Id<"artifactEmbeds">,
@@ -1410,7 +1333,7 @@ export const DocumentStudio = memo(function DocumentStudio({
                 ),
               );
           for (const embedId of after)
-            if (!before.has(embedId))
+            if (!before.has(embedId) && !elsewhere.has(embedId))
               void enqueueReferenceLifecycle(embedId, () =>
                 restoreReference({
                   embedId: embedId as Id<"artifactEmbeds">,
@@ -1445,30 +1368,33 @@ export const DocumentStudio = memo(function DocumentStudio({
         }> = [];
         let primaryBlockId: string | undefined;
         let caretOffset = 0;
+        // Letters, not positions: in a list or a table the page has more places than words.
+        const lettersTo = (blockStart: number, at: number) => (at > blockStart ? editor.state.doc.textBetween(blockStart, at).length : 0);
+        /** Its own text begins with the block: where the room keeps a place in it. */
+        let plainBlock = false;
         editor.state.doc.nodesBetween(from, Math.max(from, to), (node, pos) => {
           if (typeof node.attrs?.blockId !== "string" || !node.attrs.blockId)
             return;
           const blockStart = pos + 1;
           const blockEnd = pos + node.nodeSize - 1;
-          const startOffset = Math.max(0, Math.min(from, to) - blockStart);
-          const endOffset = Math.max(
-            startOffset,
-            Math.min(blockEnd, Math.max(from, to)) - blockStart,
-          );
+          const startOffset = lettersTo(blockStart, Math.min(from, to));
+          const endOffset = Math.max(startOffset, lettersTo(blockStart, Math.min(blockEnd, Math.max(from, to))));
           if (!primaryBlockId) {
             primaryBlockId = node.attrs.blockId;
             caretOffset = startOffset;
+            plainBlock = node.isTextblock;
           }
           ranges.push({
             blockId: node.attrs.blockId,
             startOffset,
             endOffset,
           });
+          return false;
         });
         const text = empty ? "" : editor.state.doc.textBetween(from, to, "\n");
         const firstRange = ranges[0];
         const relative =
-          collaborationDocument && firstRange
+          collaborationDocument && firstRange && plainBlock && ranges.length === 1
             ? createDocumentRelativeSelection(
                 collaborationDocument,
                 firstRange.blockId,
@@ -1494,12 +1420,12 @@ export const DocumentStudio = memo(function DocumentStudio({
     },
     [
       collaborationDocument,
-      createLiveReference,
       enqueueReferenceLifecycle,
       nativeReadOnlyKey,
       opening,
       removeReference,
       restoreReference,
+      copyEmbeds,
       strictNative,
     ],
   );
@@ -1738,6 +1664,8 @@ export const DocumentStudio = memo(function DocumentStudio({
   const landOnBlock = useCallback(
     (region: WorkRegion): AnchorLanding | null => {
       if (!editor || editor.isDestroyed) return null;
+      const embedId = embedOfRegion(region);
+      if (embedId) return embedElement(editor.view.dom, embedId) ? { find: () => embedElement(editor.view.dom, embedId) } : null;
       return { find: () => documentBlockFor(editor.view.dom, region) };
     },
     [editor],
@@ -1748,12 +1676,13 @@ export const DocumentStudio = memo(function DocumentStudio({
     () =>
       spectraBus.handle(
         "reference.insert",
-        async ({ hostWorkId, target, reference: suppliedReference, stackOnto }) => {
+        async ({ hostWorkId, target, reference: suppliedReference, stackOnto, place }) => {
           if (hostWorkId !== artifactId) return;
           if (!editor || readOnly)
             throw new Error(
-              "This document is read-only, so nothing was embedded.",
+              readOnly ? "This document is read-only, so nothing was embedded." : "The page is not ready for an embed yet.",
             );
+          if (opening) throw new Error("The page is not ready for an embed yet.");
           if (strictNative)
             throw new Error(
               "An Office file holds only what Office can, so artifacts can't be embedded in it.",
@@ -1779,7 +1708,12 @@ export const DocumentStudio = memo(function DocumentStudio({
           editorReadyForUserChanges.current = true;
           const inserted = stackOnto
             ? stackReference(editor, stackOnto, reference as Record<string, unknown>)
-            : editor
+            : place
+              ? editor.commands.insertContentAt(
+                  place === "end" ? editor.state.doc.content.size : blockGapAt(editor.view, place),
+                  { type: "spectraReference", attrs: reference },
+                )
+              : editor
                 .chain()
                 .focus()
                 .insertContent({ type: "spectraReference", attrs: reference })
@@ -1800,6 +1734,7 @@ export const DocumentStudio = memo(function DocumentStudio({
       artifactId,
       createLiveReference,
       editor,
+      opening,
       readOnly,
       removeReference,
       strictNative,
@@ -1854,6 +1789,35 @@ export const DocumentStudio = memo(function DocumentStudio({
   // place, and a writer who clicked in while it arrived gets the caret where they clicked.
   useKeptPlace(editor, deskRef);
   const wantedFocusRef = useRef<{ left: number; top: number } | null>(null);
+  // The room can be joined anew under someone writing: the editor is built again, and their caret goes back where it was.
+  const keptCaretRef = useRef<{ block: string; anchor: number; head: number; at: number } | null>(null);
+  useEffect(() => {
+    if (!editor || readOnly) return;
+    const keep = () => {
+      const { $anchor, anchor, head } = editor.state.selection;
+      const block = $anchor.depth ? $anchor.node(1).attrs.blockId : undefined;
+      if (!editor.isInitialized || !editor.view.hasFocus() || typeof block !== "string") return;
+      const start = $anchor.before(1);
+      keptCaretRef.current = { block, anchor: anchor - start, head: head - start, at: Date.now() };
+    };
+    const back = () => {
+      const kept = keptCaretRef.current;
+      keptCaretRef.current = null;
+      if (!kept || editor.isDestroyed || wantedFocusRef.current || Date.now() - kept.at > KEPT_CARET_MS) return;
+      editor.state.doc.forEach((node, start) => {
+        if (node.attrs.blockId !== kept.block) return;
+        const at = (offset: number) => Math.min(start + offset, start + node.nodeSize - 1);
+        editor.chain().setTextSelection({ from: Math.min(at(kept.anchor), at(kept.head)), to: Math.max(at(kept.anchor), at(kept.head)) }).focus(undefined, { scrollIntoView: false }).run();
+      });
+    };
+    if (editor.isInitialized) back();
+    else editor.once("create", back);
+    editor.on("destroy", keep);
+    return () => {
+      editor.off("create", back);
+      editor.off("destroy", keep);
+    };
+  }, [editor, readOnly]);
   useEffect(() => {
     if (!binding) return;
     const root = studioRef.current;
@@ -2257,31 +2221,6 @@ export const DocumentStudio = memo(function DocumentStudio({
     editor.commands.setContent(template);
   }
 
-  /** The document as it reads here, on its own page size and margins, through the printer ("Save as PDF"). */
-  async function printDocument(name = exportFileNames([title], "pdf")[0]!.replace(/\.pdf$/, "")) {
-    const inner = editor?.view.dom as HTMLElement | undefined;
-    const root = inner?.closest<HTMLElement>(".spectra-document-studio");
-    if (!inner || !root) throw new Error("The document is not on the page yet.");
-    const read = (name: string, fallback: string) => root.style.getPropertyValue(name).trim() || fallback;
-    const { printAsPdf, runningHeads } = await import("../files/print-pdf");
-    countContentsPages(editor!);
-    await printAsPdf({
-      extraCss: runningHeads(chromeTemplates, { header: twipsCss(geometry.header), footer: twipsCss(geometry.footer), font: getComputedStyle(inner).fontFamily }),
-      root,
-      inner,
-      title: name,
-      page: {
-        width: read("--spectra-page-width", "210mm"),
-        height: read("--spectra-page-height", "297mm"),
-        margin: ["top", "right", "bottom", "left"].map((side) => read(`--spectra-page-margin-${side}`, "25.4mm")).join(" "),
-      },
-    });
-  }
-
-  const printDocumentRef = useRef(printDocument);
-  printDocumentRef.current = printDocument;
-  useEffect(() => offerPrinting(artifactId, () => printDocumentRef.current()), [artifactId]);
-
   async function exportDocument(
     format: "docx" | "pdf" | "html" | "md" | "txt",
   ) {
@@ -2296,54 +2235,16 @@ export const DocumentStudio = memo(function DocumentStudio({
         "text/html;charset=utf-8",
         `<!doctype html><html><head><meta charset="utf-8"><title>${escapeDocumentHtml(title)}</title></head><body>${editor.getHTML()}</body></html>`,
       );
-    } else if (format === "md") {
-      downloadDocumentText(
-        `${safeTitle}.md`,
-        "text/markdown;charset=utf-8",
-        documentMarkdown(editor.getJSON()),
-      );
     } else if (format === "txt") {
       downloadDocumentText(
         `${safeTitle}.txt`,
         "text/plain;charset=utf-8",
         editor.getText({ blockSeparator: "\n" }),
       );
-    } else if (format === "pdf") {
-      await printDocument(safeTitle);
     } else {
-      if (nativeBinding.format === "docx") {
-        if (onBeforeNativeExport && !(await onBeforeNativeExport()))
-          throw new Error(
-            "The latest Word changes could not be saved. The download was cancelled.",
-          );
-        const response = await requestSpectra("/api/spectra/lenses/docx", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "download-copy", artifactId }),
-        });
-        if (!response.ok) {
-          const failure = await response.json().catch(() => null) as { message?: string } | null;
-          throw new Error(failure?.message ?? "The saved Word copy could not be prepared.");
-        }
-        downloadDocumentBlob(`${safeTitle}.docx`, await response.blob());
-        return;
-      }
-      const editorJson = editor.getJSON();
-      const resolveAsset: DocxAssetResolver = async ({ assetId }) => {
-        if (!assetId) return undefined;
-        const response = await requestSpectra(
-          `/api/spectra/assets/content?assetId=${encodeURIComponent(assetId)}`,
-          { cache: "no-store" },
-        );
-        if (!response.ok)
-          throw new Error("The image asset is unavailable or revoked. Restore or upload it before exporting.");
-        return new Uint8Array(await response.arrayBuffer());
-      };
-      const copy = await exportDocxCopy(editorJson, { pageSetup, resolveAsset, ...(wordCatalogue ? { styles: wordCatalogue } : {}) });
-      const blob = new Blob([new Uint8Array(copy.bytes).buffer as ArrayBuffer], {
-        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      });
-      downloadDocumentBlob(`${safeTitle}.docx`, blob);
+      if (format === "docx" && nativeBinding.format === "docx" && onBeforeNativeExport && !(await onBeforeNativeExport()))
+        throw new Error("The latest Word changes could not be saved. The download was cancelled.");
+      await exportNow({ artifactId, title, kind: "document" }, format === "docx" ? "word" : format === "md" ? "markdown" : "pdf");
     }
   }
 
@@ -3617,7 +3518,7 @@ export const DocumentStudio = memo(function DocumentStudio({
       busy: importing,
       noun: "document",
     },
-    print: () => void printDocument().catch(() => window.print()),
+    print: () => void exportNow({ artifactId, title, kind: "document" }, "print"),
   };
 
   const selectionKind = activeImage

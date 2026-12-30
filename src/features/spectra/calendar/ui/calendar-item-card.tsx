@@ -24,6 +24,7 @@ import { dueLabel } from "../../school/school-model";
 import type { DeadlineClass } from "../../school/use-deadline-classes";
 import { formatDay, formatTime, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
 import { CALENDAR_LAYERS, type CalendarItem } from "../domain/model";
+import { Segmented } from "@/components/ui/segmented";
 import { isOwnEntry, MakePlanButton, OwnNotes, OwnTitle, richNotes } from "./own-item-fields";
 
 /** What was opened on the week, and where it sat when it was. */
@@ -40,10 +41,14 @@ export function CalendarItemCard({
   timezone,
   onCommit,
   onRemove,
+  onChangeOutside,
+  onRemoveOutside,
   onMerge,
   onPlan,
   onClose,
 }: {
+  onChangeOutside: OutsideChange;
+  onRemoveOutside: OutsideRemove;
   opened: OpenedCalendarItem | null;
   schoolClass: DeadlineClass | null;
   timezone: string;
@@ -92,6 +97,8 @@ export function CalendarItemCard({
             timezone={timezone}
             onCommit={onCommit}
             onRemove={onRemove}
+            onChangeOutside={onChangeOutside}
+            onRemoveOutside={onRemoveOutside}
             onMerge={onMerge}
             onPlan={onPlan}
           />
@@ -107,9 +114,13 @@ function CalendarItemDetails({
   timezone,
   onCommit,
   onRemove,
+  onChangeOutside,
+  onRemoveOutside,
   onMerge,
   onPlan,
 }: {
+  onChangeOutside: OutsideChange;
+  onRemoveOutside: OutsideRemove;
   item: CalendarItem;
   /** The class it is due in, or works towards. */
   schoolClass: DeadlineClass | null;
@@ -119,7 +130,7 @@ function CalendarItemDetails({
   onMerge: (item: CalendarItem) => Promise<void>;
   onPlan: (item: CalendarItem) => Promise<void>;
 }) {
-  if (item.outside) return <OutsideDetails item={item} timezone={timezone} />;
+  if (item.outside) return <OutsideDetails item={item} timezone={timezone} onChange={onChangeOutside} onRemove={onRemoveOutside} />;
   return <SpectraItemDetails item={item} schoolClass={schoolClass} timezone={timezone} onCommit={onCommit} onRemove={onRemove} onMerge={onMerge} onPlan={onPlan} />;
 }
 
@@ -163,9 +174,27 @@ function KeptWork({ linkKey, title }: { linkKey: string; title: string }) {
 
 const PROVIDER_NAME = { google: "Google Calendar", microsoft: "Outlook" } as const;
 
-/** An event from another calendar: read here, changed where it lives. */
-function OutsideDetails({ item, timezone }: { item: CalendarItem; timezone: string }) {
+type OutsideWhich = "this" | "all";
+export type OutsideChange = (item: CalendarItem, change: Record<string, unknown>, which?: OutsideWhich) => Promise<void>;
+export type OutsideRemove = (item: CalendarItem, which: OutsideWhich) => Promise<boolean>;
+
+/** Notes Spectra has whole and plain. Longer ones, and formatted ones, are written where they live. */
+const NOTES_HERE = 240;
+
+/** An event from another calendar: changed there and here at once when it is theirs alone, read here when it isn't. */
+function OutsideDetails({ item, timezone, onChange, onRemove }: { item: CalendarItem; timezone: string; onChange: OutsideChange; onRemove: OutsideRemove }) {
   const outside = item.outside!;
+  const [which, setWhich] = useState<OutsideWhich>("this");
+  const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const own = outside.event;
+  const change = (fields: Record<string, unknown>) =>
+    onChange(item, fields, which).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : "That didn't save. Try again.");
+      throw error;
+    });
+  const stretch = (minutes: number) =>
+    void change({ endAt: Math.max(item.startAt! + 15 * 60_000, item.endAt! + minutes * 60_000), startAt: item.startAt }).catch(() => undefined);
   const ref = useRef<HTMLDivElement>(null);
   useLifeLanding(ref, `calendar:${item.id}`);
   const where = outside.provider ? PROVIDER_NAME[outside.provider] : undefined;
@@ -176,19 +205,35 @@ function OutsideDetails({ item, timezone }: { item: CalendarItem; timezone: stri
           {outside.provider ? <Icon name={outside.provider === "google" ? "google" : "outlook"} size={13} /> : <Icon name="link" size={13} />}
           <span className="h-3 w-[3px] rounded-full" style={{ background: outside.ink }} />
           <span className="truncate">{outside.layerName}</span>
-          <LockKeyhole className="size-3 shrink-0" aria-label="Read only here" />
+          {own ? null : <LockKeyhole className="size-3 shrink-0" aria-label="Read only here" />}
         </span>
         {outside.webUrl ? (
           <IconButton icon="external" size="compact" label={`Open in ${where ?? "its calendar"}`} onClick={() => window.open(outside.webUrl, "_blank", "noopener,noreferrer")} />
         ) : null}
+        {own ? <IconButton icon="trash" size="compact" label={`Take off ${where}`} onClick={() => setAsking(true)} /> : null}
         <PopoverClose asChild>
           <IconButton icon="close" size="compact" label="Close" />
         </PopoverClose>
       </div>
-      <div className="calendar-card-title">
-        <h2>{item.title}</h2>
-      </div>
-      <p className="calendar-card-time">{whenLine(item, timezone)}</p>
+      <div className="calendar-card-title">{own ? <OwnTitle value={item.title} onSave={(title) => change({ title })} /> : <h2>{item.title}</h2>}</div>
+      <p className="calendar-card-time">
+        {whenLine(item, timezone)}
+        {own && !item.allDay && item.endAt !== undefined && item.endAt !== item.startAt ? (
+          <span className="calendar-card-length" role="group" aria-label="Duration">
+            <button type="button" aria-label="30 minutes shorter" onClick={() => stretch(-30)}>−30</button>
+            <button type="button" aria-label="30 minutes longer" onClick={() => stretch(30)}>+30</button>
+          </span>
+        ) : null}
+      </p>
+      {own?.repeats ? (
+        <Segmented
+          size="compact"
+          label="Which dates a change is for"
+          value={which}
+          onChange={setWhich}
+          options={[{ value: "this", label: "Only this one" }, { value: "all", label: "Every one" }]}
+        />
+      ) : null}
       {item.location ? (
         <p className="calendar-card-line">
           <Icon name="location" size={13} />
@@ -205,12 +250,35 @@ function OutsideDetails({ item, timezone }: { item: CalendarItem; timezone: stri
           ))}
         </p>
       ) : null}
-      {outside.description ? <p className="calendar-card-description">{outside.description}</p> : null}
+      {own && (outside.description?.length ?? 0) < NOTES_HERE ? (
+        <OwnNotes value={outside.description ?? ""} onSave={(notes) => change({ notes })} />
+      ) : outside.description ? (
+        <p className="calendar-card-description">{outside.description}</p>
+      ) : null}
+      {outside.guests ? <p className="calendar-card-source">Other people are invited, so it is changed in {where ?? "its calendar"}, which tells them.</p> : null}
       <KeptWork linkKey={outside.linkKey} title={item.title} />
+      {own ? (
+        <ConfirmDialog
+          open={asking}
+          title={which === "all" ? `Remove every “${item.title}”?` : `Remove “${item.title}”?`}
+          detail={which === "all" ? `The whole repeating event comes off ${where}, on every date.` : own.repeats ? `Only this date comes off ${where}. The others stay.` : `It comes off ${where} too.`}
+          confirmLabel="Remove"
+          destructive
+          pending={removing}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setRemoving(true);
+            void onRemove(item, which).then((removed) => {
+              setRemoving(false);
+              if (!removed) setAsking(false);
+            });
+          }}
+        />
+      ) : null}
       {where && outside.webUrl ? (
         <a className="calendar-card-open" href={outside.webUrl} target="_blank" rel="noopener noreferrer">
           <Icon name={outside.provider === "google" ? "google" : "outlook"} size={14} />
-          Change it in {where}
+          {own ? "Open" : "Change it"} in {where}
         </a>
       ) : null}
     </div>

@@ -3,6 +3,8 @@
 
 pub mod activity;
 pub mod agent_relay;
+pub mod ai_usage;
+pub mod at_work;
 pub mod cloud_drive;
 pub mod cloud_gate;
 pub mod code;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, type HTMLAttributes } from "react";
+import { memo, useEffect, useMemo, useRef, type HTMLAttributes } from "react";
 import { Check, ChevronRight, Trash2 } from "@/components/icons/glyph-icons";
 import { Icon, type IconName } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,8 @@ export type OrganizerLocation =
   | { kind: "quick"; view: QuickViewKey }
   /** One kind of thing from the whole Library: the works, or the workspaces. */
   | { kind: "only"; what: "works" | "workspaces" }
+  /** A folder somebody else shared: it stands in their Library, so it has its own page here. */
+  | { kind: "shared"; folderId: string; name: string }
   | { kind: "trash" };
 
 export type RailHandlers = {
@@ -126,9 +128,10 @@ const OPTIONS: Array<{ key: string; label: string; icon: IconName; to: Organizer
 const NOT_FILES = ["folder", "workspace", "planner_task"] as const;
 
 const sameView = (a: OrganizerLocation, b: OrganizerLocation) =>
-  (a.kind === "quick" && b.kind === "quick" && a.view === b.view) || (a.kind === "only" && b.kind === "only" && a.what === b.what);
+  (a.kind === "quick" && a.view === (b.kind === "shared" ? "shared" : b.kind === "quick" ? b.view : null)) || (a.kind === "only" && b.kind === "only" && a.what === b.what);
 
-export function OrganizerRail({
+/** What the page does beside it is no reason to draw every folder again. */
+export const OrganizerRail = memo(function OrganizerRail({
   location,
   trail,
   expanded,
@@ -262,7 +265,7 @@ export function OrganizerRail({
       </button>
     </nav>
   );
-}
+});
 
 function RailBranch({
   parentId,

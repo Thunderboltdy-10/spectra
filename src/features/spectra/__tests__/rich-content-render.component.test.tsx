@@ -28,6 +28,12 @@ describe("the shared rich-content renderer", () => {
     container.remove();
   });
 
+  it("puts a comma between two sources that follow each other", () => {
+    const source = (label: string) => ({ type: "citation" as const, sourceId: `source:${label}`, evidenceIds: [], label });
+    act(() => root.render(<SpectraRichContent ast={{ version: 2, source: "", complete: true, blocks: [{ type: "paragraph", id: "p", raw: "", complete: true, content: [{ type: "text", text: "From " }, source("a test"), source("a lesson")] }] }} />));
+    expect(container.textContent).toBe("From a test, a lesson");
+  });
+
   const render = (content: string) => act(() => root.render(<SpectraRichContent content={content} />));
   const prose = () => container.querySelector(".spectra-prose")!;
 

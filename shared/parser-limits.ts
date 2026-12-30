@@ -24,6 +24,35 @@ export const OFFICE_ARCHIVE_LIMITS = {
   maxCompressionRatio: 1_200,
 } as const;
 
+/**
+ * What a server opens of one Office file, counted in XML tags. Each becomes an
+ * object of about a kilobyte, so it is the tags and not the bytes that say what
+ * opening costs: 7 KB of Word file held 350,000 of them, 450 MB and ten seconds.
+ * At these numbers it stays under about 700 MB. A person's own device has no
+ * such bound, since only they wait for it.
+ */
+export const SERVER_OFFICE_TAGS = { word: 500_000, other: 1_000_000 } as const;
+
+const onServer = () => typeof window === "undefined" && !("WorkerGlobalScope" in globalThis);
+
+function countTags(bytes: Uint8Array) {
+  let tags = 0;
+  for (let at = bytes.indexOf(60); at !== -1; at = bytes.indexOf(60, at + 1)) tags += 1;
+  return tags;
+}
+
+/** Whether the parts of an Office file are more than a server opens. */
+export function tooMuchForServer(entries: Record<string, Uint8Array>) {
+  const most = "word/document.xml" in entries ? SERVER_OFFICE_TAGS.word : SERVER_OFFICE_TAGS.other;
+  let tags = 0;
+  for (const [name, bytes] of Object.entries(entries)) {
+    if (!/\.(?:xml|rels|vml)$/i.test(name)) continue;
+    tags += countTags(bytes);
+    if (tags > most) return true;
+  }
+  return false;
+}
+
 export const DEFAULT_ARCHIVE_LIMITS = {
   maxEntries: MAX_ARCHIVE_ENTRIES,
   maxExpandedBytes: MAX_ARCHIVE_EXPANDED_BYTES,
@@ -256,6 +285,9 @@ export async function readBoundedArchive(
       throw parserError("ARCHIVE_INVALID", error);
     }
   }
+
+  if (limits === OFFICE_ARCHIVE_LIMITS && onServer() && tooMuchForServer(entries))
+    throw parserError("ARCHIVE_TOO_MUCH_INSIDE", { message: "There is too much in this file for Spectra to open and save. Split it into smaller files." });
 
   try {
     return {

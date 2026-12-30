@@ -34,16 +34,17 @@ function harness(persist = vi.fn(async () => undefined)) {
   const release = vi.fn();
   const reject = vi.fn();
   const canonical = new Y.Doc();
+  const checkpoints = new WeakMap();
   const confirmDeps = { flushPersistence: handlers.flushPersistence, reauthorize: vi.fn(async () => undefined),
     documentFrontierHash: () => "fixture-frontier",
-    documentDurableAnchors: new WeakMap(),
+    documentDurableAnchors: new WeakMap(), documentCheckpointSchedulers: checkpoints,
     acquireDocumentMessage: vi.fn(async () => undefined), releaseDocumentMessage: release,
     sendGatewayState: sent, rejectPeerUpdate: reject, collaborationFailureMessage: String,
     Y, MAX_COMPACTION_STATE_VECTOR_BYTES: 128 * 1024, documentPersistenceQueues: queues,
     unappliedDocumentMessages: unapplied, mergeCanonicalIntoLive,
     canonicalRoom: () => ({ run: async work => work({ refresh: async () => ({ document: canonical }) }) }) };
   const confirm = new Function(...Object.keys(confirmDeps), `return ({${confirmCode}}).onStateless;`)(...Object.values(confirmDeps));
-  return { ...handlers, persist, sent, confirm, release, reject, canonical, unapplied, queues, persistenceDocuments,
+  return { ...handlers, persist, sent, confirm, release, reject, canonical, unapplied, queues, persistenceDocuments, checkpoints,
     reauthorize: confirmDeps.reauthorize };
 }
 const entry = () => ({ documentUpdate: new Uint8Array([0, 0]), context: { artifactId: "fixture" }, messageId: "update", connection: {} });
@@ -160,6 +161,21 @@ it.each([false, true])("confirms only after the durable barrier (failure=%s), ou
   doc.destroy();
 });
 
+it("writes the readable copy at once for someone who may change the work and asks, and only then says so", async () => {
+  const h = harness(); const doc = new Y.Doc();
+  const flush = vi.fn(async () => { expect(h.sent).not.toHaveBeenCalled(); });
+  h.checkpoints.set(doc, { flush });
+  const ask = (canModify, more) => h.confirm({ connection: { context: { canModify }, socketId: "fixture" }, document: doc,
+    payload: JSON.stringify({ type: "spectra.durable_confirm", confirmationId: "publish:1", ...more }) });
+  await ask(true, { save: true });
+  expect(flush).toHaveBeenCalledOnce();
+  expect(h.sent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ type: "spectra.durable_ack", confirmationId: "publish:1" }));
+  await ask(false, { save: true });
+  await ask(true, {});
+  expect(flush).toHaveBeenCalledOnce();
+  doc.destroy();
+});
+
 it("tells only the peer when reauthorization fails during a stateless request", async () => {
   const h = harness(); const doc = new Y.Doc(); const connection = { context: {}, socketId: "fixture" };
   h.reauthorize.mockRejectedValueOnce(new Error("COLLABORATION_AUTH_UNAVAILABLE"));
@@ -205,7 +221,7 @@ function shutdownHarness(h, { connections = [] } = {}) {
   const checkpoint = { flush: vi.fn(async () => undefined), dispose: vi.fn() };
   const server = { httpServer: { close: vi.fn() },
     hocuspocus: { documents: new Map([["room", { getConnections: () => connections }]]) } };
-  const deps = { shuttingDown: false, agentHub: { close: vi.fn() }, runRelay: { close: vi.fn() }, clearInterval: vi.fn(), policySweep: null, meterFlush: null, meter: createCollaborationMeter(), authorizationGuard: { dispose: vi.fn() },
+  const deps = { shuttingDown: false, agentHub: { close: vi.fn() }, runRelay: { close: vi.fn() }, placeRooms: { close: vi.fn() }, clearInterval: vi.fn(), policySweep: null, meterFlush: null, meter: createCollaborationMeter(), authorizationGuard: { dispose: vi.fn() },
     drainGatewayForShutdown, server, activeConnections: new Set(connections), GATEWAY_RESTARTING_CLOSE,
     persistenceDocuments: h.persistenceDocuments, persistenceDirty: h.persistenceDirty,
     flushPersistence: h.flushPersistence, checkpointSchedulers: new Set([checkpoint]),

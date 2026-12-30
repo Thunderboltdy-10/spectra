@@ -109,7 +109,7 @@ export const harnessInputSchema = z
     options: z.array(harnessInputOptionSchema).optional(),
     parts: z.array(questionPartSchema).optional(),
     allowText: z.boolean().optional(),
-    /** "Always allow sharing", when the user can store this choice. */
+    /** "Allow Library changes in this thread", when that can be said once for all of them. */
     alwaysAllowLabel: z.string().optional(),
   })
   .strict();
@@ -124,6 +124,12 @@ export const harnessArtifactTouchSchema = z
     /** The first region an edit changed, so opening the work lands on it. */
     region: z.string().max(200).optional(),
   })
+  .strict();
+
+/** Who writes a reply, and where that changed (shared/model-switch.ts). */
+const answererSchema = z.object({ maker: z.enum(["spectra", "claude", "codex"]), model: z.string().optional(), name: z.string(), level: z.string().optional() }).strict();
+const moveSchema = z
+  .object({ from: answererSchema, to: answererSchema, why: z.enum(["chosen", "limit", "back", "away"]), reason: z.string().optional(), until: z.number().optional(), at: z.number() })
   .strict();
 
 export const spectraStreamEventSchema = z.discriminatedUnion("type", [
@@ -316,14 +322,24 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
           way: z.string().optional(),
           setting: z.string().optional(),
           choice: z.string().optional(),
+          name: z.string().optional(),
+          kind: z.string().optional(),
+          at: z.string().optional(),
+          until: z.string().optional(),
         })
         .optional(),
       /** Why, in a few words, shown on hover ("Codex stopped responding"). */
       detail: z.string().max(200).optional(),
+      /** Something ran by itself: what `ran:one` finds it by, so the line opens (convex/ran.ts). */
+      ran: z.string().max(200).optional(),
       /** Lines a write added and removed. */
       added: z.number().optional(),
       removed: z.number().optional(),
     })
+    .strict(),
+  z
+    // The end of what a command on the person's computer printed; all of it stays there.
+    .object({ type: z.literal("step_output"), runId: z.string(), id: z.string(), output: z.string() })
     .strict(),
   z
     .object({
@@ -403,6 +419,7 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
       id: z.string(),
       title: z.string(),
       html: z.string(),
+      file: z.unknown().optional(),
     })
     .strict(),
   z
@@ -418,18 +435,24 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z
+    // Who answers: once as the run begins, and wherever that changes.
+    .object({ type: z.literal("answering"), runId: z.string(), by: answererSchema, move: moveSchema.optional() })
+    .strict(),
+  z
     // A visual or program while it is written. Live only, never in the durable log.
     .object({
       type: z.literal("visual_draft"),
       runId: z.string(),
       id: z.string(),
       withdrawn: z.literal(true).optional(),
-      kind: z.enum(["widget", "code"]).optional(),
+      kind: z.enum(["widget", "code", "work"]).optional(),
+      workType: z.string().optional(),
       title: z.string().optional(),
       workId: z.string().optional(),
       path: z.string().optional(),
       from: z.number().optional(),
       text: z.string().optional(),
+      whole: z.literal(true).optional(),
     })
     .strict(),
   z

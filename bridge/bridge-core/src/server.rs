@@ -231,6 +231,25 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn allow_code_terminal(&self, _folder: &std::path::Path) -> Result<bool, String> {
         Err("Update Spectra for desktop to use a terminal in Code.".into())
     }
+    /// Asks the person, in a native prompt, whether a project may start its app
+    /// with its own command. Asked once a project; a page can't answer it.
+    async fn allow_code_app(&self, _folder: &std::path::Path, _command: &str) -> Result<bool, String> {
+        Err("Update Spectra for desktop to start a project's app.".into())
+    }
+    /// Asks the person, in a native prompt, whether Codex and Claude may do anything
+    /// in this project without asking. A page can't answer it.
+    async fn allow_never_ask(&self, _folder: &std::path::Path) -> Result<bool, String> {
+        Err("Update Spectra for desktop to turn this on.".into())
+    }
+    /// Asks the person, in a native prompt, whether a phone or another computer
+    /// of theirs may have a terminal and choose folders here. It shows `number` too.
+    async fn allow_code_device(&self, _name: &str, _number: &str) -> Result<bool, String> {
+        Err("Update Spectra for desktop to let a device in.".into())
+    }
+    /// The same for the whole computer: Full access, where the person chose it.
+    async fn allow_full_access(&self) -> Result<bool, String> {
+        Err("Update Spectra for desktop to turn this on.".into())
+    }
 }
 
 impl ServerState {
@@ -610,6 +629,22 @@ fn session_matches(expected: &[u8], supplied: &[u8]) -> bool {
     expected.len() == 32 && supplied.len() == 32 && bool::from(supplied.ct_eq(expected))
 }
 
+/// Whether a request named this computer itself. A page elsewhere can point its
+/// own name at 127.0.0.1 and would then read answers as if they were its own;
+/// the name it asked for still gives it away.
+fn names_this_computer(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    name.eq_ignore_ascii_case("localhost") || matches!(name, "127.0.0.1" | "::1")
+}
+
+async fn only_this_computer(request: Request, next: Next) -> Response {
+    let host = request.headers().get(http::header::HOST).and_then(|value| value.to_str().ok()).or_else(|| request.uri().host());
+    if host.is_some_and(names_this_computer) { next.run(request).await } else { StatusCode::MISDIRECTED_REQUEST.into_response() }
+}
+
 pub fn router(state: Arc<ServerState>) -> Router {
     let protected = Router::new()
         .route("/v1/status", get(status))
@@ -639,6 +674,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/onenote/open-page", post(open_onenote_page))
         .route("/v1/unpair", post(unpair))
         .route("/v1/agent/hub", post(set_agent_hub))
+        .route("/v1/agent/sign-in", post(crate::code::sign_in::call))
         .route("/v1/works/call", post(works_call));
     let protected = if crate::code::AVAILABLE { protected.route("/v1/code", crate::code::wire::route()) } else { protected };
     let protected = protected
@@ -669,6 +705,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
                 // A hosted page reaching this computer: browsers ask first.
                 .allow_private_network(true),
         )
+        .layer(middleware::from_fn(only_this_computer))
         .with_state(state)
 }
 
@@ -1318,6 +1355,22 @@ mod tests {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     const ORIGIN: &str = "http://localhost:3000";
+
+    #[tokio::test]
+    async fn a_page_that_points_its_own_name_here_gets_nothing() {
+        for host in ["127.0.0.1:47615", "localhost:47625", "LOCALHOST", "[::1]:47615"] {
+            assert!(names_this_computer(host), "{host}");
+        }
+        for host in ["elsewhere.test:47615", "127.0.0.1.elsewhere.test", "localhost.elsewhere.test:47615", "[::1.elsewhere]", ""] {
+            assert!(!names_this_computer(host), "{host}");
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, Router::new().route("/v1/health", get(|| async { "ok" })).layer(middleware::from_fn(only_this_computer))).await.unwrap() });
+        let ask = |host: &'static str| reqwest::Client::new().get(format!("http://{address}/v1/health")).header("host", host).send();
+        assert_eq!(ask("localhost:47615").await.unwrap().status(), 200);
+        assert_eq!(ask("elsewhere.test:47615").await.unwrap().status(), 421);
+    }
 
     #[tokio::test]
     async fn local_relay_identity_and_channels_stay_bound_to_the_pairing() {

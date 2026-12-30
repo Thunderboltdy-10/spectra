@@ -5,7 +5,7 @@ import { artifactTypeLabel } from "../../../../shared/semantic-chunks";
 import type { WorkUnitRead } from "../../../../convex/workUnits";
 import type { ViewPayload, WorkBrief, WorkCard } from "./contract";
 import { inProgress } from "../work-units/work-unit-model";
-import { clearlyNamed, matchWork, type Candidate } from "./match";
+import { clearlyNamed, holdsAll, matchWork, type Candidate } from "./match";
 import { documentRegions } from "./regions";
 
 /*
@@ -69,7 +69,8 @@ export function briefOf(unit: WorkUnitRead): WorkBrief {
 export function openingOf(unit: WorkUnitRead, asked?: { artifactId: string; region?: string }): ViewPayload {
   const artifactId = asked?.artifactId ?? unit.next?.artifactId ?? (unit.links.find((link) => link.role === "draft") ?? unit.links[0])?.artifactId;
   const link = unit.links.find((each) => each.artifactId === artifactId);
-  if (!link) return { view: "none", cards: [cardOf(unit)] };
+  // Nothing in it yet: its own page is what there is to open.
+  if (!link) return { view: "page", title: unit.title, at: "/library", workUnitId: unit.workUnitId };
   const anchor = asked ? asked.region : unit.next?.anchor;
   return {
     view: "document",
@@ -130,15 +131,15 @@ export async function findWork(input: { query?: string; reference?: string }, ca
     const unit = units.find((each) => each.workUnitId === match.id)!;
     return { payload: openingOf(unit, match.place), unit };
   }
-  if (match.state === "several")
-    return { payload: { view: "choose", cards: match.ids.map((id) => cardOf(units.find((each) => each.workUnitId === id)!)) } };
-  // Most of what they have is in no work. Its name is enough to open it.
-  if (input.query) {
+  const several = match.state === "several" ? match.ids.map((id) => units.find((each) => each.workUnitId === id)!) : [];
+  // Most of what they have is in no work. Its name is enough to open it, also before works that only share a word or two with it.
+  if (input.query && !several.some((unit) => holdsAll(input.query!, unit.title))) {
     const items = await libraryOf(caller).listLibrary({ query: input.query, limit: 12 }).catch(() => []);
     const named = clearlyNamed(input.query, items.filter((item) => item.kind === "work" && item.artifactId));
-    const opened = named && (await openingAt(named.artifactId!).catch(() => null));
+    const opened = named && (!several.length || holdsAll(input.query, named.title)) && (await openingAt(named.artifactId!).catch(() => null));
     if (opened) return { payload: opened };
   }
+  if (several.length) return { payload: { view: "choose", cards: several.map(cardOf) } };
   return { payload: { view: "none", cards: active(units) } };
 }
 

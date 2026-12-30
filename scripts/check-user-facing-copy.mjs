@@ -123,7 +123,7 @@ for (const uiRoot of uiCopyRoots) {
       for (const match of source.matchAll(rule.pattern)) {
         // The last strip is a hole cut short by a quote inside it: code, not copy.
         const value = text(match[rule.group ?? 1] ?? "").replace(/\$\{[^}]*$/, "");
-        if (rule.name === "JSX text" && /=>|[;()]|&&|\|\||[`*]|\w\.\w+\[/.test(value)) continue;
+        if (rule.name === "JSX text" && /=>|[;()]|&&|\|\||[`*]|\w\.\w+\[|^\s*\w+\.\w+\s*$/.test(value)) continue;
         // A JSON example in a placeholder is a data contract, not copy.
         if (/^\s*\{(?:\\n|\s)*"/.test(value)) continue;
         for (const name of banned) {

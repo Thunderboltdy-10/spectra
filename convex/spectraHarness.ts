@@ -1,4 +1,6 @@
-import { answersLine, partsOf, QuestionError, readAnswers, type PartAnswer, type QuestionChoice, type QuestionPart } from "../shared/questions";
+import { mustBeLetIn, stillGoes, vGoAhead } from "./letIn";
+import { onlyServer, vServerMark } from "./fromServer";
+import { answersLine, asksLeave, partsOf, plainNo, QuestionError, readAnswers, type PartAnswer, type QuestionChoice, type QuestionPart } from "../shared/questions";
 import { vPartAnswer } from "./questionValidators";
 import { MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import { v } from "convex/values";
@@ -14,12 +16,9 @@ import { requireCurrentExecution } from "./spectraRunLifecycle";
 import { SPECTRA_RUN_LEASE_DURATION_MS } from "../src/features/spectra/ai/run-lease";
 import { mergeUiObserverInterest } from "./spectraUiObservation";
 import { vUiObserverInterest } from "./spectraUiObservationSchema";
-import {
-  PREFERENCE_SCHEMA_VERSION,
-  mergePreferenceValues,
-  preferenceLayerValuesSchema,
-} from "../src/features/spectra/settings/schema/preferences";
-import { CATEGORY_PERMISSION, classDecision, isPermissionCategory, storedPermissions, type PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
+import { CATEGORY_PERMISSION, categoryDecision, categoryHeld, isPermissionCategory, type PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
+import { forMode, readPermissions, type Permissions } from "../shared/permissions";
+import { asksFirst } from "./threadPermissions";
 import { applicationApprovalCategory } from "../shared/ai-application-approval";
 
 /*
@@ -30,7 +29,8 @@ import { applicationApprovalCategory } from "../shared/ai-application-approval";
  *
  * Approvals are verified here, from the answer the user gave to the exact
  * operation recorded for that tool call. The AI cannot answer for the user,
- * and only the user's answer can add an "Always allow" choice.
+ * and only the user's answer can allow more in a thread. What the user chose
+ * in Settings is changed there and nowhere here.
  */
 
 type Row = Record<string, unknown>;
@@ -95,6 +95,7 @@ export const load = query({
  */
 export const saveCheckpoint = mutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     executionId: v.string(),
     state: v.any(),
@@ -103,6 +104,7 @@ export const saveCheckpoint = mutation({
     clearPending: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraHarness:saveCheckpoint", args.server);
     const { actor, run } = await ownedRun(ctx, args.runId);
     requireCurrentExecution(run.executionId, args.executionId);
     const now = Date.now();
@@ -119,7 +121,7 @@ export const saveCheckpoint = mutation({
       args.toolOperations === undefined &&
       args.pending === undefined &&
       !args.clearPending;
-    if (unchanged) return { steers: [], active: ACTIVE.has(run.status) };
+    if (unchanged) return { steers: [], active: ACTIVE.has(run.status), goAhead: run.goAhead };
     const patch = {
       executionId: args.executionId,
       state: null,
@@ -144,6 +146,7 @@ export const saveCheckpoint = mutation({
     return {
       steers: steers.map((steer) => ({ text: steer.text, ...(steer.attachmentIds?.length ? { attachmentIds: steer.attachmentIds } : {}) })),
       active: ACTIVE.has(run.status),
+      goAhead: run.goAhead,
     };
   },
 });
@@ -160,6 +163,7 @@ export const takeSteers = mutation({
     return {
       steers: steers.map((steer) => ({ text: steer.text, ...(steer.attachmentIds?.length ? { attachmentIds: steer.attachmentIds } : {}) })),
       active: ACTIVE.has(run.status),
+      goAhead: run.goAhead,
     };
   },
 });
@@ -211,13 +215,17 @@ export const recordToolOperations = mutation({
  */
 export const queueSteer = mutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     executionId: v.string(),
     text: v.string(),
     attachmentIds: v.optional(v.array(v.id("spectraRunAttachments"))),
+    ...vGoAhead,
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraHarness:queueSteer", args.server);
     const { actor, run } = await ownedRun(ctx, args.runId);
+    await mustBeLetIn(ctx, run.threadId ? await ctx.db.get(run.threadId) : null, args);
     // As much as the thread keeps of a message, and the server's note when it was longer still.
     const text = args.text.trim().slice(0, 64_000);
     const attachmentIds = [...new Set(args.attachmentIds ?? [])].slice(0, MAX_RUN_ATTACHMENTS);
@@ -236,7 +244,7 @@ export const queueSteer = mutation({
       steers: [...(row.steers ?? []), { text, ...(attachmentIds.length ? { attachmentIds } : {}), createdAt: Date.now() }].slice(-10),
       updatedAt: Date.now(),
     });
-    await ctx.db.patch(run._id, { steerWaiting: true });
+    await ctx.db.patch(run._id, { steerWaiting: true, goAhead: stillGoes(run, args.goAhead) });
     return { queued: true, threadId: run.threadId ?? null };
   },
 });
@@ -286,7 +294,7 @@ export const joinableRun = query({
       threadId: run.threadId ?? null,
       status: run.status,
       pending: waiting
-        ? { toolCallId: String(pending.toolCallId), kind: pending.kind === "approval" ? ("approval" as const) : ("question" as const) }
+        ? { toolCallId: String(pending.toolCallId), kind: pending.kind === "approval" ? ("approval" as const) : ("question" as const), ...(asksLeave(pending) ? { leave: true } : {}) }
         : null,
     };
   },
@@ -300,25 +308,26 @@ function operationCategories(operation: Doc<"spectraOperations">): PermissionCat
   return category ? [category] : [];
 }
 
-/**
- * The person's stored choice for a category (07, "Permissions"): Outward and
- * Remove always ask; a Change asks only in an area set to Ask first, or not
- * at all once the person allowed it in this thread.
- */
-async function storedPermissionDecision(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, run: Doc<"spectraAiRuns">, category: PermissionCategory) {
+/** The person's own choice, narrowed by the thread's and by that of whoever asked this helper. */
+async function runPermissions(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, run: Doc<"spectraAiRuns">): Promise<Permissions> {
   const layer = await ctx.db
     .query("accountPreferences")
     .withIndex("by_account_scope_key", (q) =>
       q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account"),
     )
     .unique();
-  const { class: permission, area } = CATEGORY_PERMISSION[category];
-  const decision = classDecision(permission, area, storedPermissions(record(record(layer?.values).ai)));
-  if (decision !== "ask" || permission !== "change") return decision;
+  const careful = await asksFirst(ctx, run.threadId ? await ctx.db.get(run.threadId) : null);
+  return forMode(readPermissions(record(record(layer?.values).ai)), careful ? "ask" : undefined);
+}
+
+/** The engine's answer for a category (shared/permissions.ts), or yes once the person allowed that kind of change in this thread. */
+async function storedPermissionDecision(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, run: Doc<"spectraAiRuns">, category: PermissionCategory) {
+  const decision = categoryDecision(category, await runPermissions(ctx, accountId, run));
+  if (decision !== "ask" || CATEGORY_PERMISSION[category].class !== "change") return decision;
   return await threadAllows(ctx, run, category) ? "allow" : "ask";
 }
 
-/** An "Allow" given in a thread covers the same kind of step for the rest of that thread. */
+/** "Allow in this thread" covers the same kind of change for the rest of that thread. */
 async function threadAllows(ctx: QueryCtx | MutationCtx, run: Doc<"spectraAiRuns">, category: PermissionCategory) {
   if (!run.threadId) return false;
   const thread = await ctx.db.get(run.threadId);
@@ -326,32 +335,10 @@ async function threadAllows(ctx: QueryCtx | MutationCtx, run: Doc<"spectraAiRuns
 }
 
 async function addThreadAllow(ctx: MutationCtx, run: Doc<"spectraAiRuns">, category: string) {
-  if (!run.threadId || !isPermissionCategory(category)) return;
+  if (!run.threadId || !isPermissionCategory(category) || CATEGORY_PERMISSION[category].class !== "change") return;
   const thread = await ctx.db.get(run.threadId);
   if (!thread || thread.allowedPermissionCategories?.includes(category)) return;
   await ctx.db.patch(thread._id, { allowedPermissionCategories: [...(thread.allowedPermissionCategories ?? []), category] });
-}
-
-/** "Always allow" on a Change approval: that area stops asking first. Outward and Remove never offer it. */
-async function addAlwaysAllow(ctx: MutationCtx, accountId: Id<"accounts">, category: string) {
-  if (!isPermissionCategory(category)) return;
-  const { class: permission, area } = CATEGORY_PERMISSION[category];
-  if (permission !== "change" || !area) return;
-  const existing = await ctx.db
-    .query("accountPreferences")
-    .withIndex("by_account_scope_key", (q) =>
-      q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account"),
-    )
-    .unique();
-  const stored = storedPermissions(record(record(existing?.values).ai));
-  if (!stored.permissionAskFirst.includes(area)) return;
-  const values = preferenceLayerValuesSchema.parse(
-    mergePreferenceValues(existing?.values ?? {}, {
-      ai: { permissionAskFirst: stored.permissionAskFirst.filter((entry) => entry !== area) },
-    }),
-  );
-  // An area set to Ask first is always stored, so the layer exists.
-  if (existing) await ctx.db.patch(existing._id, { values, schemaVersion: PREFERENCE_SCHEMA_VERSION, updatedAt: Date.now() });
 }
 
 /** What was said, held to what was asked. */
@@ -372,6 +359,7 @@ function answersFor(asked: readonly QuestionPart[], given: readonly PartAnswer[]
  */
 export const answer = projectedMutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     executionId: v.string(),
     toolCallId: v.string(),
@@ -390,12 +378,19 @@ export const answer = projectedMutation({
     ),
     /** The open client watches a settings change land in its own UI. */
     uiObserver: v.optional(vUiObserverInterest),
+    /** Words go into the run beside this answer. */
+    withWords: v.optional(v.boolean()),
+    ...vGoAhead,
   },
   handler: async (ctx, args) => {
-    const { actor, run } = await ownedRun(ctx, args.runId);
+    await onlyServer("spectraHarness:answer", args.server);
+    const { run } = await ownedRun(ctx, args.runId);
     requireCurrentExecution(run.executionId, args.executionId);
+    // A plain no says nothing to the run and starts nothing, so any device may give it.
     const row = await stateRow(ctx, args.runId);
     const pending = record(row?.pending);
+    const refuses = plainNo(args.answer, asksLeave(pending)) && !args.withWords;
+    if (!refuses) await mustBeLetIn(ctx, run.threadId ? await ctx.db.get(run.threadId) : null, args);
     if (!row || row.executionId !== args.executionId || pending.toolCallId !== args.toolCallId)
       throw new Error("HARNESS_INPUT_CHANGED: This question was already answered in another view.");
     if (row.answer) return { alreadyAnswered: true };
@@ -432,6 +427,7 @@ export const answer = projectedMutation({
       await ctx.db.patch(run._id, {
         status: "queued",
         outcome: "proposed",
+        goAhead: refuses ? run.goAhead : stillGoes(run, args.goAhead),
         phase: "applying",
         workerId: undefined,
         leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
@@ -483,10 +479,8 @@ export const answer = projectedMutation({
         await ctx.db.patch(operation._id, { output: { ...output, approvedArtifactScope: digest } });
       }
     }
-    if (args.answer.allowed && typeof pending.category === "string") {
-      await addThreadAllow(ctx, run, pending.category);
-      if (args.answer.alwaysAllow) await addAlwaysAllow(ctx, actor._id, pending.category);
-    }
+    // A plain Allow is for this step alone.
+    if (args.answer.allowed && args.answer.alwaysAllow && typeof pending.category === "string") await addThreadAllow(ctx, run, pending.category);
     await ctx.db.patch(row._id, {
       answer: { kind: "approval", allowed: args.answer.allowed, ...(args.answer.alwaysAllow ? { alwaysAllow: true } : {}) },
       updatedAt: now,
@@ -494,6 +488,7 @@ export const answer = projectedMutation({
     await ctx.db.patch(run._id, {
       status: "queued",
       outcome: "proposed",
+      goAhead: refuses ? run.goAhead : stillGoes(run, args.goAhead),
       phase: "applying",
       approval: run.approval
         ? { ...run.approval, status: args.answer.allowed ? "accepted" : "rejected", claimedAt: now, decidedAt: now }
@@ -513,9 +508,9 @@ export const answer = projectedMutation({
 
 /**
  * Make sure the operations of one tool call are approved: by the user's
- * answer to this call, or else by their stored choice ("Always allow" or full
- * control), verified here rather than trusted from the worker. Throws
- * AI_PERMISSION_REQUIRED when the user must be asked.
+ * answer to this call, or else by what they chose, read here rather than
+ * trusted from the worker. Something held for their own press goes only with
+ * that press. Throws AI_PERMISSION_REQUIRED when the user must be asked.
  */
 export const ensureApproved = mutation({
   args: {
@@ -559,8 +554,8 @@ export const ensureApproved = mutation({
       // Edits that remove pages or wipe content also carry a Remove category.
       for (const category of categories) {
         const decision = await storedPermissionDecision(ctx, actor._id, run, category);
-        if (decision === "deny") throw new Error("AI_PERMISSION_REQUIRED: The person turned this off in Settings.");
-        if (!approvedByUser && decision !== "allow") throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
+        if (decision === "refuse") throw new Error("AI_PERMISSION_REQUIRED: The person turned this off in Settings.");
+        if (!approvedByUser && (decision !== "allow" || categoryHeld(category))) throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
       }
       if (approvedByUser) continue;
       if (operation.type === "app.command") {
@@ -593,12 +588,14 @@ export const ensureApproved = mutation({
  */
 export const handoff = mutation({
   args: {
+    ...vServerMark,
     runId: v.id("spectraAiRuns"),
     executionId: v.string(),
     resultCardId: v.id("spectraResultCards"),
     payload: v.any(),
   },
   handler: async (ctx, args) => {
+    await onlyServer("spectraHarness:handoff", args.server);
     const { actor, run } = await ownedRun(ctx, args.runId);
     requireCurrentExecution(run.executionId, args.executionId);
     if (run.status !== "running") return { handedOff: false };
@@ -610,6 +607,7 @@ export const handoff = mutation({
       workerId: undefined,
       leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       heartbeatAt: now,
+      ...(run.changeNow ? { changeNow: undefined } : {}),
       updatedAt: now,
     });
     await ctx.scheduler.runAfter(0, internal.executionScheduler.dispatchSpectraRun, {

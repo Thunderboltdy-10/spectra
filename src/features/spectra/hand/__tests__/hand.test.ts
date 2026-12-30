@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetHands, handOf, handOut, setWatchedHand } from "../hand";
+import { registerPanned, type PanView } from "../pan";
 import { placeOf } from "../place";
 
 vi.mock("../../life/use-life", () => ({ markCause: vi.fn() }));
@@ -108,6 +109,28 @@ describe("Spectra's cursor on the page", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(page.scrollTop).toBe(0);
     expect(shown()).toBe("false");
+  });
+
+  it("shows all of a board once it has nothing to do there, also when the note it wrote was drawn anew", async () => {
+    const board = put("div", () => box(0, 0, 800, 600));
+    let view: PanView = { x: 0, y: 0, zoom: 1 };
+    const whole = { x: -200, y: -100, zoom: 0.5 };
+    registerPanned(board, { view: () => view, paint: (next) => (view = next), whole: () => whole });
+    const note = put("article", () => box((300 - view.x) * view.zoom, (200 - view.y) * view.zoom, 120 * view.zoom, 60 * view.zoom), board);
+    over = note;
+    setWatchedHand("run");
+    const hand = handOf("run");
+    const place = placeOf(note);
+    void hand.aim("note", { ...place, on: () => note });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(view.zoom).toBe(1);
+    note.remove();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(view.zoom).toBe(1);
+    hand.rest(20_000);
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(view.zoom).toBeCloseTo(whole.zoom, 1);
+    expect(Math.abs(view.x - whole.x)).toBeLessThan(8);
   });
 
   it("keeps its way when the same place is given again, and goes once it has nothing to do", async () => {

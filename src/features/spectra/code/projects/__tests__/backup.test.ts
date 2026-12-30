@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import names from "../../../../../../shared/key-files.json";
 import { isKeyFile } from "../../model";
 import { backUpProject, backupDue, bringBack } from "../backup";
 import type { CodeProject } from "../protocol";
@@ -59,7 +60,7 @@ describe("a project's backup", () => {
 
 describe("files with passwords", () => {
   it("are told from code about them", () => {
-    for (const path of [".env", "api/.env.local", ".netrc", ".git-credentials", ".envrc", "credentials", "credentials.json", "a/id_rsa", "x.pem"]) expect(isKeyFile(path), path).toBe(true);
-    for (const path of [".env.example", "src/credentials.ts", "credentials.test.tsx", "keyboard.ts", "README.md"]) expect(isKeyFile(path), path).toBe(false);
+    for (const path of names.keys) expect(isKeyFile(path), path).toBe(true);
+    for (const path of names.others) expect(isKeyFile(path), path).toBe(false);
   });
 });

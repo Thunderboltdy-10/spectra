@@ -1,13 +1,11 @@
 "use client";
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "@/components/icons";
-import { WorkingMark } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { tabTitle, type IslandTab } from "./island-model";
+import type { IslandTab } from "./island-model";
 import { prefetchThread } from "../data/thread-cache";
 import type { TabGhost as TabGhostRect } from "./use-tab-drag";
 
@@ -16,24 +14,26 @@ const RAIL_FADE = 36;
 const RAIL_GAP = 3;
 const RAIL_DIVIDER = 11;
 /** Tabs across the field at once, at most; fewer share its room between them. */
-const RAIL_ACROSS = 5;
+const RAIL_ACROSS = 6;
+/** What stands beside the tabs: New thread and the gap after it. */
+const RAIL_NEW = 34;
 const RAIL_SHARED = 3;
-/** Narrower than this a title says nothing: fewer stand across instead. */
-const RAIL_LEAST = 124;
+/** Narrower than this a title says nothing: fewer stand across instead (useRailSeat counts how many fit). */
+const RAIL_LEAST = 116;
+/** How far the bar's edge may have curved down where the rail begins: what a tab's foot still covers. */
+const RAIL_DROP = 1.4;
 
 /*
  * The island's tabs (ISLAND.md, "The rail"): folder tabs standing on the
  * top edge of the field, in its own paper, one for each work's chat and one
- * for each thread of its own. Five fit across it; the rest run on to the
- * right and scroll, with every thread at the end. Hovering a tab shows its
+ * for each thread of its own. Six fit across it; the rest run on to the
+ * right and scroll, and every thread is in the menu on Spectra's icon. Hovering a tab shows its
  * thread; pressing it opens it beside the page and
  * turns the field to it, the tab standing joined to the field.
  */
 
 /** Seen threads the rail keeps in reach at most; the rest are in Threads. */
 export const RAIL_DONE = 8;
-
-export type IslandRest = "prism" | "icon" | "edge";
 
 export type RailHandlers = {
   onHover: (tab: IslandTab) => void;
@@ -56,7 +56,6 @@ export function IslandRail({
   settled = false,
   current,
   focusTitle,
-  focusWork,
   dragging,
   tabRefs,
   dividerRef,
@@ -64,12 +63,7 @@ export function IslandRail({
   handlers,
   waiting,
   onKeyDown,
-  threadsOpen,
-  onThreads,
   onNew,
-  rests,
-  onRest,
-  onReadAll,
   picked,
 }: {
   play: readonly IslandTab[];
@@ -81,8 +75,6 @@ export function IslandRail({
   current: string | null;
   /** The thread the composer writes into when it has no tab here. */
   focusTitle: string | null;
-  /** Whether that is a work's chat. */
-  focusWork?: boolean;
   dragging: string | null;
   tabRefs: RefObject<Map<string, HTMLButtonElement>>;
   dividerRef: RefObject<HTMLSpanElement | null>;
@@ -92,16 +84,8 @@ export function IslandRail({
   /** Questions put aside, by thread: the tab counts them until they are answered. */
   waiting: ReadonlyMap<string, number>;
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
-  threadsOpen: boolean;
-  /** Every thread, past what the rail holds. */
-  onThreads: () => void;
   /** The tab for a new thread, in hand when nothing else is. */
   onNew: () => void;
-  /** How the island rests (the `islandWake` setting). Null where that is no choice. */
-  rests: IslandRest | null;
-  onRest: (where: IslandRest) => void;
-  /** Several threads have something new: they can all be marked read at once. */
-  onReadAll?: (() => void) | null;
   /** Tabs picked together (Ctrl or Shift and a click), for one action on all of them. */
   picked?: ReadonlySet<string>;
 }) {
@@ -125,8 +109,9 @@ export function IslandRail({
     const timer = window.setTimeout(show, 420);
     return () => window.clearTimeout(timer);
   }, [current, focusTitle, settled, raised, tabRefs]);
+  const beyond = useWaitingBeyond(scrollerRef, waiting, overflow);
   const fresh = !current && !focusTitle;
-  // Five or fewer all fit, so nothing runs on past the edge.
+  // Six or fewer all fit, so nothing runs on past the edge.
   const count = play.length + done.length + (focusTitle ? 1 : 0);
   const fits = count <= RAIL_ACROSS;
   const across = Math.min(RAIL_ACROSS, Math.max(RAIL_SHARED, count));
@@ -137,7 +122,6 @@ export function IslandRail({
       tab={item}
       order={order++}
       current={current === item.runId}
-      settled={settled}
       lifted={dragging === item.runId}
       tabRefs={tabRefs}
       handlers={handlers}
@@ -157,13 +141,13 @@ export function IslandRail({
       data-follows={follows || undefined}
       inert={!raised}
       onKeyDown={onKeyDown}
-      // As many across as there are, up to five, all of them readable: each its share of the room between
+      // As many across as there are, up to six, all of them readable: each its share of the room between
       // the ends once the gaps between tabs (and, where they run on, the end fade) are set aside.
       // Where it stands and how much room it has (--rail-seat, --rail-room) come from the bar itself (useRailSeat).
-      style={{ "--rail-tab-min": `max(${RAIL_LEAST}px, calc((var(--rail-room, 0px) - ${80 + (rests ? 32 : 0) + (onReadAll ? 32 : 0) + RAIL_DIVIDER + (fits ? 0 : RAIL_FADE) + (across + 1) * RAIL_GAP}px) / ${across}))` } as CSSProperties}
+      style={{ "--rail-tab-min": `max(${RAIL_LEAST}px, calc((var(--rail-room, 0px) - ${RAIL_NEW + RAIL_DIVIDER + (fits ? 0 : RAIL_FADE) + (across + 1) * RAIL_GAP}px) / min(${across}, var(--rail-fit, ${across}))))` } as CSSProperties}
       className="island-rail"
     >
-      {/* New thread and every thread hold the two ends; the threads in hand run between them. */}
+      {/* New thread stands first; the rest of the edge is for the threads in hand. */}
       <Tooltip label="New thread" side="top">
         <button
           type="button"
@@ -192,80 +176,18 @@ export function IslandRail({
       >
       {focusTitle ? (
         <span ref={focusRef} data-rail-tab data-current style={{ "--order": order++ } as CSSProperties} className="island-rail-tab">
-          {/* A thread the page has open, finished and read: the same tick a read tab shows. */}
-          <Icon name={focusWork ? "work" : "done"} size={14} className="text-[var(--text-tertiary)]" />
-          <span className="min-w-0 truncate">{tabTitle(focusTitle)}</span>
+          <span className="island-tab-title">{focusTitle}</span>
         </span>
       ) : null}
       {play.map(tab)}
       <span ref={dividerRef} aria-hidden data-rail-divider data-empty={!play.length || !done.length || undefined} className="island-rail-divider" />
       {done.map(tab)}
       </div>
-      {onReadAll ? (
-        <Tooltip label="Mark all as read" side="top">
-          <button
-            type="button"
-            data-rail-tab
-            data-island-read-all
-            aria-label="Mark all as read"
-            onClick={onReadAll}
-            style={{ "--order": order++ } as CSSProperties}
-            className="island-rail-tab island-rail-end island-rail-threads"
-          >
-            <Icon name="done" size={15} />
-          </button>
-        </Tooltip>
-      ) : null}
-      <Tooltip label="All threads" shortcut="Ctrl Shift F" side="top">
-        <button
-          type="button"
-          data-rail-tab
-          data-island-threads
-          aria-label="All threads"
-          aria-expanded={threadsOpen}
-          aria-haspopup="dialog"
-          aria-keyshortcuts="Control+Shift+F"
-          onClick={onThreads}
-          style={{ "--order": order++ } as CSSProperties}
-          className="island-rail-tab island-rail-end island-rail-threads"
-        >
-          <Icon name="conversations" size={15} />
-        </button>
-      </Tooltip>
-      {rests ? (
-        <DropdownMenu modal={false}>
-          <Tooltip label="When I'm not using the island" side="top">
-            <DropdownMenuTrigger
-              data-rail-tab
-              data-island-rest
-              aria-label="When I'm not using the island"
-              style={{ "--order": order++ } as CSSProperties}
-              className="island-rail-tab island-rail-end island-rail-threads"
-            >
-              <IslandRestGlyph down={rests === "prism"} />
-            </DropdownMenuTrigger>
-          </Tooltip>
-          <DropdownMenuContent side="top" align="end" layer="toast">
-            <DropdownMenuLabel>When I&apos;m not using it</DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={rests} onValueChange={(value) => onRest(value as IslandRest)}>
-              <DropdownMenuRadioItem value="prism">Stays up</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="icon">Folds into Spectra&apos;s icon</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="edge">Hides below the screen</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
+      {/* A question whose tab is past the edge: the edge says that one waits there. */}
+      {beyond.map((side) => (
+        <span key={side} aria-hidden data-side={side} className="island-rail-beyond" />
+      ))}
     </div>
-  );
-}
-
-/** An arrow at the screen's edge: down onto it, or up off it. */
-function IslandRestGlyph({ down }: { down: boolean }) {
-  return (
-    <svg aria-hidden width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2.5 13.5h11" />
-      <path d={down ? "M8 2.5v7.7M5 7.3l3 3 3-3" : "M8 10.5V3M5 6l3-3 3 3"} />
-    </svg>
   );
 }
 
@@ -295,11 +217,42 @@ function useOverflow(ref: RefObject<HTMLElement | null>, contents: string) {
   return overflow;
 }
 
+const NO_SIDES: readonly ("start" | "end")[] = [];
+
+/** The sides past which a tab with a question on it stands. */
+function useWaitingBeyond(ref: RefObject<HTMLElement | null>, waiting: ReadonlyMap<string, number>, { start, end }: { start: boolean; end: boolean }) {
+  const [sides, setSides] = useState<readonly ("start" | "end")[]>(NO_SIDES);
+  /** Which wait, in words: the map is made again on every draw. */
+  const some = [...waiting.keys()].join(" ");
+  useEffect(() => {
+    const row = ref.current;
+    // Nothing waits, or no tab is out of sight: nothing to measure.
+    if (!row || !some || (!start && !end)) return;
+    const look = () => {
+      const box = row.getBoundingClientRect();
+      const found = new Set<"start" | "end">();
+      for (const mark of row.querySelectorAll("[data-tab-waiting]")) {
+        const tab = mark.closest("[data-island-tab]")!.getBoundingClientRect();
+        if (tab.right > box.right + 8) found.add("end");
+        else if (tab.left < box.left - 8) found.add("start");
+      }
+      setSides((now) => (now.length === found.size && now.every((side) => found.has(side)) ? now : [...found]));
+    };
+    look();
+    row.addEventListener("scroll", look, { passive: true });
+    row.addEventListener("transitionend", look);
+    return () => {
+      row.removeEventListener("scroll", look);
+      row.removeEventListener("transitionend", look);
+    };
+  }, [ref, some, start, end]);
+  return some && (start || end) ? sides : NO_SIDES;
+}
+
 function RailTab({
   tab,
   order,
   current,
-  settled,
   lifted,
   tabRefs,
   handlers,
@@ -309,8 +262,6 @@ function RailTab({
   tab: IslandTab;
   order: number;
   current: boolean;
-  /** The hand is away: a tab still standing has the room for its whole title. */
-  settled: boolean;
   lifted: boolean;
   tabRefs: RefObject<Map<string, HTMLButtonElement>>;
   handlers: RailHandlers;
@@ -374,9 +325,8 @@ function RailTab({
       }}
       className={cn("island-rail-tab", lifted && "opacity-0")}
     >
-      <TabCue tab={tab} />
-      <span data-tab-title className="min-w-0 truncate">
-        {settled && (current || state !== "seen") ? tab.title : tabTitle(tab.title)}
+      <span data-tab-title className="island-tab-title">
+        {tab.title}
       </span>
       {waiting ? (
         <span data-tab-waiting aria-hidden className="island-tab-waiting">
@@ -448,17 +398,16 @@ export function RailGhost({ ghost, tab, ghostRef }: { ghost: TabGhostRect; tab: 
       style={{ left: ghost.left, top: ghost.top, width: ghost.width, height: ghost.height }}
       className="island-rail-tab island-rail-ghost pointer-events-none fixed z-composer-dock will-change-transform"
     >
-      {tab ? <TabCue tab={tab} /> : null}
-      <span data-tab-title className="min-w-0 truncate">
-        {tab ? tabTitle(tab.title) : ""}
+      <span data-tab-title className="island-tab-title">
+        {tab?.title}
       </span>
     </div>
   );
 }
 
 /**
- * Where the rail stands: on the top edge of the island's shape, within its
- * straight part. It follows the shape as it changes and grows: its height and
+ * Where the rail stands: on the top edge of the island's shape, from corner
+ * to corner. It follows the shape as it changes and grows: its height and
  * room are written straight onto `band`, so a bar changing width frame by
  * frame draws nothing in React; only a new shape, or a new line, does.
  */
@@ -473,10 +422,14 @@ export function useRailSeat(shape: string | null, find: () => HTMLElement | null
     const observer = new ResizeObserver(() => {
       const height = element.offsetHeight;
       const radius = Math.min(parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, height / 2);
-      band.current?.style.setProperty("--rail-room", `${element.offsetWidth - 2 * radius}px`);
-      // The band keeps 16px under the bar; the rail's box ends two pixels inside its top edge,
-      // over the edge and the light along it, so the tab in hand covers both and is one paper with the bar.
-      band.current?.style.setProperty("--rail-seat", `${16 + height - 2}px`);
+      // It begins as near the corners as its tabs still stand on the edge.
+      const inset = radius - Math.sqrt(Math.max(0, radius * radius - Math.max(0, radius - RAIL_DROP) ** 2));
+      const room = element.offsetWidth - 2 * inset;
+      band.current?.style.setProperty("--rail-room", `${room}px`);
+      band.current?.style.setProperty("--rail-fit", String(Math.max(1, Math.floor((room - RAIL_NEW - RAIL_DIVIDER - RAIL_FADE) / (RAIL_LEAST + RAIL_GAP)))));
+      // The rail's box ends two pixels inside the bar's top edge, over the edge and the light along it, so the tab
+      // in hand covers both and is one paper with the bar. What is kept under the bar is the CSS's (--island-under).
+      band.current?.style.setProperty("--rail-seat", `${height - 2}px`);
       const before = seen.current;
       if (before?.shape === shape && before.height === height && before.follows) return;
       seen.current = { shape, height, follows: before?.shape === shape };
@@ -486,14 +439,4 @@ export function useRailSeat(shape: string | null, find: () => HTMLElement | null
     return () => observer.disconnect();
   }, [band, find, shape]);
   return seat?.shape === shape ? seat : null;
-}
-
-export function TabCue({ tab }: { tab: IslandTab }) {
-  if (tab.status === "working") return <WorkingMark />;
-  if (tab.status === "needs") return <span aria-hidden className="island-needs-glint size-2 shrink-0 rounded-full" />;
-  if (tab.status === "problem") return <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--danger)]" />;
-  if (tab.state === "cancelled") return <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--text-tertiary)]" />;
-  // Read, a work's tab says that it is a work.
-  if (tab.workId && tab.seen) return <Icon name="work" size={14} className="text-[var(--text-secondary)]" />;
-  return <Icon name="done" size={14} className={tab.seen ? "text-[var(--text-tertiary)]" : "text-[var(--success)]"} />;
 }

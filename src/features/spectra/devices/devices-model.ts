@@ -17,7 +17,7 @@ import {
 import { humanizePublicFailure } from "../bridge/humanize";
 import type { SyncBacklog } from "./sync-backlog";
 import type { ContentDirection } from "../../../../shared/sync-policy";
-import { areaChoice, type StoredPermissionPreferences } from "../settings/schema/ai-permissions";
+import type { Permissions } from "../../../../shared/permissions";
 
 /** A computer counts as online when it reported within this window. */
 /** Bridge reports in every 15 minutes, or at once when something about it changes. */
@@ -469,10 +469,10 @@ export function writesBack(direction: ContentDirection | undefined): boolean {
 
 export function nativeWritesChoice(
   direction: ContentDirection | undefined,
-  permissions: StoredPermissionPreferences,
+  permissions: Permissions,
 ): NativeWrites {
   if (!writesBack(direction)) return "never";
-  return areaChoice(permissions, "desktop") === "allow" ? "always" : "ask";
+  return permissions.rows.desktop === "allow" ? "always" : "ask";
 }
 
 /**

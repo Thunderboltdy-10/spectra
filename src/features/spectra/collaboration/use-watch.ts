@@ -1,6 +1,6 @@
 "use client";
 
-import { followAiActor, useFollowAi } from "./follow-ai";
+import { followAiActor, hasEnded, useFollowAi } from "./follow-ai";
 
 export type Watch = {
   watching: boolean;
@@ -13,7 +13,7 @@ export type Watch = {
 export function useWatch(runId: string | null | undefined): Watch {
   const follow = useFollowAi();
   const watching = follow.following && (!runId || follow.followedActorId === null || follow.followedActorId === runId);
-  const actor = runId ?? follow.leftActorId ?? follow.location?.actorId ?? null;
+  const actor = runId ?? [follow.leftActorId, follow.location?.actorId].find((id) => id && !hasEnded(id)) ?? null;
   return {
     watching,
     label: watching ? "Stop watching" : actor && follow.leftActorId === actor ? "Back to Spectra" : "Watch",

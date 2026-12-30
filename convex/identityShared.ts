@@ -1,5 +1,6 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
+import { looksOnly } from "../shared/looking-only";
 import { noteCaller, noteCallerSchool } from "./usageLog";
 
 export type IdentityCtx = QueryCtx | MutationCtx;
@@ -72,6 +73,8 @@ export async function getAuthenticatedActor(ctx: IdentityCtx) {
     schoolId: school._id,
     schoolRole: membership.role,
     membershipId: membership._id,
+    /** Asked from a page that may only look (shared/looking-only.ts). */
+    ...(looksOnly(await ctx.auth.getUserIdentity()) ? { looksOnly: true as const } : {}),
   };
 }
 

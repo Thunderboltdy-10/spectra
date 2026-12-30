@@ -5,8 +5,14 @@ import { pinchAsWheel } from "@/lib/pinch-as-wheel";
 import { IslandMark } from "@/components/ui/island-marks";
 import { StudioNote } from "./studio-note";
 import { isDefaultView, openingView } from "../whiteboard/view";
+import { registerPanned } from "../hand/pan";
+import { useBeingWritten } from "../collaboration/local-only";
+import { getFollowedAiActorId, isFollowingAi } from "../collaboration/follow-ai";
 import { loadPdfjs, pdfParts } from "@/lib/pdfjs";
+import { EMBEDDED, placedSize } from "../presentation/embed-object";
+import { embedOfRegion } from "../references/embed-region";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
+import { exportNow } from "../files/export-now";
 import { StudioToolPane } from "./studio-pane";
 import { describeFailure } from "@/components/ui/truthful-state";
 import {
@@ -146,6 +152,7 @@ import {
 import { projectBindingsFromIr } from "../capabilities";
 import { enforcePdfInput } from "../../../../shared/parser-limits";
 import { ArtifactEmbedById } from "./artifact-embed-host";
+import { freePlace } from "../whiteboard/free-place";
 import { ArtifactRichTextEditor } from "./artifact-rich-text-editor";
 import { SpectraStoredText } from "./spectra-rich-content";
 import {
@@ -154,6 +161,7 @@ import {
 } from "./artifact-studio-file-utils";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { cleanOfficeHtml, pastedFiles } from "../rich-content/clipboard";
+import { useCopiedEmbeds, withOwnEmbeds } from "./use-copied-embeds";
 import { generateJSON } from "@tiptap/core";
 import { richContentFromProseMirror, richContentFromStored, richContentToMarkdown, richContentToPlainText } from "../rich-content";
 import { fieldExtensions } from "../editor/field-extensions";
@@ -416,9 +424,6 @@ const BOARD_OBJECTS = [
   ["frame", Frame, "Frame"],
   ["card", BoxSelect, "Card"],
   ["table", Table2, "Table"],
-  // D15: "artifact" is not a user-facing word. This inserts a live reference to
-  // other work, which is what the label now says.
-  ["embed", Link2, "Linked work"],
 ] as const satisfies readonly (readonly [Tool, LucideIcon, string])[];
 
 /** The side panels, in the order the menu lists them. `true` means it edits. */
@@ -1057,7 +1062,7 @@ function BoardNode({
         </span>
       ) : node.type === "embed" && typeof content.embedId === "string" ? (
         <div className="h-full w-full overflow-auto rounded-card">
-          <ArtifactEmbedById embedId={content.embedId} editInPlace={!readOnly && !compact} />
+          <ArtifactEmbedById embedId={content.embedId} editInPlace={!readOnly && !compact} seamless boxed held={!readOnly && !compact && !selected} className="h-full" />
         </div>
       ) : node.type === "embed" ? (
         <div
@@ -1432,6 +1437,7 @@ export function WhiteboardStudio({
   const removeReference = useMutation(api.artifactEmbeds.remove);
   const removeReferences = useMutation(api.artifactEmbeds.removeMany);
   const restoreReference = useMutation(api.artifactEmbeds.restore);
+  const copyEmbeds = useCopiedEmbeds(artifactId);
   const board = useMemo(() => normalizeWhiteboardContent(content), [content]);
   const committedBoard = useMemo(
     () => committedContent === undefined ? null : normalizeWhiteboardContent(committedContent),
@@ -1679,8 +1685,10 @@ export function WhiteboardStudio({
     ? eraserPreview.filter((node) => node.pageId === page.id && !node.hidden && layerById.get(node.layerId)?.visible)
     : nodes,
   [eraserPreview, layerById, nodes, page.id]);
+  // While it is being written all of it is there: what is written next may be anywhere on it.
+  const beingWritten = useBeingWritten();
   const renderedNodes = useMemo(() => {
-    const margin = 520 / Math.max(viewport.zoom, 0.05);
+    const margin = beingWritten ? Number.POSITIVE_INFINITY : 520 / Math.max(viewport.zoom, 0.05);
     const left = viewport.x - margin;
     const top = viewport.y - margin;
     const right = viewport.x + canvasSize.width / viewport.zoom + margin;
@@ -1704,6 +1712,7 @@ export function WhiteboardStudio({
     canvasSize.width,
     previewNodes,
     gestureBoxes,
+    beingWritten,
   ]);
   const inkOnPaper = useMemo(() => paperUnderInk(renderedNodes), [renderedNodes]);
   const inkPictures = useMemo(() => renderedNodes.filter((node) => node.type === "image"), [renderedNodes]);
@@ -2020,7 +2029,7 @@ export function WhiteboardStudio({
     () =>
       spectraBus.handle(
         "reference.insert",
-        async ({ hostWorkId, target, reference: suppliedReference }) => {
+        async ({ hostWorkId, target, reference: suppliedReference, source, place: dropped }) => {
           if (hostWorkId !== artifactId) return;
           if (readOnly)
             throw new Error(
@@ -2037,9 +2046,10 @@ export function WhiteboardStudio({
             throw new Error(
               "Unlock a visible board layer before embedding another artifact.",
             );
-          // Added by right-clicking the board, it lands where that was.
-          const center = referencePointRef.current
-            ? { x: referencePointRef.current.x + 200, y: referencePointRef.current.y + 150 }
+          // Added by right-clicking the board or dropped on it, it lands where that was.
+          const pointed = dropped && dropped !== "end" ? boardVerbs.current.worldPoint(dropped.x, dropped.y) : referencePointRef.current;
+          const center = pointed
+            ? { x: pointed.x + 200, y: pointed.y + 150 }
             : {
                 x:
                   viewport.x +
@@ -2105,16 +2115,22 @@ export function WhiteboardStudio({
             reference = { ...reference, containerRegionId: node.id };
           }
           node.content = reference;
+          const size = placedSize(source?.type ?? target?.workType, reference.displayPreferences);
+          const spot = pointed
+            ? { x: center.x - size.width / 2, y: center.y - size.height / 2 }
+            : freePlace(board.nodes.filter((other) => other.pageId === page.id && !other.hidden), size, center);
+          Object.assign(node, size, { x: place(spot.x), y: place(spot.y) });
+          node.semanticLabel = EMBEDDED;
           mutate((draft) => draft.nodes.push(node));
-          setSelectedNodeId(node.id);
-          onActiveRegionChange?.(node.id);
+          boardVerbs.current.revealNode(node);
           setTool("select");
           return { status: "completed", message: "Embedded." };
         },
       ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `boardVerbs` is a ref, made further down
     [
       artifactId,
-      board.nodes.length,
+      board.nodes,
       board.settings?.gridSize,
       board.settings?.snapToGrid,
       createReference,
@@ -2460,9 +2476,8 @@ export function WhiteboardStudio({
     }));
   }, [canvasSize.height, canvasSize.width, frameBox, nodes, setViewport, viewport.y, viewport.zoom]);
 
-  // Following the AI's pen: when it writes something out of view, the board
-  // glides to it (and to its page) the way a collaborator's cursor is
-  // followed, once per object, never while the person is holding something
+  // Watching Spectra: when it writes something out of view, the board
+  // glides to it (and to its page), once per object, never while the person is holding something
   // or typing, and without a zoom unless what it wrote would not fit.
   const followedRef = useRef(new Set<string>());
   const glideRef = useRef(0);
@@ -2479,9 +2494,13 @@ export function WhiteboardStudio({
     const touched = all.filter((node, index) =>
       !node.hidden && !followedRef.current.has(node.id) && (named.has(node.id) || named.has(String(index))));
     if (!touched.length || touched.length > 12) return;
+    // The view is the person's unless they watch.
+    if (!isFollowingAi() && !getFollowedAiActorId()) return;
     for (const node of touched) followedRef.current.add(node.id);
     if (dragRef.current || document.activeElement?.closest?.(".whiteboard-node-text[data-editing='true'], .ProseMirror")) return;
     const pageId = touched.some((node) => node.pageId === viewport.pageId) ? viewport.pageId : touched[0]!.pageId;
+    // Near enough to be drawn, its cursor brings the board along (hand/pan.ts).
+    if (pageId === viewport.pageId && touched.some((node) => renderedNodeIds.has(node.id))) return;
     const box = boundsOf(touched.filter((node) => node.pageId === pageId));
     if (!box) return;
     const width = Math.max(1, canvasSize.width), height = Math.max(1, canvasSize.height);
@@ -2570,8 +2589,9 @@ export function WhiteboardStudio({
   // frame it. The canvas pans rather than scrolls, so the landing only marks.
   const landOnNode = useCallback(
     (region: WorkRegion): AnchorLanding | null => {
+      const embedId = embedOfRegion(region);
       const named =
-        board.nodes.find((node) => node.id === region.id && !node.hidden) ??
+        board.nodes.find((node) => (embedId ? node.type === "embed" && objectRecord(node.content).embedId === embedId : node.id === region.id) && !node.hidden) ??
         (() => {
           const edge = board.edges.find((candidate) => candidate.id === region.id);
           return edge ? board.nodes.find((node) => node.id === edge.from && !node.hidden) : undefined;
@@ -2593,7 +2613,7 @@ export function WhiteboardStudio({
   );
   useOpenAnchor(artifactId, landOnNode);
 
-  const boardVerbs = useLatest({ addNode, deleteSelected, duplicateSelected, pasteTextNode, worldPoint });
+  const boardVerbs = useLatest({ addNode, deleteSelected, duplicateSelected, pasteTextNode, revealNode, worldPoint });
   useStudioContextItems(({ target, x, y }) => {
     referencePointRef.current = null;
     if (target.closest("[data-reference-id]")) return null;
@@ -2614,6 +2634,7 @@ export function WhiteboardStudio({
       { key: "add-note", label: "Add a note here", onSelect: () => boardVerbs.current.addNode("note", at.x, at.y) },
       { key: "add-text", label: "Add text here", onSelect: () => boardVerbs.current.addNode("text", at.x, at.y) },
       { key: "add-shape", label: "Add a shape here", onSelect: () => boardVerbs.current.addNode("shape", at.x, at.y) },
+      { key: "add-embed", label: "Show an artifact here", onSelect: () => void spectraBus.command("reference.add", { hostWorkId: artifactId, at: { x, y } }) },
       {
         key: "paste-note",
         label: "Paste as a note",
@@ -3479,6 +3500,20 @@ export function WhiteboardStudio({
     canvasRef.current = element;
     setWheelTarget(element);
   }, []);
+  // Someone watching is brought along by Spectra's cursor (hand/pan.ts).
+  const pannedRef = useLatest({
+    view: () => camera.current,
+    paint: (view: { x: number; y: number; zoom: number }) => previewCamera({ ...camera.current, ...view }),
+    whole: () => openingView(boundsOf(nodes), canvasSizeRef.current),
+  });
+  useEffect(() => {
+    if (!wheelTarget) return;
+    return registerPanned(wheelTarget, {
+      view: () => pannedRef.current.view(),
+      paint: (view) => pannedRef.current.paint(view),
+      whole: () => pannedRef.current.whole(),
+    });
+  }, [pannedRef, wheelTarget]);
   useEffect(() => {
     if (!wheelTarget) return;
     const listener = (event: WheelEvent) => wheel(event);
@@ -3746,18 +3781,33 @@ export function WhiteboardStudio({
     const originals = board.nodes.filter((node) =>
       selectedNodeIds.includes(node.id),
     );
-    insertCopies(originals, board.edges, gridSize * 2);
+    void insertCopies(originals, board.edges, gridSize * 2);
   }
 
-  function insertCopies(
-    originals: WhiteboardNode[],
+  async function insertCopies(
+    copied: WhiteboardNode[],
     edges: readonly WhiteboardEdge[],
     offset: number,
   ) {
-    if (!originals.length || readOnly) return;
+    if (!copied.length || readOnly) return;
     const idMap = new Map(
-      originals.map((node) => [node.id, `${node.type}-${uniqueToken()}`]),
+      copied.map((node) => [node.id, `${node.type}-${uniqueToken()}`]),
     );
+    let originals = copied;
+    try {
+      originals = await withOwnEmbeds(
+        copied,
+        (node) => (node.type === "embed" && typeof objectRecord(node.content).embedId === "string" ? String(objectRecord(node.content).embedId) : null),
+        (node) => idMap.get(node.id)!,
+        (node, embedId) => ({ ...node, content: { ...objectRecord(node.content), embedId, containerId: artifactId, containerRegionId: idMap.get(node.id), placementOperationId: undefined } as WhiteboardNode["content"] }),
+        copyEmbeds,
+      );
+    } catch (error) {
+      setIoNotice(describeFailure(error, { fallback: "The embedded artifact could not be copied." }).message);
+      return;
+    }
+    for (const node of copied) if (!originals.some((kept) => kept.id === node.id)) idMap.delete(node.id);
+    if (!originals.length) return;
     const top = board.nodes.length + 1;
     // A copy is a new object: OneNote's ids stay with the original, or both
     // would write to the one object OneNote holds. It lands on a layer here.
@@ -4014,7 +4064,7 @@ export function WhiteboardStudio({
       ) {
         event.preventDefault();
         copied.pastes += 1;
-        insertCopies(copied.nodes, copied.edges, gridSize * 2 * copied.pastes);
+        void insertCopies(copied.nodes, copied.edges, gridSize * 2 * copied.pastes);
         return;
       }
       // Text from a document or a page keeps its headings, lists, emphasis and colour.
@@ -4211,49 +4261,17 @@ export function WhiteboardStudio({
     return buildWhiteboardSvg(board, page.id, exportScope());
   }
 
-  async function rasterizeSvg(svg: string) {
-    const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
-    const viewBox = parsed.documentElement
-      .getAttribute("viewBox")
-      ?.trim()
-      .split(/\s+/)
-      .map(Number);
-    if (
-      !viewBox ||
-      viewBox.length !== 4 ||
-      viewBox.some((value) => !Number.isFinite(value))
-    )
-      throw new Error("The export canvas has invalid dimensions.");
-    const [, , sourceWidth, sourceHeight] = viewBox;
-    const scale = Math.min(2, 8192 / Math.max(sourceWidth, sourceHeight), 1.5);
-    const width = Math.max(1, Math.round(sourceWidth * scale));
-    const height = Math.max(1, Math.round(sourceHeight * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context)
-      throw new Error("This browser cannot render the board export.");
-    const sourceUrl = URL.createObjectURL(
-      new Blob([svg], { type: "image/svg+xml;charset=utf-8" }),
-    );
-    try {
-      const image = new Image();
-      image.decoding = "async";
-      await new Promise<void>((resolve, reject) => {
-        image.onload = () => resolve();
-        image.onerror = () =>
-          reject(new Error("The board could not be rasterized."));
-        image.src = sourceUrl;
-      });
-      context.drawImage(image, 0, 0, width, height);
-    } finally {
-      URL.revokeObjectURL(sourceUrl);
-    }
-    return { canvas, width, height };
-  }
-
   async function exportBoard(format: "package" | "svg" | "png" | "pdf") {
+    if (format === "png" || format === "pdf") {
+      const chosen = exportScope();
+      // A picked frame goes on its own; otherwise every page does.
+      return exportNow({
+        artifactId,
+        title: chosen ? selectedNode?.semanticLabel || "Frame" : "",
+        kind: "whiteboard",
+        ...(chosen ? { part: { ...board, pages: [page], nodes: board.nodes.filter((node) => chosen.has(node.id)), edges: board.edges.filter((edge) => chosen.has(edge.from) && chosen.has(edge.to)) } } : {}),
+      }, format);
+    }
     setIoNotice(undefined);
     setIoBusy(
       `Preparing ${format === "package" ? "portable package" : format.toUpperCase()}`,
@@ -4265,45 +4283,12 @@ export function WhiteboardStudio({
           "application/json;charset=utf-8",
           buildWhiteboardPackage(board),
         );
-      } else if (format === "svg") {
+      } else {
         downloadBoard(
           exportName("svg"),
           "image/svg+xml;charset=utf-8",
           currentExportSvg(),
         );
-      } else {
-        const { canvas, width, height } =
-          await rasterizeSvg(currentExportSvg());
-        if (format === "png") {
-          const blob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob(
-              (value) =>
-                value
-                  ? resolve(value)
-                  : reject(new Error("PNG encoding failed.")),
-              "image/png",
-            ),
-          );
-          downloadDocumentBlob(exportName("png"), blob);
-        } else {
-          const { jsPDF } = await import("jspdf");
-          const orientation = width >= height ? "landscape" : "portrait";
-          const pdf = new jsPDF({
-            orientation,
-            unit: "px",
-            format: [width, height],
-            hotfixes: ["px_scaling"],
-          });
-          pdf.addImage(
-            canvas.toDataURL("image/png"),
-            "PNG",
-            0,
-            0,
-            width,
-            height,
-          );
-          downloadDocumentBlob(exportName("pdf"), pdf.output("blob"));
-        }
       }
       setIoNotice(
         selectedNode?.type === "frame"
@@ -4955,7 +4940,11 @@ export function WhiteboardStudio({
                   }
                   asset={
                     typeof source.assetId === "string"
-                      ? assetMap.get(source.assetId)
+                      ? (assetMap.get(source.assetId) ??
+                        // Put in by somebody else since this page read the list: shown from its own address.
+                        (node.type === "image" && !assetsLoading
+                          ? { assetId: source.assetId, status: "active", downloadUrl: `/api/spectra/assets/content?assetId=${encodeURIComponent(source.assetId)}` }
+                          : undefined))
                       : undefined
                   }
                   assetsLoading={assetsLoading}
@@ -5222,6 +5211,8 @@ export function WhiteboardStudio({
       onSelect: () => fileInputRef.current?.click(),
     },
     ...BOARD_OBJECTS.map(([id, icon, label]) => toolBinding(id, icon, label, "Insert", "Objects")),
+    // Chosen before it stands there, in the picker every page uses.
+    toolBinding("embed", Link2, "Artifact", "Insert", "Objects", { active: false, onSelect: () => void spectraBus.command("reference.add", { hostWorkId: artifactId }) }),
     {
       id: "panel-templates",
       label: "Templates",

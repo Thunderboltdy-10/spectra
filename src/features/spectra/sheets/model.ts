@@ -345,6 +345,8 @@ export type SheetsContent = {
     semanticDigest: string;
     recognizedFormulaFunctions: string[];
     date1904?: boolean;
+    /** How much of the file was read into the page (XLSX_READING). */
+    reading?: number;
   };
 };
 
@@ -422,7 +424,8 @@ export function parseRange(value: string): CellRange | null {
       end: { row: end, column: EXCEL_MAX_COL - 1 },
     });
   }
-  const [startText, endText = startText] = text.split(":", 2);
+  // Excel fixes cells with "$" where it names them, as a graph does its own.
+  const [startText, endText = startText] = text.split(":", 2).map((cell) => cell.replace(/^\$?([A-Z]+)\$?([1-9][0-9]*)$/, "$1$2"));
   const start = parseAddress(startText ?? "");
   const end = parseAddress(endText ?? "");
   return start && end ? normalizeRange({ start, end }) : null;
@@ -1064,6 +1067,7 @@ export function normalizeSheetsContent(value: unknown): SheetsContent {
                 : [],
             ),
           ...(nativeBindingSource.date1904 === true ? { date1904: true } : {}),
+          ...(Number.isInteger(nativeBindingSource.reading) && Number(nativeBindingSource.reading) > 0 ? { reading: Number(nativeBindingSource.reading) } : {}),
         }
       : undefined;
   return {
@@ -1368,6 +1372,25 @@ function xlookupApproximatePosition(
   return position;
 }
 
+/** `*` for any run of letters and `?` for one. Goes back to the last `*` only, so twenty of them take no longer than two. */
+function matchesWildcards(text: string, pattern: string) {
+  let at = 0, from = 0, star = -1, held = 0;
+  while (at < text.length) {
+    if (pattern[from] === "*") {
+      star = from++;
+      held = at;
+    } else if (from < pattern.length && (pattern[from] === "?" || pattern[from] === text[at])) {
+      at += 1;
+      from += 1;
+    } else if (star >= 0) {
+      from = star + 1;
+      at = ++held;
+    } else return false;
+  }
+  while (pattern[from] === "*") from += 1;
+  return from === pattern.length;
+}
+
 function formulaCriteriaMatches(value: SheetScalar, criterion: SheetScalar) {
   if (typeof criterion !== "string") return value === criterion;
   const match = /^(<=|>=|<>|=|<|>)([\s\S]*)$/.exec(criterion);
@@ -1391,13 +1414,7 @@ function formulaCriteriaMatches(value: SheetScalar, criterion: SheetScalar) {
   if (operator === ">") return comparison > 0;
   if (operator === "<=") return comparison <= 0;
   if (operator === ">=") return comparison >= 0;
-  if (rawExpected.includes("*") || rawExpected.includes("?")) {
-    const expression = rawExpected
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .replaceAll("*", ".*")
-      .replaceAll("?", ".");
-    return new RegExp(`^${expression}$`, "i").test(String(value ?? ""));
-  }
+  if (rawExpected.includes("*") || rawExpected.includes("?")) return matchesWildcards(String(value ?? "").toLowerCase(), rawExpected.toLowerCase());
   return comparison === 0;
 }
 

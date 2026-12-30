@@ -320,8 +320,9 @@ function PointAt({ answer, busy, onChange }: PartProps) {
           <footer>{picked.title}</footer>
         </blockquote>
       ) : null}
-      <button type="button" className="spectra-answer-press" disabled={busy || pointing} onClick={begin}>
-        {pointing ? "Press the part you mean" : picked ? "Point at another part" : "Point at it"}
+      <button type="button" className="spectra-answer-option" disabled={busy || pointing} onClick={begin}>
+        <span aria-hidden className="spectra-answer-mark" />
+        <span className="spectra-answer-label">{pointing ? "Press the part you mean" : picked ? "Point at another part" : "Point at it"}</span>
       </button>
       {nothing ? <p className="text-caption text-[var(--text-secondary)]">Open the artifact first, then point at the part.</p> : null}
     </div>

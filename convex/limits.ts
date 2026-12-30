@@ -20,7 +20,7 @@ import { ENDED_KEEP_MS, LIMITS, NO_END, endOfDay, limitWords, winningOverride, t
 
 type Ctx = QueryCtx | MutationCtx;
 
-const vLimit = v.union(v.literal("ai_month"), v.literal("storage"));
+const vLimit = v.union(v.literal("ai_month"), v.literal("storage"), v.literal("helpers_thread"), v.literal("helpers_project"));
 const vScope = v.union(v.literal("everyone"), v.literal("school"), v.literal("person"));
 
 /** Rebuilds every person's storage from the storage ledger, a few people at a time. */
@@ -146,6 +146,11 @@ export const forTarget = query({
   },
 });
 
+/** Helpers that wait for a place start at once when there are more of them. */
+async function makeRoomForHelpers(ctx: MutationCtx, limit: LimitId) {
+  if (LIMITS[limit].unit === "count") await ctx.scheduler.runAfter(0, internal.helpers.sweep, { now: true });
+}
+
 /** Sets an override. Scope "person" names a person, "school" a school; "everyone" neither. */
 export const add = mutation({
   args: {
@@ -203,6 +208,7 @@ export const add = mutation({
       metadata: { scope: args.scope, limit: args.limit, value: Math.round(args.value), ...(until !== undefined ? { until } : {}) },
       retentionClass: "security",
     });
+    await makeRoomForHelpers(ctx, args.limit);
     return { id, endsAt: until ?? null };
   },
 });
@@ -225,6 +231,7 @@ export const end = mutation({
       metadata: { scope: row.scope, limit: row.limit },
       retentionClass: "security",
     });
+    await makeRoomForHelpers(ctx, row.limit);
     return { ended: true };
   },
 });
@@ -238,14 +245,14 @@ async function schoolAdmin(ctx: Ctx, operatorSessionId?: Id<"operatorSchoolSessi
   return { actor, school };
 }
 
-/** The school admin sees the school's limits read-only, and the people given more. Never what anyone used them for. */
+/** The school admin sees the school's AI and storage read-only, and the people given more. Never what anyone used them for. */
 export const school = query({
   args: { operatorSessionId: v.optional(v.id("operatorSchoolSessions")) },
   handler: async (ctx, args) => {
     const { school } = await schoolAdmin(ctx, args.operatorSessionId);
     const now = Date.now();
     const limits = await Promise.all(
-      (Object.keys(LIMITS) as LimitId[]).map(async (limit) => {
+      (["ai_month", "storage"] as const).map(async (limit) => {
         const effective = await effectiveLimit(ctx, { schoolId: school._id }, limit, now);
         const people = await ctx.db
           .query("limitOverrides")
@@ -272,7 +279,7 @@ export const school = query({
 /** "Ask for more": a request to the superadmin, for the school or one person in it. */
 export const askForMore = mutation({
   args: {
-    limit: vLimit,
+    limit: v.union(v.literal("ai_month"), v.literal("storage")),
     accountId: v.optional(v.id("accounts")),
     why: v.optional(v.string()),
     operatorSessionId: v.optional(v.id("operatorSchoolSessions")),

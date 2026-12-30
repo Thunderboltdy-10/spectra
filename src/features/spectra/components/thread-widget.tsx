@@ -9,6 +9,8 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import type { LiveWidget } from "../ai/harness-exchange";
 import { WIDGET_LIMITS } from "../widgets/widget-document";
+import { readExportedFile } from "../../../../shared/exported-file";
+import { ExportedFileCard } from "./exported-file-card";
 import { VisualFrame } from "./visual-frame";
 
 /*
@@ -26,7 +28,8 @@ export function messageWidgets(metadata: Record<string, unknown> | undefined): L
     if (typeof value.id !== "string" || typeof value.title !== "string" || typeof value.html !== "string") return [];
     if (value.html.length > WIDGET_LIMITS.maxHtmlChars) return [];
     const textAt = typeof value.textAt === "number" && Number.isFinite(value.textAt) && value.textAt >= 0 ? value.textAt : undefined;
-    return [{ id: value.id, title: value.title, html: value.html, ...(textAt !== undefined ? { textAt } : {}) }];
+    const file = value.file ? readExportedFile(value.file) : null;
+    return [{ id: value.id, title: value.title, html: value.html, ...(file ? { file } : {}), ...(textAt !== undefined ? { textAt } : {}) }];
   });
 }
 
@@ -118,9 +121,10 @@ export function HarnessWidgets({
   if (!widgets?.length) return null;
   return (
     <div className="mt-4 space-y-3">
-      {widgets.map((widget) => (
-        <ThreadWidget key={widget.id} widget={widget} threadId={threadId} onOpenArtifact={onOpenArtifact} />
-      ))}
+      {widgets.map((widget) => {
+        const file = widget.file ? readExportedFile(widget.file) : null;
+        return file ? <ExportedFileCard key={widget.id} file={file} /> : <ThreadWidget key={widget.id} widget={widget} threadId={threadId} onOpenArtifact={onOpenArtifact} />;
+      })}
     </div>
   );
 }

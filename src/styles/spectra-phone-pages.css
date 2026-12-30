@@ -55,7 +55,7 @@ html[data-spectra-phone] .library-bar .surface-bar-search {
   height: 44px;
   background: var(--bg-secondary);
 }
-html[data-spectra-phone] .library-bar .surface-bar-search:not(:focus-within, :has(input:not(:placeholder-shown))) {
+html[data-spectra-phone] .library-bar .surface-bar-search:not(:focus-within, :has(input:not(:placeholder-shown), .search-label)) {
   position: relative;
   inset: auto;
   width: 44px;

@@ -11,6 +11,7 @@ import { workTypeMeta } from "../artifacts/presentation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { PublishedCodeRuntime } from "../components/published-code-runtime";
+import { PaperEmbedSlot } from "../files/paper-stage";
 import { BoardView } from "../whiteboard/board-view";
 import { sheetCellEntries } from "../../../../shared/sheet-cells";
 import { requestSpectra } from "../data/request";
@@ -145,6 +146,17 @@ function ArtifactCard({
         </span>
       </span>
     </button>
+  );
+}
+
+function EmbedNotShared() {
+  return (
+    <span className="board-view-placeholder">
+      <span>
+        <strong className="block font-medium">Embedded artifact</strong>
+        It isn&apos;t part of this link
+      </span>
+    </span>
   );
 }
 
@@ -413,7 +425,12 @@ export function ArtifactContent({ artifact }: { artifact: PublicArtifact }) {
             ))}
           </div>
         ) : null}
-        {artifact.blueprintKey === "whiteboard" ? <BoardView content={artifact.content} /> : null}
+        {artifact.blueprintKey === "whiteboard" ? (
+          // A link shares this board alone: another artifact standing on it has its place, not its name, and is never asked for.
+          <PaperEmbedSlot.Provider value={() => <EmbedNotShared />}>
+            <BoardView content={artifact.content} />
+          </PaperEmbedSlot.Provider>
+        ) : null}
         {artifact.blueprintKey === "agent" ? (
           <div className="rounded-surface border border-[var(--border-default)] bg-[var(--bg-primary)] p-5">
             <span className="text-micro font-semibold text-[var(--brand-primary)]">

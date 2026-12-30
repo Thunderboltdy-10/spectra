@@ -835,6 +835,7 @@ export const sheetsContentSchema = lazily(() => z
           .array(z.string().min(1).max(120))
           .max(500),
         date1904: z.boolean().optional(),
+        reading: z.number().int().positive().optional(),
       })
       .strict()
       .optional(),

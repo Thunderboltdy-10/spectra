@@ -51,6 +51,10 @@ export type OrgNodeView = {
   returned?: true;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
   sharedWithWorkspace?: boolean;
+  /** A folder of theirs shared with people (convex/sharedPlaces.ts). */
+  sharedOut?: true;
+  /** Kept to its owner in a shared folder. */
+  keptPrivate?: true;
   /** For links: what they point at, resolved for display. */
   target?: {
     nodeId: Id<"orgNodes">;
@@ -172,6 +176,8 @@ export function baseView(node: OrgNode): OrgNodeView {
     ...(node.returnedAt !== undefined && node.returnedAt > Date.now() - RETURNED_SHOWN_MS ? { returned: true as const } : {}),
     sharedWithWorkspace:
       node.kind === "work" && node.workspaceContextId && sharesWithWorkspace(node) ? true : undefined,
+    ...(node.kind === "folder" && node.sharedAt !== undefined ? { sharedOut: true as const } : {}),
+    ...(node.accessProjection === false ? { keptPrivate: true as const } : {}),
   };
 }
 

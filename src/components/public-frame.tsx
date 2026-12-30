@@ -83,9 +83,9 @@ export function LegalPage({
   );
 }
 
-export function LegalSection({ title, children }: { title: string; children: ReactNode }) {
+export function LegalSection({ id, title, children }: { /** What a link to this section names. */ id?: string; title: string; children: ReactNode }) {
   return (
-    <section className="space-y-2">
+    <section id={id} className="scroll-mt-24 space-y-2">
       <h2 className="text-subhead font-semibold">{title}</h2>
       <div className="space-y-3 text-ui leading-6 text-[var(--text-secondary)]">{children}</div>
     </section>

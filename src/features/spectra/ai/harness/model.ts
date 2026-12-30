@@ -14,9 +14,13 @@ import {
   readOpenRouterAgentTurn,
 } from "../openrouter-stream";
 import { recordProviderUsage } from "../run-usage";
+import { backendFor, type Job } from "./backends";
 import { estimateTokens } from "./compaction";
+import { answerOnce } from "./first-model";
 import type { ModelCaller } from "./loop";
-import { subscriptionOneShot, subscriptionProviderFrom, type RuntimeTarget } from "./subscription-runtime";
+import { subscriptionOneShot } from "./subscription-runtime";
+import { orderOf, SPECTRA, spectraMayAnswer, type ChosenRuntime } from "./who-answers";
+import { onPlan } from "../../../../../shared/models";
 import { jsonSize, traceEvent, traceSpan } from "./run-trace";
 import {
   ProviderUnavailableError,
@@ -43,11 +47,8 @@ const STREAM_IDLE_TIMEOUT_MS = 90_000;
 export const SILENT_THINKING_MS = 4 * 60_000;
 
 export type ModelRequest = {
-  runtime?: RuntimeTarget & {
-    provider?: unknown;
-    /** The run's order after its own runtime: a side call moves on the same way the run does. */
-    then?: readonly string[];
-  };
+  /** The run's own: a side call is answered by whoever the run would start with. */
+  runtime?: ChosenRuntime;
   messages: HarnessMessage[];
   tools?: ProviderToolSpec[];
   toolChoice?: "auto" | "none";
@@ -66,6 +67,8 @@ export type ModelRequest = {
   maxTokens?: number;
   responseFormat?: Record<string, unknown>;
   title?: string;
+  /** Whose work it is (backends.ts): an answer for somebody runs on the first model, anything else on this one. */
+  job?: Job;
   /** Bookkeeping such as a title: the subscription's smallest model. */
   small?: boolean;
   /** Reasoning kept for this tool loop only. See createOpenRouterCaller. */
@@ -168,7 +171,7 @@ class RetryableProviderError extends Error {
 function apiKey() {
   const key = process.env.OPENROUTER_API_KEY?.trim();
   if (!key)
-    throw new ProviderUnavailableError("OpenRouter is not configured for Spectra runs.");
+    throw new ProviderUnavailableError("Spectra AI isn't set up here.");
   return key;
 }
 
@@ -332,8 +335,10 @@ function retryableOnSameRoute(error: unknown) {
 export async function callSpectraModel(request: ModelRequest): Promise<ModelTurn> {
   // Foreground bookkeeping follows the run's choice. Scheduled calls have no
   // computer to depend on and keep their configured OpenRouter route.
-  const subscription =
-    request.tools?.length || request.purpose === "daily" ? null : subscriptionProviderFrom(request.runtime?.provider);
+  const { runtime } = request;
+  const who = request.tools?.length || request.purpose === "daily" ? SPECTRA : orderOf(runtime)[0];
+  if (!who) throw new ProviderUnavailableError("Nobody is left to answer just now.");
+  const subscription = onPlan(who.maker) ? who.maker : null;
   return traceSpan(
     "model.side_call",
     {
@@ -341,22 +346,21 @@ export async function callSpectraModel(request: ModelRequest): Promise<ModelTurn
       purpose: request.purpose,
       reasoning: request.reasoning ?? "default",
       promptChars: jsonSize(request.messages),
-      route: subscription ?? "openrouter",
+      route: subscription ?? backendFor(request.job ?? "small"),
     },
     () =>
       subscription
         ? subscriptionOneShot(subscription, {
-            accountId: request.runtime?.accountId,
-            model: request.runtime?.model,
+            accountId: runtime?.accountId,
+            model: (request.small && runtime?.small?.[subscription]) || who.model,
             messages: request.messages,
             signal: request.signal,
             onText: request.onText,
             onReasoning: request.onReasoning,
-            reasoning: request.reasoning ?? request.runtime?.reasoning,
+            reasoning: request.reasoning ?? runtime?.reasoning,
             responseFormat: request.responseFormat,
             title: request.title,
             purpose: request.purpose,
-            small: request.small,
           }).catch((error: unknown) => {
             // The run itself moves to Spectra's model when the subscription can't be
             // reached; its side calls (the thread's name, notes) follow, or they
@@ -364,14 +368,19 @@ export async function callSpectraModel(request: ModelRequest): Promise<ModelTurn
             if (
               error instanceof ProviderUnavailableError &&
               !request.signal.aborted &&
-              !process.env.SPECTRA_AI_RUNTIME &&
-              request.runtime?.then?.includes("spectra")
+              spectraMayAnswer(runtime)
             )
-              return callOpenRouter(request);
+              return spectraAnswers(request);
             throw error;
           })
-        : callOpenRouter(request),
+        : spectraAnswers(request),
   );
+}
+
+/** Spectra AI itself: its first model for what somebody reads as its answer, today's OpenRouter model for the rest and when that one can't. */
+async function spectraAnswers(request: ModelRequest) {
+  const first = backendFor(request.job ?? "small") === "anthropic" ? await answerOnce(request) : null;
+  return first ?? callOpenRouter(request);
 }
 
 async function callOpenRouter(request: ModelRequest): Promise<ModelTurn> {
@@ -458,19 +467,8 @@ export const openRouterModelCaller: ModelCaller = (input) => createOpenRouterCal
 
 let contextWindowCache: { model: string; tokens: number } | null = null;
 
-/**
- * The configured model's context window, read from OpenRouter's model list
- * once per process. SPECTRA_MODEL_CONTEXT_TOKENS overrides it.
- */
-/** The window set for this deployment, when there is one. */
-export function configuredContextWindow() {
-  const configured = Number(process.env.SPECTRA_MODEL_CONTEXT_TOKENS);
-  return Number.isFinite(configured) && configured > 8_000 ? configured : undefined;
-}
-
+/** The configured model's context window, read from OpenRouter's model list once per process. */
 export async function spectraModelContextWindow(signal?: AbortSignal): Promise<number> {
-  const configured = configuredContextWindow();
-  if (configured) return configured;
   const model = getSpectraModelProfile().route;
   if (contextWindowCache?.model === model) return contextWindowCache.tokens;
   try {

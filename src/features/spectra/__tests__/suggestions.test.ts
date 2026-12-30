@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProposalRead } from "../../../../convex/proposals";
+import { suggestionLine } from "../proposals/proposal-words";
 import { suggestedAt, suggestedFor, suggestionKind } from "../proposals/suggestions";
 
 const read = (over: object) => ({ places: [], renames: [], works: [], at: [], needs: [], title: "", ...over }) as unknown as ProposalRead;
@@ -30,6 +31,10 @@ describe("what is suggested for one artifact", () => {
   it("says what would happen to it, and nothing for the others", () => {
     expect(suggestedFor(read({ places: [physics] }), "waves")).toBe("Move it to Physics");
     expect(suggestedFor(read({ places: [optics] }), "lenses")).toBe("Put it in a new folder, Optics");
+    // What the code calls a workspace, people read as a space.
+    const made = read({ places: [{ ...biology, items: [item("cells")] }] });
+    expect(suggestedFor(made, "cells")).toBe("Put it in a new space, Biology");
+    expect(suggestionLine(made).line).toBe("A new space for 1 item.");
     expect(suggestedFor(read({ places: [{ ...library, items: [item("waves")] }] }), "waves")).toBe("Move it to the top of your Library");
     expect(suggestedFor(read({ renames: [{ id: "n", artifactId: "waves", from: "New Document", name: "Wave notes" }] }), "waves")).toBe("Rename it to Wave notes");
     expect(suggestedFor(read({ works: [{ title: "Lab report", artifacts: [{ artifactId: "waves" }] }] }), "waves")).toBe("Start a work with it, Lab report");

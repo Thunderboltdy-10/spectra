@@ -73,7 +73,7 @@ then the Convex file, so a row works wherever its bytes are.
 | | `BLOB_KEEP_CONVEX_COPIES=1` | While moving: keep the Convex copy beside the R2 key until the move is checked |
 | | `SPECTRA_EVENTS_KEY` | Signs provider channels and the batches from the events Worker |
 | Worker `spectra-blobs` | secret `BLOB_SIGNING_KEY` | The same value as Convex's |
-| | var `ALLOWED_ORIGINS` (`wrangler.jsonc`) | Sites whose pages may fetch bytes: `https://spectra.ink` |
+| | var `ALLOWED_ORIGINS` (`wrangler.jsonc`) | Sites whose pages may fetch and upload bytes: `https://spectra.ink`, and the addresses Claude and ChatGPT give Spectra's view (`https://*.claudemcpcontent.com`, `https://*.web-sandbox.oaiusercontent.com`). The signed address is what guards a file, not this list |
 | Worker `spectra-events` | secrets `EVENTS_KEY`, `NOTION_WEBHOOK_VERIFICATION_TOKEN` | `EVENTS_KEY` equals Convex's `SPECTRA_EVENTS_KEY` |
 | | var `CONVEX_SITE_URL` | Production's Convex site. Given at deploy time (`wrangler.jsonc` holds the local one) |
 | Vercel | `SPECTRA_EVENTS_URL` | The events Worker's address, where Google and Microsoft are told to send pings |

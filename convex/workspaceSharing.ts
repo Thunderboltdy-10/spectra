@@ -14,6 +14,7 @@ import { requireSpectraActor, requireWorkspaceCapability } from "./spectraShared
 import { sharesWithWorkspace, workspaceContextNodes, type OrgNode } from "./orgTreeShared";
 import { hydrateNodes } from "./orgTreeViews";
 import { linkOf, linkWorkspace, unlinkWorkspace } from "./workspaceLinksShared";
+import { putIn, sharedFoldersAbove } from "./placeAccess";
 
 /*
  * Sharing inside a workspace, kept simple: a workspace shared with people
@@ -109,7 +110,7 @@ export const setWorksShared = mutation({
         skipped += 1;
         continue;
       }
-      await ctx.db.patch(node._id, { accessProjection: args.shared ? true : undefined });
+      await ctx.db.patch(node._id, { accessProjection: args.shared ? true : (await sharedFoldersAbove(ctx, node.parentId, node.accountId)).length ? false : undefined });
       await bumpPolicyVersion(ctx, "artifact", node.sourceId, actor.schoolId, actor.accountId);
       changed += 1;
     }
@@ -289,6 +290,8 @@ export const sharedWorks = query({
               )
               .collect()
           ).map((row) => row.linkedWorkspaceId)
+            // What the people in it put here themselves.
+            .concat(workspace._id)
         : [workspace._id];
     const names = new Map<string, string>();
     const groups = [];
@@ -305,6 +308,13 @@ export const sharedWorks = query({
         seen.add(node.sourceId);
         candidates.push(node);
       }
+      // What this person put here is on the shelf too, as theirs: the only place that says so.
+      for (const node of await putIn(ctx, "space", sourceId)) {
+        if (!node.sourceId || seen.has(node.sourceId)) continue;
+        seen.add(node.sourceId);
+        candidates.push(node);
+      }
+      if (sourceId === workspace._id && workspace.ownerAccountId === actor.accountId && !candidates.length) continue;
       candidates.sort((a, b) => (b.activityAt ?? b.updatedAt) - (a.activityAt ?? a.updatedAt));
       const works = [];
       for (const node of candidates) {
@@ -318,8 +328,9 @@ export const sharedWorks = query({
         works.push({
           ...view,
           // Somebody else's work: the actor's menus act on it as shared, never as their own row.
-          source: view.source ? { ...view.source, owned: false, shared: true } : view.source,
+          source: view.source ? { ...view.source, owned: node.accountId === actor.accountId, shared: true } : view.source,
           author: await ownerName(ctx, names, node.accountId),
+          mine: node.accountId === actor.accountId,
           accessLevel: access.level,
         });
       }
@@ -329,6 +340,8 @@ export const sharedWorks = query({
         title: source.workspace.title,
         author: await ownerName(ctx, names, source.workspace.ownerAccountId),
         level: source.level,
+        /** Their own space: here is what the others put in it. */
+        own: source.workspace.ownerAccountId === actor.accountId,
         works,
       });
     }

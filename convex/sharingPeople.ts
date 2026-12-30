@@ -3,15 +3,16 @@ import { mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import {
-  bumpPolicyVersion,
+  bumpShareable,
   capabilitiesForLevel,
   evaluateArtifactAccessForActor,
-  loadResource,
-  requireCapability,
+  loadShareable,
+  requireSharing,
 } from "./authorityShared";
 import { writeAuditEvent } from "./auditShared";
 import { findNodesForSource, sharesWithWorkspace } from "./orgTreeShared";
 import { getAuthenticatedActor } from "./identityShared";
+import { placesSharing } from "./placeMembers";
 
 /*
  * Who a shared work is with, kept to what people expect from shared documents:
@@ -20,7 +21,7 @@ import { getAuthenticatedActor } from "./identityShared";
  * the work sees who else can; only its author sees who changed what (History).
  */
 
-const resourceType = v.union(v.literal("workspace"), v.literal("artifact"), v.literal("agent"));
+const resourceType = v.union(v.literal("workspace"), v.literal("artifact"), v.literal("agent"), v.literal("folder"), v.literal("work"));
 const PEOPLE_LIMIT = 200;
 const VERSIONS_SCANNED = 200;
 
@@ -28,7 +29,7 @@ const VERSIONS_SCANNED = 200;
 export const setEveryoneCanEdit = mutation({
   args: { resourceType, resourceId: v.string(), canEdit: v.boolean() },
   handler: async (ctx, args) => {
-    const decision = await requireCapability(ctx, args.resourceType, args.resourceId, "share");
+    const actor = await requireSharing(ctx, args.resourceType, args.resourceId);
     const level = args.canEdit ? ("modify" as const) : ("read" as const);
     const now = Date.now();
     const invitations = await ctx.db
@@ -46,10 +47,10 @@ export const setEveryoneCanEdit = mutation({
       if (grant && !grant.revokedAt && grant.level !== level)
         await ctx.db.patch(grant._id, { level, capabilities: capabilitiesForLevel(level), updatedAt: now });
     }
-    const loaded = await loadResource(ctx, args.resourceType, args.resourceId);
-    const policyVersion = await bumpPolicyVersion(ctx, args.resourceType, args.resourceId, loaded?.schoolId, decision.actor.accountId);
+    const loaded = await loadShareable(ctx, args.resourceType, args.resourceId);
+    const policyVersion = await bumpShareable(ctx, args.resourceType, args.resourceId, loaded?.schoolId, actor.accountId);
     await writeAuditEvent(ctx, {
-      actorAccountId: decision.actor.accountId,
+      actorAccountId: actor.accountId,
       schoolId: loaded?.schoolId,
       action: "authority.collaborators.level_changed",
       targetType: args.resourceType,
@@ -66,7 +67,7 @@ type Person = {
   name: string;
   avatarUrl?: string;
   role: "owner" | "edit" | "view";
-  /** Through which workspace, when it was not shared with them directly. */
+  /** Through which place, when it was not shared with them directly and the person asking is in that place too. */
   through?: string;
   edited: boolean;
 };
@@ -84,6 +85,10 @@ export const forArtifact = query({
     const decision = await evaluateArtifactAccessForActor(ctx, actor, args.artifactId);
     if (!decision.allowed || !decision.loaded) return null;
     const artifact = decision.loaded.resource;
+    // Who changed it is the author's to see, as History is.
+    const isOwner = decision.reason === "owner";
+    // What a folder, a work or a space is called is only for the people in it: the others hear that someone has it, not through what.
+    const placeName = (title: string, inIt: boolean) => (isOwner || inIt ? title : undefined);
     let now: number | undefined;
     const levels = new Map<string, { level: "read" | "modify"; through?: string }>();
     const raise = (accountId: string, level: "read" | "modify", through?: string) => {
@@ -100,7 +105,8 @@ export const forArtifact = query({
       if (active(grant) && grant.principalType === "account" && grant.principalId && grant.source === "direct") raise(grant.principalId, grant.level);
 
     let schoolWide: { level: "read" | "modify"; through?: string } | null = null;
-    for (const placement of await findNodesForSource(ctx, "work", artifact._id)) {
+    const placements = await findNodesForSource(ctx, "work", artifact._id);
+    for (const placement of placements) {
       if (placement.deletedAt !== undefined || !placement.workspaceContextId || !sharesWithWorkspace(placement)) continue;
       const workspace = await ctx.db.get(placement.workspaceContextId);
       if (!workspace || workspace.status !== "active") continue;
@@ -108,17 +114,17 @@ export const forArtifact = query({
         .query("accessGrants")
         .withIndex("by_resource", (q) => q.eq("resourceType", "workspace").eq("resourceId", workspace._id))
         .take(PEOPLE_LIMIT);
-      for (const grant of grants) {
-        if (!active(grant) || grant.source !== "direct") continue;
-        if (grant.principalType === "school") schoolWide = { level: grant.level, through: workspace.title };
-        else if (grant.principalType === "account" && grant.principalId) raise(grant.principalId, grant.level, workspace.title);
+      const live = grants.filter((grant) => active(grant) && grant.source === "direct");
+      const name = placeName(workspace.title, workspace.ownerAccountId === actor.accountId || live.some((grant) => (grant.principalType === "account" ? grant.principalId === actor.accountId : grant.principalType === "school" && grant.principalId === actor.schoolId)));
+      for (const grant of live) {
+        if (grant.principalType === "school") schoolWide = { level: grant.level, through: name };
+        else if (grant.principalType === "account" && grant.principalId) raise(grant.principalId, grant.level, name);
       }
-      if (workspace.ownerAccountId !== artifact.ownerAccountId) raise(workspace.ownerAccountId, "read", workspace.title);
+      if (workspace.ownerAccountId !== artifact.ownerAccountId) raise(workspace.ownerAccountId, "read", name);
     }
+    for (const place of await placesSharing(ctx, artifact, placements)) for (const [accountId, level] of place.people) raise(accountId, level, placeName(place.title, place.people.has(actor.accountId)));
     levels.delete(artifact.ownerAccountId);
 
-    // Who changed it is the author's to see, as History is.
-    const isOwner = decision.reason === "owner";
     // Nobody else has it: the header shows nothing, so skip the heaviest rows in the database.
     const versions = isOwner && (levels.size > 0 || schoolWide)
       ? await ctx.db

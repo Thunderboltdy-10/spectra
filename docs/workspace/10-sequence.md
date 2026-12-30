@@ -157,7 +157,7 @@ Files: 07; 01 (pages and homes); 08 (the help fields the manifests carry).
 - **Kit attributes**, the generic performer and `check:app-map`. Unused choreography code is wired in or deleted.
 - **AI writing inside artifacts**: committed at once, revealed at a steady pace, no flash, the pill with the writing
   (07).
-- **Permission classes**: Change can be set to Ask first, and Outward and Remove always ask.
+- **Permissions**: three profiles and single rows, decided in one place (07).
 
 Experiments: none.
 
@@ -358,8 +358,7 @@ As shipped:
   AI changes; Take back reopens it until it is returned. Return with a score and feedback, Remind (at most hourly),
   and Export scores (CSV) are on the assignment page; the hand-in bar sits on the work itself.
 - Assignments appear in Tasks with their class's colour and a check that only handing in ticks.
-- Writing: Export (Library menu, one or many) writes PDF, or Word, PowerPoint and Excel through the studios' own
-  writers, as one file (PDF of anything, Word of documents) or a zip; `x^` opens an equation and types into it, → leaves
+- Writing: Export (one or many, from every menu) follows docs/design/EDITORS.md, "Exports and printing"; `x^` opens an equation and types into it, → leaves
   it, and `a_n`, `\alpha` and other forms become one at the space; the editor no longer closes after each key; a
   sandboxed visual whose height flips between two values keeps the taller one instead of twitching; autocomplete stays
   quiet in lists and code, after Escape in that paragraph, waits longer after a quick burst and drops any answer slower

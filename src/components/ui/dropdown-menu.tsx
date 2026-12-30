@@ -9,6 +9,7 @@ import { Icon, type IconName } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { clearOfIsland, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { useFloatingLayer } from "./layer-context";
+import { HAND_CONTENT, HandOpenProvider, useHandOpen, useOpenedByHand } from "./hand-open";
 
 /**
  * Spectra's one menu. Every overflow, "more actions" and three-dot control uses
@@ -20,7 +21,14 @@ import { useFloatingLayer } from "./layer-context";
  * with a ragged icon column is the anti-pattern (D16).
  */
 
-const DropdownMenu = DropdownMenuPrimitive.Root;
+function DropdownMenu({ children, modal, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+  const { byHand, ...state } = useHandOpen(props);
+  return (
+    <DropdownMenuPrimitive.Root dir={props.dir} modal={byHand ? false : modal} {...state}>
+      <HandOpenProvider value={byHand}>{children}</HandOpenProvider>
+    </DropdownMenuPrimitive.Root>
+  );
+}
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
 
@@ -43,6 +51,7 @@ const DropdownMenuContent = React.forwardRef<
     ref,
   ) => {
     const layer = useFloatingLayer(explicitLayer);
+    const byHand = useOpenedByHand();
     // Usable at once; its rows gather from what opened it.
     return (
       <DropdownMenuPrimitive.Portal container={layerContainer()}>
@@ -62,6 +71,7 @@ const DropdownMenuContent = React.forwardRef<
             ...style,
           }}
           {...props}
+          {...(byHand ? HAND_CONTENT : {})}
         />
       </DropdownMenuPrimitive.Portal>
     );

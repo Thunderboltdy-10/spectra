@@ -5,9 +5,12 @@
  * and anything unknown is at least stripped of transport noise.
  */
 
+import { NOT_CHECKED } from "../../../../../shared/permissions";
+
 const NOTHING_SAVED = "Nothing was saved.";
 
 const KNOWN: Array<{ match: RegExp; say: (detail: string) => string }> = [
+  { match: /AI_PERMISSION_UNCHECKED/, say: () => NOT_CHECKED },
   {
     match: /AI_ARTIFACT_RESULT_SCOPE_MISMATCH:?\s*([\s\S]*)/,
     say: (detail) =>

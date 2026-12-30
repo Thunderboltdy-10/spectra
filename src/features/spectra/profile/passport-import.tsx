@@ -5,7 +5,6 @@ import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { RuntimeLogo } from "../ai/runtime-logo";
@@ -13,6 +12,8 @@ import { useQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { startPassportRead } from "../data/api";
 import { spectraBus } from "../events";
+import { setupScene } from "../onboarding/setup-scene";
+import { keepTold } from "../onboarding/setup-told";
 import {
   EVERYTHING_PROMPT,
   EXPORT_GUIDES,
@@ -26,56 +27,68 @@ import {
   type PassportKind,
 } from "../../../../shared/passport/prompts";
 import { condenseExport, readExportFile, suggestedPicks, type ParsedExport } from "../../../../shared/passport/exports";
+import { GuidePick, GuideSteps } from "./guide-steps";
+import { PassportDraft, usePassportDraft } from "./passport-draft";
 
 /*
- * Bringing what another AI knows, one step at a time: which AIs the person
- * uses, then for each one the prompt that asks it for everything, then its
- * projects one by one, each with the prompt pasted inside that project. Only
- * the step in hand is open; the ones done are a line each. Leaving at any
- * point keeps what was brought, and coming back opens where it stopped.
- * Whatever is pasted goes to Memory, which reads it out of sight and puts its
- * notes in a draft to check above.
+ * Bringing what another AI knows, one step at a time: choose where from, copy
+ * the question, paste its answer, see what was learned. A pasted answer goes to
+ * Memory at once, which reads it out of sight and leaves its notes as a draft
+ * to check, here in the last step. The same steps bring one project, and a
+ * data export does the work of the middle two. What was typed is kept, so
+ * leaving at any point costs nothing. Setup uses it too (08).
  */
 
 /** The largest export read: bigger zips are mostly images Spectra never opens. */
 const PASSPORT_EXPORT_BYTES = 300 * 1024 * 1024;
-const FLOW_KEY = "spectra.passport.flow.v1";
+const FLOW_KEY = "spectra.passport.flow.v2";
 const SHOWN = 8;
+/** An answer shorter than this may be a slip of the clipboard, so it waits for a press. */
+const WHOLE_ANSWER = 400;
 
-const APPS: ReadonlyArray<{ value: PassportApp; label: string }> = [
-  { value: "ChatGPT", label: "ChatGPT" },
-  { value: "Claude", label: "Claude" },
-  { value: "Gemini", label: "Gemini" },
-  { value: "Other", label: "Another AI" },
+const AIS: readonly { app: PassportApp; name: string; logo?: "codex" | "claude"; opens?: string }[] = [
+  { app: "ChatGPT", name: "ChatGPT", logo: "codex", opens: "https://chatgpt.com/" },
+  { app: "Claude", name: "Claude", logo: "claude", opens: "https://claude.ai/new" },
+  { app: "Gemini", name: "Gemini", opens: "https://gemini.google.com/app" },
+  { app: "Other", name: "Another AI" },
 ];
-const NONE = "None";
-
-const appName = (app: string) => (app === "Other" ? "the other AI" : app);
+/** Said in the middle of a sentence. */
+/** Notes from more than one wait together: "ChatGPT and Claude". */
+const draftFrom = (apps: string) => apps.split(", ").map((app) => (app === "Other" ? "another AI" : app)).join(" and ");
+const appName = (app: string) => (app === "Other" ? "your AI" : app);
 const day = (ms: number) => (ms ? new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
-const list = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 type Brought = { kind: PassportKind; app: string; title?: string; at: number; state: "reading" | "done" | "stopped" };
-type Flow = { app?: PassportApp; finished: PassportApp[]; answer?: string };
+type What = "everything" | "project";
+/** Where the steps are: `read` once an answer has gone to Memory. */
+type Flow = { app?: PassportApp; what: What; at: "copy" | "paste" | "read"; answer: string };
+const START: Flow = { what: "everything", at: "copy", answer: "" };
 
 function readFlow(): Flow {
   try {
-    const value = JSON.parse(window.localStorage.getItem(FLOW_KEY) ?? "null") as Partial<Flow> | null;
-    return { finished: Array.isArray(value?.finished) ? value.finished : [], ...(value?.app ? { app: value.app } : {}), ...(value?.answer ? { answer: value.answer } : {}) };
+    const kept = JSON.parse(window.localStorage.getItem(FLOW_KEY) ?? "null") as Partial<Flow> | null;
+    const app = AIS.find((entry) => entry.app === kept?.app)?.app;
+    if (!app) return START;
+    return { app, what: kept?.what === "project" ? "project" : "everything", at: kept?.at === "paste" || kept?.at === "read" ? kept.at : "copy", answer: typeof kept?.answer === "string" ? kept.answer : "" };
   } catch {
-    return { finished: [] };
+    return START;
   }
 }
 
-function useFlow() {
-  const [flow, setFlow] = useState<Flow>({ finished: [] });
-  useEffect(() => setFlow(readFlow()), []);
-  const update = (next: (current: Flow) => Flow) =>
+function useFlow(only: PassportApp | undefined) {
+  const [flow, setFlow] = useState<Flow>({ ...START, ...(only ? { app: only } : {}) });
+  // One already picked starts from its own beginning, unless this is where it was left.
+  useEffect(() => {
+    const kept = readFlow();
+    setFlow(only && (kept.app !== only || kept.what === "project" || kept.at === "read") ? { ...START, app: only } : kept);
+  }, [only]);
+  const update = (next: Partial<Flow>) =>
     setFlow((current) => {
-      const value = next(current);
+      const value = { ...current, ...next };
       try {
         window.localStorage.setItem(FLOW_KEY, JSON.stringify(value));
       } catch {
-        // Private mode: the flow still works, it only forgets on reload.
+        // Private mode: the steps still work, they only forget on reload.
       }
       return value;
     });
@@ -114,133 +127,105 @@ async function bring(input: Parameters<typeof startPassportRead>[0]) {
   }
 }
 
-/* ── the pieces of one step ─────────────────────────────────────────── */
+/* ── the steps ───────────────────────────────────────────────────────── */
 
-/** The prompt in a box of its own, ready to copy: the whole of it readable, one press to take it. */
-function CopyPrompt({ app, prompt, onCopied }: { app: PassportApp; prompt: string; onCopied: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const body = useRef<HTMLPreElement>(null);
-  const maker = app === "Claude" ? "claude" : app === "ChatGPT" ? "codex" : null;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setCopied(true);
-      onCopied();
-      window.setTimeout(() => setCopied(false), 2400);
-    } catch {
-      // Blocked: the prompt is on screen, selected, ready to copy by hand.
-      const range = document.createRange();
-      if (body.current) range.selectNodeContents(body.current);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      onCopied();
-      toast.error("Copying was blocked. The prompt is selected: press Ctrl+C to copy it.");
-    }
-  };
+function OpenIt({ app }: { app: PassportApp }) {
+  const ai = AIS.find((entry) => entry.app === app);
+  if (!ai?.opens) return null;
   return (
-    <div className="passport-copybox" data-copied={copied || undefined}>
-      <div className="passport-copybox-head">
-        <span className="passport-copybox-label">
-          {maker ? <RuntimeLogo provider={maker} size={14} /> : null}
-          For {appName(app)}
-        </span>
-        <Button size="sm" variant={copied ? "secondary" : "primary"} onClick={() => void copy()}>
-          <Icon name={copied ? "check" : "copy"} size={15} />
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <pre ref={body} className="passport-copybox-body" tabIndex={0} aria-label={`The prompt for ${appName(app)}`}>
-        {prompt}
-      </pre>
-    </div>
+    <Button asChild variant="secondary" size="sm">
+      <a href={ai.opens} target="_blank" rel="noopener noreferrer">
+        Open {ai.name}
+        <Icon name="external" size={14} />
+      </a>
+    </Button>
   );
 }
 
-function PasteAnswer({
-  app,
-  kind,
-  value,
-  onChange,
-  onBring,
-}: {
-  app: PassportApp;
-  kind: "everything" | "project";
-  value: string;
-  onChange: (value: string) => void;
-  onBring: (body: string) => Promise<boolean>;
-}) {
-  const [sending, setSending] = useState(false);
-  const pasted = value.trim();
-  const recognised = pasted ? looksLikePassport(pasted) : true;
+/** One press takes the question; it can be read before, and copied by hand where the browser blocks it. */
+function CopyQuestion({ app, what, onCopied }: { app: PassportApp; what: What; onCopied: () => void }) {
+  const [shown, setShown] = useState(false);
+  const body = useRef<HTMLPreElement>(null);
+  const prompt = what === "project" ? PROJECT_PROMPT : EVERYTHING_PROMPT;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      onCopied();
+    } catch {
+      setShown(true);
+      toast.error("Your browser blocked copying. Select the question below, copy it, then press Copied it myself.");
+    }
+  };
   return (
     <>
-      <Textarea
-        className="passport-answer"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={`${appName(app)}’s answer, starting “SPECTRA PASSPORT”`}
-        aria-label={`${appName(app)}’s answer`}
-      />
-      {!recognised ? <p className="passport-hint">This doesn’t look like an answer to the prompt. Memory can still read it.</p> : null}
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!pasted || sending}
-          onClick={async () => {
-            setSending(true);
-            const sent = await onBring(passportBody(pasted));
-            setSending(false);
-            if (sent) onChange("");
-          }}
-        >
-          {sending ? "Bringing it" : kind === "project" ? "Bring this project" : "Bring it to Spectra"}
+      <p>{what === "project" ? `It asks ${appName(app)} to hand over one project, with its files and decisions.` : `It asks ${appName(app)} to write down what it knows about you.`}</p>
+      <div className="guide-row">
+        <Button size="sm" variant="primary" className="guide-go" onClick={() => void copy()}>
+          <Icon name="copy" size={15} />
+          Copy the question
         </Button>
-        {pasted ? <span className="text-micro tabular-nums text-[var(--text-tertiary)]">{pasted.length.toLocaleString()} characters</span> : null}
+        <Button size="sm" variant="ghost" aria-expanded={shown} onClick={() => setShown((open) => !open)}>
+          {shown ? "Hide it" : "Read it first"}
+        </Button>
+        {shown ? (
+          <Button size="sm" variant="ghost" onClick={onCopied}>
+            Copied it myself
+          </Button>
+        ) : null}
       </div>
+      {shown ? (
+        <pre ref={body} className="guide-question" tabIndex={0} aria-label={`The question for ${appName(app)}`}>
+          {prompt}
+        </pre>
+      ) : null}
     </>
   );
 }
 
-/** The prompt, where to paste it, and the answer back: each part opens once the one before it is done. */
-function PromptSteps({
-  app,
-  kind,
-  answer,
-  onAnswer,
-  onBring,
-}: {
-  app: PassportApp;
-  kind: "everything" | "project";
-  answer: string;
-  onAnswer: (value: string) => void;
-  onBring: (body: string) => Promise<boolean>;
-}) {
-  const [copied, setCopied] = useState(Boolean(answer.trim()));
-  const where = kind === "project" ? `Start a new chat inside that project in ${appName(app)} and paste it there.` : `Paste it into a new chat in ${appName(app)}.`;
+function PasteAnswer({ app, what, value, onChange, onBring }: { app: PassportApp; what: What; value: string; onChange: (value: string) => void; onBring: (body: string) => Promise<boolean> }) {
+  const [sending, setSending] = useState(false);
+  const pasted = value.trim();
+  const send = async (text: string) => {
+    if (sending || !text.trim()) return;
+    setSending(true);
+    const sent = await onBring(passportBody(text.trim()));
+    setSending(false);
+    if (sent) onChange("");
+  };
   return (
-    <ol className="passport-steps">
-      <li>
-        <div className="passport-step-text">
-          <strong>Copy this into {appName(app)}</strong>
-          <span>
-            {kind === "project"
-              ? `It asks ${appName(app)} to hand over that one piece of work, files and decisions included.`
-              : `It asks ${appName(app)} to write down what it knows about you, and the conversations that mattered most.`}
-          </span>
+    <>
+      <p>
+        {what === "project" ? `Paste the question into a new chat inside that project in ${appName(app)}.` : `Paste the question into a new chat in ${appName(app)}.`} It answers in one block with a copy button. Copy that, and paste it here.
+      </p>
+      <div className="guide-row">
+        <OpenIt app={app} />
+      </div>
+      <textarea
+        className="guide-answer"
+        value={value}
+        rows={value ? 8 : 3}
+        disabled={sending}
+        placeholder={`Paste ${app === "Other" ? "the" : `${app}’s`} answer`}
+        aria-label={`The answer from ${appName(app)}`}
+        onChange={(event) => onChange(event.target.value)}
+        onPaste={(event) => {
+          const text = event.clipboardData.getData("text/plain");
+          // The whole answer in one go: nothing more to press.
+          if (pasted || text.length < WHOLE_ANSWER || !looksLikePassport(text)) return;
+          event.preventDefault();
+          onChange(text);
+          void send(text);
+        }}
+      />
+      {pasted ? (
+        <div className="guide-row">
+          <Button size="sm" variant="primary" className="guide-go" disabled={sending} onClick={() => void send(value)}>
+            {sending ? "Bringing it in" : "Bring it in"}
+          </Button>
+          {looksLikePassport(pasted) ? null : <span className="passport-hint">This doesn’t look like the answer to that question, but it can still be read.</span>}
         </div>
-        <CopyPrompt app={app} prompt={kind === "project" ? PROJECT_PROMPT : EVERYTHING_PROMPT} onCopied={() => setCopied(true)} />
-      </li>
-      {copied ? (
-        <li className="passport-step-in">
-          <div className="passport-step-text">
-            <strong>Bring back its answer</strong>
-            <span>{where} It replies in a single block: copy it with that block’s copy button and paste it here. If it stops partway, ask it to continue.</span>
-          </div>
-          <PasteAnswer app={app} kind={kind} value={answer} onChange={onAnswer} onBring={onBring} />
-        </li>
       ) : null}
-    </ol>
+    </>
   );
 }
 
@@ -288,7 +273,7 @@ function ExportWay({ app, onSent }: { app: PassportApp; onSent: () => void }) {
       <li>
         <div className="passport-step-text">
           <strong>Drop the zip here</strong>
-          <span>It’s read on this computer. Only the conversations you tick are sent, shortened where they’re long, with the titles and dates of the rest.</span>
+          <span>It’s read on this computer. Only what you tick is sent, with the titles and dates of the rest.</span>
         </div>
         <div
           className={cn("passport-drop", dragging && "passport-drop--over")}
@@ -305,7 +290,7 @@ function ExportWay({ app, onSent }: { app: PassportApp; onSent: () => void }) {
           }}
         >
           <Icon name="upload" size={18} />
-          <span>{reading ? "Reading the export" : parsed ? `${parsed.conversations.length} conversations from ${parsed.app}` : "Drop the zip, or choose it"}</span>
+          <span>{reading ? "Reading the export" : parsed ? `${parsed.conversations.length} ${parsed.conversations.length === 1 ? "conversation" : "conversations"} from ${parsed.app}` : "Drop the zip, or choose it"}</span>
           <Button size="sm" variant="secondary" disabled={reading} onClick={() => input.current?.click()}>
             {parsed ? "Choose another" : "Choose file"}
           </Button>
@@ -328,7 +313,7 @@ function ExportWay({ app, onSent }: { app: PassportApp; onSent: () => void }) {
         <li className="passport-step-in">
           <div className="passport-step-text">
             <strong>Tick the conversations to bring</strong>
-            <span>The longest and most recent come first. The ones you tick become threads here; the rest are only listed by title so Memory knows they existed.</span>
+            <span>The longest and latest come first. Those you tick become threads here.</span>
           </div>
           <ul className="passport-conversations">
             {shown.map((conversation) => {
@@ -382,49 +367,7 @@ function ExportWay({ app, onSent }: { app: PassportApp; onSent: () => void }) {
   );
 }
 
-/* ── the journey ─────────────────────────────────────────────────────── */
-
-/** A step already done: one line, and a way back into it. */
-function Done({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <div className="passport-done">
-      <span className="passport-done-mark" aria-hidden>
-        <Icon name="check" size={13} />
-      </span>
-      <span className="passport-done-text">{children}</span>
-      {action}
-    </div>
-  );
-}
-
-function WhichApps({ initial, onChosen }: { initial: string[]; onChosen: (apps: string[]) => void }) {
-  const [picked, setPicked] = useState<string[]>(initial.filter((app) => app !== NONE));
-  const toggle = (app: string) => setPicked((current) => (current.includes(app) ? current.filter((item) => item !== app) : [...current, app]));
-  return (
-    <div className="passport-stage">
-      <div className="passport-step-text">
-        <strong>Which AIs do you talk to?</strong>
-        <span>Pick every one. Spectra brings over what each already knows, so you don’t start from zero.</span>
-      </div>
-      <div className="passport-apps" role="group" aria-label="The AI you use">
-        {APPS.map((app) => (
-          <button key={app.value} type="button" className="passport-app" aria-pressed={picked.includes(app.value)} onClick={() => toggle(app.value)}>
-            {picked.includes(app.value) ? <Icon name="check" size={14} /> : null}
-            {app.label}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="primary" disabled={!picked.length} onClick={() => onChosen(picked)}>
-          Continue
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => onChosen([NONE])}>
-          I don’t use any
-        </Button>
-      </div>
-    </div>
-  );
-}
+/* ── the whole of it ─────────────────────────────────────────────────── */
 
 function History({ brought }: { brought: Brought[] }) {
   if (!brought.length) return null;
@@ -461,36 +404,44 @@ export function useBrought() {
   };
 }
 
-export function PassportImport({ setup = false, only }: { setup?: boolean; /** One AI, already picked: nothing asks which. */ only?: PassportApp }) {
+/** The steps themselves, for the Passport and for Setup. */
+export function MemoryGuide({ only, setup = false }: { /** One AI, already picked: nothing asks which. */ only?: PassportApp; /** Setup goes on by itself once an answer is in. */ setup?: boolean }) {
   const read = useRead();
+  const draft = usePassportDraft();
   const saveApps = useMutation(api.spectraMemory.setAiApps);
-  const [flow, setFlow] = useFlow();
-  const [changingApps, setChangingApps] = useState(false);
+  const [flow, setFlow] = useFlow(only);
   const [exporting, setExporting] = useState(false);
+  const app = only ?? flow.app;
   const brought = useMemo(() => read?.passports ?? [], [read]);
-  const apps = read?.apps ?? null;
-  const using = only ? [only] : (apps ?? []).filter((app): app is PassportApp => APPS.some((entry) => entry.value === app));
-  const knewAll = (app: string) => brought.some((item) => item.app === app && item.kind !== "project" && item.state !== "stopped");
-  const current = (flow.app && using.includes(flow.app) && !flow.finished.includes(flow.app) ? flow.app : undefined) ?? using.find((app) => !flow.finished.includes(app));
-  const projects = current ? brought.filter((item) => item.app === current && item.kind === "project") : [];
-  const answer = flow.answer ?? "";
-  const setAnswer = (value: string) => setFlow((state) => ({ ...state, answer: value }));
+  if (read === undefined) return <div aria-busy="true" />;
 
-  const chooseApps = async (next: string[]) => {
-    setChangingApps(false);
-    await saveApps({ apps: next }).catch(() => toast.error("That couldn’t be saved. Try again."));
-    setFlow((state) => ({ ...state, finished: state.finished.filter((app) => next.includes(app)), app: next.find((app): app is PassportApp => APPS.some((entry) => entry.value === app)) }));
+  const latest = brought.find((item) => (app === "Other" ? item.app !== "ChatGPT" && item.app !== "Claude" : item.app === app));
+  // Notes waiting to be checked come first, whichever AI they are from and wherever the steps were left.
+  const waiting = !setup && Boolean(draft) && !flow.answer.trim() && flow.at !== "paste";
+  const reading = flow.at === "read" || waiting;
+  const now = reading ? "learned" : !app ? "where" : flow.at === "paste" ? "paste" : "copy";
+  // An export has nothing to copy or paste: its conversations are ticked in one step.
+  const byExport = exporting || (reading && latest?.kind === "export");
+  const ai = AIS.find((entry) => entry.app === app);
+  const guide = EXPORT_GUIDES.some((entry) => entry.app === app);
+
+  const remember = (picked: PassportApp) => {
+    const apps = read?.apps ?? [];
+    if (!apps.includes(picked)) void saveApps({ apps: [...apps.filter((name) => name !== "None"), picked] }).catch(() => undefined);
   };
-  const finishApp = (app: PassportApp) => setFlow((state) => ({ ...state, finished: [...new Set([...state.finished, app])], answer: "" }));
-  const reopenApp = (app: PassportApp) => setFlow((state) => ({ ...state, app, finished: state.finished.filter((item) => item !== app) }));
-
-  /** Brought without being asked which AIs they use: this is one of them. */
-  const remember = (app: PassportApp) => {
-    if (only && !apps?.includes(app)) void saveApps({ apps: [...(apps ?? []).filter((name) => name !== NONE), app] }).catch(() => undefined);
+  const pick = (picked: PassportApp) => {
+    setExporting(false);
+    setFlow({ ...START, app: picked });
   };
-
-  const bringPrompt = async (app: PassportApp, kind: "everything" | "project", body: string) => {
-    const from = passportApp(body, app);
+  const again = (what: What) => {
+    setExporting(false);
+    setFlow({ ...START, what, ...(app ? { app } : {}) });
+  };
+  const bringAnswer = async (picked: PassportApp, body: string) => {
+    const said = passportApp(body, picked);
+    // Where one was picked for these steps it is looked for under that one.
+    const from = !only || (only === "Other" && said !== "ChatGPT" && said !== "Claude") ? said : only;
+    const kind = flow.what;
     const title = kind === "project" ? passportTitle(body) : undefined;
     const sent = await bring({
       kind,
@@ -499,123 +450,94 @@ export function PassportImport({ setup = false, only }: { setup?: boolean; /** O
       message: passportMessage(kind, from, { ...(title ? { title } : {}) }),
       file: { name: kind === "project" ? `${title ?? "Project"} from ${from}.txt` : `Passport from ${from}.txt`, text: body },
     });
-    if (sent) {
-      setFlow((state) => ({ ...state, app, answer: "" }));
-      remember(app);
-    }
-    return sent;
+    if (!sent) return false;
+    // Setup looks through it at its end, before Memory has finished reading.
+    if (setupScene().on) keepTold(body);
+    setFlow({ at: "read", answer: "", ...(only ? {} : { app: from }) });
+    remember(picked);
+    return true;
   };
 
-  if (read === undefined) return <div className="passport-import" aria-busy="true" />;
+  // Saving takes the notes there are, so they wait until the last one is written.
+  const still = brought.some((item) => item.state === "reading");
+  const learned = draft && !still ? (
+    <PassportDraft />
+  ) : latest?.state === "stopped" ? (
+    <>
+      <p>It couldn’t be read to the end.</p>
+      <div className="guide-row">
+        <Button size="sm" variant="secondary" onClick={() => setFlow({ at: "paste" })}>
+          Paste it again
+        </Button>
+      </div>
+    </>
+  ) : !latest || latest.state === "reading" ? (
+    <p role="status">Reading it now. {setup ? "It goes on while we do the rest." : "It takes a minute or two, and goes on if you leave this page. What was learned shows here, for you to check."}</p>
+  ) : (
+    <p role="status">All of it is read. What you kept is in your notes.</p>
+  );
+
+  const steps = [
+    ...(only ? [] : [{
+      key: "where",
+      title: "Choose where from",
+      done: waiting && draft ? `From ${draftFrom(draft.app)}` : app === "Other" ? "From another AI" : `From ${ai?.name ?? "another AI"}`,
+      onChange: () => setFlow({ ...START, app: undefined }),
+      body: <GuidePick label="The AI to bring from" options={AIS.map((entry) => ({ value: entry.app, label: entry.name, ...(entry.logo ? { mark: <RuntimeLogo provider={entry.logo} size={18} /> } : {}) }))} onPick={pick} />,
+    }]),
+    {
+      key: "copy",
+      title: exporting ? "Find your data export" : flow.what === "project" ? "Copy the question for a project" : "Copy a question",
+      done: byExport ? "Conversations brought in" : "Question copied",
+      ...(reading ? {} : { onChange: () => setFlow({ at: "copy" }) }),
+      body: app ? (
+        exporting ? (
+          <ExportWay
+            app={app}
+            onSent={() => {
+              setExporting(false);
+              setFlow({ at: "read" });
+              remember(app);
+            }}
+          />
+        ) : (
+          <CopyQuestion key={flow.what} app={app} what={flow.what} onCopied={() => setFlow({ at: "paste" })} />
+        )
+      ) : null,
+    },
+    ...(byExport ? [] : [{
+      key: "paste",
+      title: "Paste the answer",
+      done: "Answer brought in",
+      body: app ? <PasteAnswer app={app} what={flow.what} value={flow.answer} onChange={(answer) => setFlow({ answer })} onBring={(body) => bringAnswer(app, body)} /> : null,
+    }]),
+    { key: "learned", title: "See what was learned", body: learned },
+  ];
 
   return (
-    <section className={cn("profile-section", setup && "profile-section--setup")} aria-labelledby="passport-import-title">
-      {setup ? null : (
-        <div className="profile-section-head">
-          <h2 id="passport-import-title">Bring your AI’s memory with you</h2>
-          <p>ChatGPT, Claude and Gemini already know a lot about you. Bring it over in a couple of minutes: Spectra keeps what still matters, and nothing is saved until you’ve checked it.</p>
+    <>
+      {draft && !still && !reading && !setup ? <PassportDraft /> : null}
+      <GuideSteps label="Bringing in what another AI knows" steps={steps} at={steps.findIndex((step) => step.key === now)} />
+      {guide && now === "copy" ? (
+        <button type="button" className="passport-inline-link guide-other" onClick={() => setExporting((value) => !value)}>
+          {exporting ? "Use the question instead" : `Have a data export from ${app}? Use that instead`}
+        </button>
+      ) : null}
+      {reading && !setup && !draft && latest?.state !== "stopped" ? (
+        <div className="guide-row guide-more">
+          {app && app !== "Other" ? (
+            <Button size="sm" variant="secondary" onClick={() => again("project")}>
+              Bring a project from {app}
+            </Button>
+          ) : null}
+          {only ? null : (
+            <Button size="sm" variant="ghost" onClick={() => setFlow({ ...START, app: undefined })}>
+              Bring from another AI
+            </Button>
+          )}
         </div>
-      )}
-      <div className="passport-import">
-        {/* Which AI they use. */}
-        {only ? null : apps === null || changingApps ? (
-          <WhichApps initial={apps ?? [...new Set(brought.map((item) => item.app))]} onChosen={(next) => void chooseApps(next)} />
-        ) : (
-          <Done
-            action={
-              <Button size="sm" variant="ghost" onClick={() => setChangingApps(true)}>
-                Change
-              </Button>
-            }
-          >
-            {apps.includes(NONE) || !using.length ? "You don’t use another AI. Spectra learns about you as you work." : `You use ${list(using.map((app) => (app === "Other" ? "another AI" : app)))}.`}
-          </Done>
-        )}
-
-        {/* What each one knew, and its projects. */}
-        {!changingApps && (only || apps !== null)
-          ? using.map((app) => {
-              if (app !== current) {
-                if (!flow.finished.includes(app)) return null;
-                const count = brought.filter((item) => item.app === app && item.kind === "project").length;
-                return (
-                  <Done
-                    key={app}
-                    action={
-                      <Button size="sm" variant="ghost" onClick={() => reopenApp(app)}>
-                        Bring more
-                      </Button>
-                    }
-                  >
-                    {knewAll(app) ? `Brought from ${appName(app)}` : `Skipped ${appName(app)}`}
-                    {count ? `, with ${count} ${count === 1 ? "project" : "projects"}` : ""}.
-                  </Done>
-                );
-              }
-              if (!knewAll(app))
-                return (
-                  <div key={app} className="passport-stage passport-stage--in">
-                    {/* The row it sits in has already said it. */}
-                    {only ? null : (
-                      <div className="passport-stage-head">
-                        <div className="passport-step-text">
-                          <strong>Bring what {appName(app)} knows</strong>
-                          <span>Who you are, how you like to be helped and what you’re in the middle of, in one answer.</span>
-                        </div>
-                        <Button size="sm" variant="ghost" onClick={() => finishApp(app)}>
-                          Skip {app === "Other" ? "it" : app}
-                        </Button>
-                      </div>
-                    )}
-                    {exporting && EXPORT_GUIDES.some((guide) => guide.app === app) ? (
-                      <ExportWay app={app} onSent={() => {
-                          setExporting(false);
-                          remember(app);
-                        }} />
-                    ) : (
-                      <PromptSteps key={`${app}-everything`} app={app} kind="everything" answer={answer} onAnswer={setAnswer} onBring={(body) => bringPrompt(app, "everything", body)} />
-                    )}
-                    {EXPORT_GUIDES.some((guide) => guide.app === app) ? (
-                      <button type="button" className="passport-inline-link passport-alt" onClick={() => setExporting((value) => !value)}>
-                        {exporting ? "Use the prompt instead" : `Have ${app}’s data export? Use that instead`}
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              return (
-                <div key={app} className="passport-stage-group">
-                  <Done>
-                    What {appName(app)} knew {brought.find((item) => item.app === app && item.kind !== "project")?.state === "reading" ? "is being read now. Its notes wait for you above when it’s done." : "is brought."}
-                  </Done>
-                  <div className="passport-stage passport-stage--in">
-                    <div className="passport-stage-head">
-                      <div className="passport-step-text">
-                        <strong>{projects.length ? `Another project from ${appName(app)}?` : `Your projects in ${appName(app)}`}</strong>
-                        <span>
-                          {projects.length
-                            ? `Brought ${list(projects.map((item) => item.title ?? "a project"))}. Bring each one you’re still working on.`
-                            : `A project keeps files and chats the first prompt can’t see. Bring each one you’re still working on, so you can carry on here.`}
-                        </span>
-                      </div>
-                      <Button size="sm" variant={projects.length ? "secondary" : "ghost"} onClick={() => finishApp(app)}>
-                        {projects.length ? `That’s all from ${app === "Other" ? "it" : app}` : "I have none"}
-                      </Button>
-                    </div>
-                    <PromptSteps key={`${app}-project-${projects.length}`} app={app} kind="project" answer={answer} onAnswer={setAnswer} onBring={(body) => bringPrompt(app, "project", body)} />
-                  </div>
-                </div>
-              );
-            })
-          : null}
-
-        {!only && !changingApps && apps !== null && using.length && !current ? (
-          <p className="passport-hint passport-hint--block">
-            All set. Spectra keeps learning as you work, and you can bring more whenever you like.
-          </p>
-        ) : null}
-
-        {setup ? null : <History brought={brought} />}
-      </div>
-    </section>
+      ) : null}
+      {setup ? null : <History brought={brought} />}
+    </>
   );
 }

@@ -430,7 +430,10 @@ function paragraph(content: readonly RichInline[], align?: RichAlign): Json {
   return { type: "paragraph", ...(align ? { attrs: { textAlign: align } } : {}), ...(inner.length ? { content: inner } : {}) };
 }
 
-function blocksTo(blocks: readonly RichBlock[]): Json[] {
+/** For a field whose words hold embeds; `containerId` is the artifact it is in. */
+export type HeldEmbeds = { containerId?: string };
+
+function blocksTo(blocks: readonly RichBlock[], embeds?: HeldEmbeds): Json[] {
   return blocks.flatMap((block): Json[] => {
     switch (block.type) {
       case "paragraph":
@@ -446,7 +449,7 @@ function blocksTo(blocks: readonly RichBlock[]): Json[] {
           type,
           ...(block.start ? { attrs: { start: block.start } } : {}),
           content: block.items.map((entry) => {
-            const content = blocksTo(entry.blocks);
+            const content = blocksTo(entry.blocks, embeds);
             // A list item starts with a paragraph in every editor schema. One
             // made up here is marked, so it never reads back as an empty line.
             if (!content.length || content[0]!.type !== "paragraph") content.unshift({ type: "paragraph", attrs: { [LIST_FILLER]: true } });
@@ -455,9 +458,9 @@ function blocksTo(blocks: readonly RichBlock[]): Json[] {
         }];
       }
       case "quote":
-        return [{ type: "blockquote", content: blocksTo(block.blocks).length ? blocksTo(block.blocks) : [{ type: "paragraph" }] }];
+        return [{ type: "blockquote", content: blocksTo(block.blocks, embeds).length ? blocksTo(block.blocks, embeds) : [{ type: "paragraph" }] }];
       case "callout":
-        return [{ type: "callout", attrs: { type: block.tone }, content: blocksTo(block.blocks).length ? blocksTo(block.blocks) : [{ type: "paragraph" }] }];
+        return [{ type: "callout", attrs: { type: block.tone }, content: blocksTo(block.blocks, embeds).length ? blocksTo(block.blocks, embeds) : [{ type: "paragraph" }] }];
       case "code_block":
         return [{ type: "codeBlock", ...(block.language ? { attrs: { language: block.language } } : {}), ...(block.code ? { content: [{ type: "text", text: block.code }] } : {}) }];
       case "math_block":
@@ -475,6 +478,9 @@ function blocksTo(blocks: readonly RichBlock[]): Json[] {
       case "media":
         return [{ type: "paragraph", content: [{ type: "image", attrs: { src: block.url, alt: block.alt } }] }];
       case "embed":
+        if (embeds && block.embedId)
+          return [{ type: "spectraReference", attrs: { embedId: block.embedId, sourceArtifactId: block.workId ?? null, containerId: embeds.containerId ?? null, interaction: "interact" } }];
+        return [paragraph(richBlockInlines(block))];
       case "source_note":
       case "footnote":
         // Not part of the field editors' schema: kept as readable text.
@@ -498,7 +504,7 @@ function richBlockInlines(block: RichBlock): RichInline[] {
 }
 
 /** The shared model as a ProseMirror document for a TipTap field. */
-export function richContentToProseMirror(ast: SpectraRichContentAst): Json {
-  const content = blocksTo(ast.blocks);
+export function richContentToProseMirror(ast: SpectraRichContentAst, embeds?: HeldEmbeds): Json {
+  const content = blocksTo(ast.blocks, embeds);
   return { type: "doc", content: content.length ? content : [{ type: "paragraph" }] };
 }

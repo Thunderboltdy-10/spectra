@@ -1,3 +1,5 @@
+import type { PermissionArea } from "@/features/spectra/settings/schema/ai-permissions";
+import type { AgentProjectChoice } from "../../../../../../shared/agent-session";
 import type { AppIndexPerson } from "../../../app-map";
 import type { HarnessBackend } from "../backend";
 import { ToolInputError, type TodoItem } from "../types";
@@ -20,26 +22,46 @@ export type HarnessSession = {
   handoffs: number;
   /** Web searches this run has made; each one is a paid provider call. */
   webSearches: number;
+  /** Pages a web search found, with the addresses each names: whose picture it is, for the line under one that is copied into an artifact. */
+  webPages: Array<{ title: string; url: string; names: string }>;
   /** The workspaces offered to the model; only these can be filed into. */
   places?: Array<{ id: string }>;
   /** What this run has created, so a repeat never makes a second copy. */
   created: Map<string, string>;
+  /** Artifacts made ready while their words are still being written (create_artifact's `begin`), by type; the next create of that type fills one. */
+  begun: Map<string, Array<{ callId: string; made: Promise<string | null> }>>;
   /** A student, whose own quizzes are for answering rather than for handing out. */
   learner?: boolean;
   /** Edits wait in the artifact as suggestions: the person's setting. */
   suggestEdits?: boolean;
+  /** Areas the person turned off: search leaves them out (the tools that read them are refused by the engine). */
+  closed?: readonly PermissionArea[];
   /** What each course's guide has already given this run, by part. */
   courses: Map<string, { given: Map<string, number>; reads: number }>;
   /** The agent changed its notes itself, so they need no second look after the run. */
   memoryWritten?: boolean;
   /** A passport run: the app it came from, and the conversations brought across so far. */
   passport?: { app: string; brought: number };
-  /** This run is a work's helper: one job, nobody to ask, and none of the chat's own doings. */
+  /** This run is a helper: one job from a chat, which it asks when it lacks something, and none of the chat's own doings. */
   helper?: boolean;
+  /** A schedule's run (docs/product/SCHEDULES.md): it reads and makes artifacts, and puts email in order only when that was asked. */
+  schedule?: { mail: boolean };
   /** The time now, as the run sees it. */
   now: () => number;
   /** Which pages the person can use, for describe_app. */
   app?: AppIndexPerson;
+  /** Codex or Claude runs this, and can work in projects on the person's computer. Unset: Spectra's own model. */
+  computer?: ComputerPort;
+  /** The guide for working in a project: in the instructions already, or given when one is opened. */
+  coding?: { known: boolean; text: () => string };
+};
+
+export type ComputerPort = {
+  /** The computer it works on, as the account knows it. */
+  where(): { id?: string; name: string };
+  projects(): Array<{ projectId: string; name: string }>;
+  open(): { projectId: string; name: string } | undefined;
+  openProject(choice: AgentProjectChoice): Promise<{ projectId: string; name: string }>;
 };
 
 export function createSession(input: {
@@ -51,8 +73,10 @@ export function createSession(input: {
   places?: Array<{ id: string }>;
   learner?: boolean;
   suggestEdits?: boolean;
+  closed?: readonly PermissionArea[];
   passport?: { app: string };
   helper?: boolean;
+  schedule?: { mail: boolean };
   now?: () => number;
   app?: AppIndexPerson;
 }): HarnessSession {
@@ -66,13 +90,17 @@ export function createSession(input: {
     agent: { id: "spectra", title: "Spectra" },
     handoffs: 0,
     webSearches: 0,
+    webPages: [],
     ...(input.places ? { places: input.places } : {}),
     ...(input.learner ? { learner: true } : {}),
     ...(input.suggestEdits ? { suggestEdits: true } : {}),
+    ...(input.closed?.length ? { closed: input.closed } : {}),
     ...(input.app ? { app: input.app } : {}),
     ...(input.helper ? { helper: true } : {}),
+    ...(input.schedule ? { schedule: input.schedule } : {}),
     ...(input.passport ? { passport: { app: input.passport.app, brought: 0 } } : {}),
     created: new Map(),
+    begun: new Map(),
     courses: new Map(),
     now: input.now ?? Date.now,
   };

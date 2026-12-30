@@ -23,8 +23,17 @@ export function isPublicPath(pathname: string | null | undefined) {
   return PUBLIC_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
+let held: boolean | null = null;
+
+/** Light or dark as whoever holds this page has it, over the person's own choice: Spectra inside another app wears that app's. */
+export function holdDocumentDark(dark: boolean) {
+  held = dark;
+  setDocumentDark(dark);
+}
+
 /** Every switch to light or dark goes through here, so a public page can hold light. */
-export function setDocumentDark(dark: boolean) {
+export function setDocumentDark(asked: boolean) {
+  const dark = held ?? asked;
   const root = document.documentElement;
   root.dataset.spectraDark = String(dark);
   try {

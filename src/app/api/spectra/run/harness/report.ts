@@ -1,3 +1,4 @@
+import type { Answerer, InsteadOf, Move } from "../../../../../../shared/model-switch";
 import type { RunSource } from "@/features/spectra/ai/harness/sources";
 import { runLog } from "@/features/spectra/ai/run-log";
 import type { Card, RunDetail } from "./contract";
@@ -6,7 +7,6 @@ import type {
   RunItem,
   RunItemPayload,
 } from "@/features/spectra/actions/protocol";
-import type { OpenRouterUsage } from "@/features/spectra/ai/openrouter-stream";
 import { formatPlanApplicationPublicError } from "@/features/spectra/operations/plan-diagnostics";
 import type { SpectraPlan } from "@/features/spectra/operations/schema";
 import { ZodError } from "zod";
@@ -153,9 +153,6 @@ export async function saveAssistantMessage(params: {
   decision?: SpectraPlan["decision"];
   affected?: Array<{ type: string; id: string }>;
   awaitingConfirmation?: boolean;
-  model?: string;
-  provider?: string;
-  usage?: OpenRouterUsage;
   choices?: SpectraPlan["choices"];
   /** The work this run created, edited or referenced: one card each. */
   artifacts?: Array<{ id: string; type: string; title: string; action: string; change?: string; region?: string }>;
@@ -168,10 +165,12 @@ export async function saveAssistantMessage(params: {
   sources?: RunSource[];
   /** Active time: the working stretches, without waits for the person. */
   workedMs?: number;
-  /** The runtime the run moved to and finished with, when it moved. */
-  finishedWith?: string;
-  /** The runtime that wrote the reply, so the thread can mark where it changed hands. */
+  /** The maker of the AI that wrote the reply. */
   answeredWith?: string;
+  /** Who that was as it stood then, whose place it took, and where that changed (shared/model-switch.ts). */
+  answeredBy?: Answerer;
+  insteadOf?: InsteadOf;
+  moves?: Move[];
   /** Course guides to carry into the thread's next message. */
   carriedReads?: Array<{ name: string; arguments: string }>;
   /** What the run read, in short, for the thread's next message. */
@@ -194,9 +193,6 @@ export async function saveAssistantMessage(params: {
       hasOperationalTrace: true,
       awaitingConfirmation: params.awaitingConfirmation === true,
       affected: params.affected ?? [],
-      model: params.model,
-      provider: params.provider,
-      usage: params.usage,
       choices: params.choices ?? null,
       ...(params.artifacts?.length ? { artifacts: params.artifacts } : {}),
       ...(params.widgets?.length ? { widgets: params.widgets } : {}),
@@ -204,8 +200,10 @@ export async function saveAssistantMessage(params: {
       ...(params.handoffs?.length ? { handoffs: params.handoffs } : {}),
       ...(params.sources?.length ? { sources: params.sources } : {}),
       ...(params.workedMs !== undefined ? { workedMs: Math.round(params.workedMs) } : {}),
-      ...(params.finishedWith ? { finishedWith: params.finishedWith } : {}),
       ...(params.answeredWith ? { answeredWith: params.answeredWith } : {}),
+      ...(params.answeredBy ? { answeredBy: params.answeredBy } : {}),
+      ...(params.insteadOf ? { insteadOf: params.insteadOf } : {}),
+      ...(params.moves?.length ? { moves: params.moves } : {}),
       ...(params.answers?.length ? { answers: params.answers } : {}),
       ...(params.carriedReads?.length ? { carriedReads: params.carriedReads } : {}),
       ...(params.readDigest ? { readDigest: params.readDigest.slice(0, 4_000) } : {}),

@@ -36,6 +36,24 @@ describe("page-wide rules", () => {
   });
 });
 
+/**
+ * What holds the page must not be styled by what is inside it. `[data-tabbed]:has(.button) .row`
+ * restyled all of the app (4,300 elements) each time one was added anywhere, which is
+ * several times a second while Spectra writes. The part says so itself, with an attribute on `html`.
+ */
+it("never asks what holds the page about what is inside it", () => {
+  const holders = /(^|[\s>+~(,])(html|body|main|\[data-(tabbed|shell-sheet|split-host)\]|\.spectra-(sheet|app-shell))(\[[^\]]*\]|\.[\w-]+|:not\([^)]*\))*:has\(/;
+  // Only looked at when what they style is there: the question about cookies, and Setup's stage.
+  const rare = /\.cookie-ask|data-spectra-setup/;
+  const found = sheets.flatMap((sheet) =>
+    [...readFileSync(`src/${sheet}`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)]
+      .map((match) => match[1]!.trim())
+      .filter((selector) => holders.test(selector) && !rare.test(selector))
+      .map((selector) => `${sheet}: ${selector}`),
+  );
+  expect(found).toEqual([]);
+});
+
 /** The opening tags of buttons in a file, whole, arrow functions included. */
 function buttonTags(source: string) {
   const tags: string[] = [];

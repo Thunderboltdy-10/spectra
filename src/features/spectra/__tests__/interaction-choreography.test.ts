@@ -218,6 +218,19 @@ describe("buildArtifactLivePreviewBeats", () => {
     expect(beats.at(-1)?.value).toEqual(after);
   });
 
+  it("clears a slide's old boxes away before others take their room", () => {
+    const box = (id: string, x: number, width: number, text: string) => ({ id, x, y: 40, width, height: 60, content: text });
+    const deck = (objects: unknown[]) => ({ title: "Deck", tags: [], content: { slides: [{ id: "s1", objects }] } });
+    const before = deck([box("a", 0, 20, "Geyser"), box("b", 25, 20, "Hot spring"), box("c", 50, 20, "Bursts"), box("d", 75, 20, "Steady")]);
+    const after = deck([box("a", 0, 45, "Geyser: bursts"), box("b", 50, 45, "Hot spring: steady")]);
+    const beats = buildArtifactLivePreviewBeats(before, after);
+    const objects = beats.map((beat) => (beat.value as typeof before).content.slides[0]!.objects as Array<ReturnType<typeof box>>);
+    for (const seen of objects)
+      for (const [index, one] of seen.entries())
+        for (const other of seen.slice(index + 1)) expect(one.x + one.width <= other.x || other.x + other.width <= one.x).toBe(true);
+    expect(beats.at(-1)?.value).toEqual(after);
+  });
+
   it("introduces a new slide before forming its nested objects and text", () => {
     const before = {
       title: "Deck",

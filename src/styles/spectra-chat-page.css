@@ -177,6 +177,15 @@
 .chat-helping button > :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-helping b { color: var(--text-primary); font-size: 14px; font-weight: 550; line-height: 20px; }
 .chat-helping button span { color: var(--text-secondary); font-size: 13px; line-height: 19px; }
+.chat-helping li > svg { color: var(--text-tertiary); }
+.chat-helping li[data-asks] { grid-column: 1 / -1; flex-wrap: wrap; align-items: flex-start; }
+.chat-helping li[data-asks] > svg { margin-top: 7px; }
+/* Its question whole, with the answers beside it, or under it where the chat is narrow. */
+.chat-helping li[data-asks] > button { flex: 1 1 280px; }
+.chat-helping li[data-asks] > button > b { white-space: normal; }
+.chat-helping li[data-asks] button > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; white-space: pre-line; }
+.chat-helping-answers { display: flex; flex-wrap: wrap; align-self: center; gap: 6px; margin-left: 28px; }
+.chat-helping .chat-helping-answers button { flex: none; padding: 0 12px; text-align: center; }
 .spectra-conversation:has(.chat-helping) .conversation-to-end { bottom: 11.5rem; }
 .chat-fresh { max-width: 440px; padding-top: 12px; }
 .chat-fresh h2 { color: var(--text-primary); font-family: var(--font-display); font-size: 24px; font-weight: 500; line-height: 1.25; }
@@ -479,11 +488,72 @@
   background: var(--bg-secondary);
   box-shadow: 0 0 0 1px var(--card-border-soft);
 }
-.spectra-prose .reply-picture[data-count="2"] .reply-picture-row > img,
-.spectra-prose .reply-picture[data-count="3"] .reply-picture-row > img {
+.reply-picture-one {
+  display: grid;
   flex: 1 1 0;
-  max-height: 240px;
+  min-width: 0;
+  max-width: 340px;
+  align-content: start;
+  gap: 6px;
+}
+.spectra-prose .reply-picture-one > img[data-view-image] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: clamp(96px, 24vw, 190px);
+  margin: 0;
   object-fit: cover;
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  box-shadow: 0 0 0 1px var(--card-border-soft);
+}
+.reply-picture-row button {
+  height: auto;
+  max-width: 100%;
+  min-height: 32px;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reply-picture-words {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.reply-picture-missing {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+/* Small, across the whole reply, or beside the words it is about. */
+.spectra-prose .reply-picture[data-size="small"] .reply-picture-row > img {
+  max-width: min(100%, 280px);
+  max-height: 200px;
+}
+.spectra-prose .reply-picture[data-size="wide"] .reply-picture-row > img {
+  width: 100%;
+  max-width: 100%;
+  max-height: 460px;
+  object-fit: cover;
+}
+@media (min-width: 640px) {
+  .spectra-prose .reply-picture[data-size="beside"] {
+    float: right;
+    clear: right;
+    width: min(42%, 260px);
+    margin: 0.35em 0 1em 22px;
+  }
+  .spectra-prose .reply-picture[data-size="beside"] .reply-picture-row > img {
+    max-height: 300px;
+  }
+  .spectra-prose .reply-picture[data-size="beside"] ~ :is(h1, h2, h3, hr, pre, figure, .tableWrapper, .reply-block) {
+    clear: both;
+  }
+  .spectra-prose:has(> .reply-picture[data-size="beside"])::after {
+    display: block;
+    clear: both;
+    content: "";
+  }
 }
 .spectra-prose .reply-picture > figcaption {
   display: flex;
@@ -720,44 +790,7 @@ html[data-spectra-motion="none"] .spectra-stream-active :is(.reply-steps > li, .
   stroke-dashoffset: 0;
 }
 
-/* ── The runtime a conversation answers with (07, "Switching runtime") ──── */
-.runtime-dot {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--runtime-hue);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--runtime-hue) 20%, transparent);
-  animation: runtime-dot-in var(--motion-base) var(--ease-spring) both;
-}
-.runtime-dot[data-runtime="spectra"] {
-  --runtime-hue: var(--hue-violet);
-  background: conic-gradient(var(--hue-red), var(--hue-orange), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet), var(--hue-red));
-  box-shadow: none;
-}
-.runtime-dot[data-runtime="claude"] {
-  --runtime-hue: var(--hue-orange);
-}
-.runtime-dot[data-runtime="codex"] {
-  --runtime-hue: var(--hue-blue);
-}
-/* Can't answer from here: the dot empties and turns amber. */
-.runtime-dot[data-problem] {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--hue-yellow);
-}
-@keyframes runtime-dot-in {
-  from {
-    transform: scale(0.2);
-    opacity: 0;
-  }
-}
-
-.runtime-chip-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
+/* ── Who answers a chat, in its header (ai/model-chip.tsx) ─────────────── */
 .runtime-chip {
   display: inline-flex;
   align-items: center;
@@ -790,62 +823,46 @@ html[data-spectra-motion="none"] .spectra-stream-active :is(.reply-steps > li, .
   background: color-mix(in oklab, var(--hue-yellow) 12%, transparent);
 }
 
-/* The divider: a dot, then the rule opening out from it to both sides. */
-.runtime-mark {
-  margin: 4px 0 22px;
-  text-align: center;
-}
-.runtime-mark__line {
+/* Where another AI or model took over (ai/move-line.tsx): quiet, since the chat goes on. */
+.move-line {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-secondary);
+  align-items: flex-start;
+  gap: 12px;
+  margin: 2px 0 22px;
+  color: var(--text-tertiary);
   font-size: var(--text-micro);
-  font-weight: 600;
+  line-height: 18px;
 }
-.runtime-mark__rule {
+/* Between two parts of one reply. */
+.move-line-within {
+  padding-top: 16px;
+}
+.move-line-rule {
   flex: 1;
   height: 1px;
-  background: var(--border-default);
+  min-width: 12px;
+  margin-top: 9px;
+  background: var(--border-subtle);
 }
-.runtime-mark__rule:first-child {
-  transform-origin: right;
+.move-line-words {
+  display: grid;
+  min-width: 0;
+  max-width: 80%;
+  justify-items: center;
+  text-align: center;
 }
-.runtime-mark__rule:last-child {
-  transform-origin: left;
-}
-.runtime-mark__label {
+.move-line-title {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  white-space: nowrap;
+  gap: 6px;
+  color: var(--text-secondary);
 }
-.runtime-mark__detail {
-  margin: 4px 0 0;
-  font-size: var(--text-micro);
-  color: var(--text-tertiary);
-}
-.runtime-mark[data-fresh] .runtime-mark__rule {
-  animation: runtime-rule-open 520ms var(--ease-standard) 80ms both;
-}
-.runtime-mark[data-fresh] .runtime-mark__detail {
-  animation: reply-figure-in 320ms var(--ease-standard) 260ms both;
-}
-@keyframes runtime-rule-open {
-  from {
-    transform: scaleX(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .runtime-dot,
-  .runtime-mark[data-fresh] .runtime-mark__rule,
-  .runtime-mark[data-fresh] .runtime-mark__detail {
-    animation: none;
-  }
-}
-html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runtime-dot, .runtime-mark__rule, .runtime-mark__detail) {
-  animation: none;
+.move-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 /* A long prompt in a conversation (user-prompt-text.tsx): about half the
@@ -951,28 +968,13 @@ html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runt
   color: var(--text-primary);
 }
 
-/* The runtime by its maker's mark (runtime-logo.tsx): no dot behind it. */
-.runtime-dot.runtime-dot--mark {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
+/* A maker's mark (runtime-logo.tsx). */
 .runtime-logo[data-runtime="claude"] {
   color: #d97757;
 }
 .runtime-logo[data-runtime="codex"] {
   color: var(--text-primary);
 }
-.runtime-dot--mark[data-problem] .runtime-logo,
-.runtime-dot--mark[data-problem] .spectra-mark {
-  color: var(--warning);
-  opacity: 0.85;
-}
-
 /* ── What could come next (next-step-pills.tsx) ─────────────────────────── */
 .next-steps {
   display: flex;

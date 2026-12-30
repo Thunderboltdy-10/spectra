@@ -22,6 +22,11 @@ import { cloudSweepDue } from "./cloudSync";
 import { stalledErasuresDue } from "./accountErasure";
 import { semanticUpkeepDue } from "./semanticIndex";
 import { calendarLinksDue } from "./calendarLayers";
+import { calendarsDue } from "./calendarWatch";
+import { inboxesDue } from "./mailStore";
+import { backgroundDue } from "./backgroundWork";
+import { schedulesDue } from "./schedules";
+import { helpersDue } from "./helpers";
 
 export const HEARTBEAT_MS = 5 * 60_000;
 
@@ -36,7 +41,8 @@ type Job = {
 export const HEARTBEAT_JOB_NAMES = [
   "reconcile-stale-spectra-runs", "deliver-school-announcements", "advance-school-lifecycle-jobs", "build-school-lifecycle-exports",
   "dispatch-morning-briefs", "wake-overdue-school-syncs", "sweep-stale-bridge-work", "sweep-native-outbox", "sweep-cloud-sync",
-  "resume-account-erasures", "maintain-semantic-index", "refresh-calendar-links",
+  "resume-account-erasures", "maintain-semantic-index", "refresh-calendar-links", "sweep-background-work",
+  "check-calendars", "check-inboxes", "sweep-schedules", "start-waiting-helpers",
 ] as const;
 export type HeartbeatJob = (typeof HEARTBEAT_JOB_NAMES)[number];
 
@@ -62,6 +68,16 @@ export const HEARTBEAT_JOBS: Record<HeartbeatJob, Job> = {
   "maintain-semantic-index": { every: 30, due: semanticUpkeepDue, run: internal.semanticIndex.maintain },
   // Calendar links (webcal and .ics) are fetched again every 6 hours for people still around (04, "Layers").
   "refresh-calendar-links": { every: 30, due: calendarLinksDue, run: internal.calendarLayers.refreshLinks },
+  // Suggestions, working ahead and mail whose wake-up was lost run again.
+  "sweep-background-work": { every: 5, due: backgroundDue, run: internal.backgroundWork.sweep },
+  // Calendars nothing was heard of for a while: no pushes there, or one that never came.
+  "check-calendars": { every: 10, due: calendarsDue, run: internal.calendarWatch.check },
+  // Inboxes whose provider says nothing (Gmail), or whose push got lost, are read again.
+  "check-inboxes": { every: 10, due: inboxesDue, run: internal.mailStore.checkInboxes },
+  // Schedules whose wake-up or run was lost, and one-offs whose time is up.
+  "sweep-schedules": { every: 5, due: schedulesDue, run: internal.schedules.sweep },
+  // Helpers whose turn came without their hearing of it.
+  "start-waiting-helpers": { every: 5, due: helpersDue, run: internal.helpers.sweep },
 };
 
 /**

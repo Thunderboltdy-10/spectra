@@ -18,9 +18,10 @@ import { useDragReorder } from "@/components/ui/use-drag-reorder";
 import { TodayShortcuts } from "./today-shortcuts";
 import { TodayThreads } from "./today-threads";
 import { TodayWorks } from "./today-works";
+import { SchedulesHome } from "../schedules/schedules-home";
 import { SetUpWithChat } from "../assistants/beside-chat";
 import { useLayoutProfile } from "../shell/layout-profile";
-import { HomeWorks } from "../work-units/works-sections";
+import { HomeSetUp, HomeWorks } from "../work-units/works-sections";
 import { inProgress } from "../work-units/work-unit-model";
 import { useWorkUnits } from "../work-units/use-work-units";
 import { HelpButton } from "../onboarding/page-guide";
@@ -91,7 +92,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean | "works" }) {
   }, [asking, moving, threads]);
 
   const sectionOf = (id: HomeSectionId): ReactNode => {
-    if (!shownSection(id)) return null;
+    if (!shownSection(id)) return id === "continue" && !mockup ? <HomeSetUp key={id} /> : null;
     if (needsSchool && (id === "brief" || id === "week")) return null;
     switch (id) {
       case "brief":
@@ -102,6 +103,8 @@ export function HomeDay({ mockup = false }: { mockup?: boolean | "works" }) {
         return now ? <TodayWeek key={id} agenda={agenda} failed={agendaFailed} now={now} roomy={roomy} beside={paired} still={Boolean(mockup)} /> : <div key={id} className="h-[260px]" />;
       case "shortcuts":
         return <TodayShortcuts key={id} shortcuts={view.shortcuts} />;
+      case "schedules":
+        return <SchedulesHome key={id} />;
       case "works":
         return <TodayWorks key={id} works={works} />;
       case "threads":

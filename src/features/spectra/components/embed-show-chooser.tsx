@@ -1,118 +1,199 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronLeft, Loader2 } from "@/components/icons/glyph-icons";
-import { sectionNoun, type EmbedShow, type EmbedShown } from "../../../../shared/embed-sections";
-import type { SpectraArtifact } from "../data/api";
-import { useWorkSections } from "./use-embed-content";
+import { GhostLines } from "@/components/ui/skeleton";
+import { SuggestInput } from "@/components/ui/suggest-input";
+import {
+  embedSections,
+  hasSections,
+  sectionNoun,
+  sheetGraphs,
+  sheetRange,
+  withEmbedShown,
+  type EmbedShown,
+} from "../../../../shared/embed-sections";
+import type { SpectraArtifact, SpectraArtifactEmbed } from "../data/api";
+import { embeddedFileKind } from "../files/file-kind";
+import { EmbedFace } from "./artifact-embed-faces";
+import { sheetRanges, useWorkContent } from "./use-embed-content";
 import { workCardStyle } from "./work-card";
 
-/** One sheet with its stepper, sheets down the page, or one sheet picked out of them. */
-function WayGlyph({ way }: { way: EmbedShow }) {
-  const sheet = { fill: "var(--card-paper)", stroke: "currentColor", strokeWidth: 1.4 };
-  if (way === "one")
-    return (
-      <svg viewBox="0 0 40 30" aria-hidden fill="none">
-        <rect x="8" y="2" width="24" height="18" rx="3" {...sheet} />
-        <path d="M13 25.5l-2-1.5 2-1.5M27 25.5l2-1.5-2-1.5" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M18 24h4" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" />
-      </svg>
-    );
-  if (way === "all")
-    return (
-      <svg viewBox="0 0 40 30" aria-hidden fill="none">
-        <rect x="9" y="1" width="22" height="8" rx="2.5" {...sheet} />
-        <rect x="9" y="11" width="22" height="8" rx="2.5" {...sheet} />
-        <rect x="9" y="21" width="22" height="8" rx="2.5" {...sheet} />
-      </svg>
-    );
+/** What the chooser needs to know of a work. */
+export type EmbeddableWork = Pick<SpectraArtifact, "_id" | "blueprintKey" | "title" | "updatedAt" | "nativeFormat">;
+
+const WHOLE: EmbedShown = { show: "one", sections: [] };
+const MOST_PAGES = 400;
+
+/** Whether there is something to choose of it: parts, graphs, cells or a file's pages. */
+export function hasChoice(work: Pick<EmbeddableWork, "blueprintKey" | "title" | "nativeFormat">) {
+  return hasSections(work.blueprintKey) || (work.blueprintKey === "resource" && embeddedFileKind(work.title, work.nativeFormat) === "pdf");
+}
+
+/** The work as an embed that isn't placed yet, so the picture is the real thing. */
+export function pretendEmbed(work: EmbeddableWork, shown: EmbedShown, content: unknown): SpectraArtifactEmbed {
+  return {
+    embedId: `preview:${work._id}`,
+    state: "ready",
+    mode: "compact",
+    interaction: "read",
+    versionPolicy: "live",
+    displayPreferences: withEmbedShown({}, shown),
+    source: {
+      artifactId: work._id,
+      blueprintKey: work.blueprintKey,
+      title: work.title,
+      nativeFormat: work.nativeFormat,
+      updatedAt: work.updatedAt,
+      snapshot: { content },
+    },
+  } as unknown as SpectraArtifactEmbed;
+}
+
+const same = (a: EmbedShown, b: EmbedShown) =>
+  a.show === b.show && a.range === b.range && a.chart === b.chart && a.sections.join("\n") === b.sections.join("\n");
+
+type Row = { key: string; label: string; detail?: string; shown: EmbedShown };
+
+/** One of several, as a row that can be pressed. */
+function Rows({ name, title, rows, value, onChoose }: { name: string; title?: string; rows: readonly Row[]; value: EmbedShown; onChoose: (shown: EmbedShown) => void }) {
+  if (!rows.length) return null;
   return (
-    <svg viewBox="0 0 40 30" aria-hidden fill="none">
-      <rect x="9" y="1" width="22" height="8" rx="2.5" {...sheet} opacity={0.35} />
-      <rect x="9" y="11" width="22" height="8" rx="2.5" {...sheet} />
-      <path d="M17 15l2.2 2 4-4" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="9" y="21" width="22" height="8" rx="2.5" {...sheet} opacity={0.35} />
-    </svg>
+    <fieldset className="embed-show-group">
+      {title ? <legend>{title}</legend> : null}
+      {rows.map((row) => (
+        <label key={row.key}>
+          <input type="radio" name={name} checked={same(value, row.shown)} onChange={() => onChoose(row.shown)} />
+          <span>{row.label}</span>
+          {row.detail ? <small>{row.detail}</small> : null}
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
-/** Before an artifact is embedded: one part at a time, all of them in order, or the ones this place needs. */
+/**
+ * What of an artifact a place shows, chosen beside a live picture of it: one
+ * part at a time, all of them, the ones ticked, or of a spreadsheet one of its
+ * graphs, tables or any cells. The same everywhere something is embedded.
+ */
 export function EmbedShowChooser({
   work,
-  busy,
+  initial = WHOLE,
+  busy = false,
+  action = "Embed",
   onBack,
   onEmbed,
 }: {
-  work: SpectraArtifact;
-  busy: boolean;
-  onBack: () => void;
+  work: EmbeddableWork;
+  /** What it shows now, when it stands somewhere already. */
+  initial?: EmbedShown;
+  busy?: boolean;
+  /** What the button says. */
+  action?: string;
+  onBack?: () => void;
   onEmbed: (shown: EmbedShown) => void;
 }) {
-  const sections = useWorkSections(work);
-  const [show, setShow] = useState<EmbedShow>("one");
-  const [chosen, setChosen] = useState<readonly string[]>([]);
-  const many = sectionNoun(work.blueprintKey, true);
-  const single = sections !== null && sections.length < 2;
-  const ready = sections !== null && (show !== "section" || chosen.length > 0);
-  const ways: Array<{ show: EmbedShow; label: string }> = [
-    { show: "one", label: "One at a time" },
-    { show: "all", label: "All in order" },
-    { show: "section", label: `Choose ${many}` },
-  ];
+  const type = work.blueprintKey;
+  const content = useWorkContent(work);
+  const [shown, setShown] = useState<EmbedShown>(initial);
+  const [cells, setCells] = useState(initial.range ?? "");
+  const [pages, setPages] = useState(0);
+  const file = type === "resource";
+  const reading = content === null && !file;
+  const parts = useMemo(
+    () => (file ? Array.from({ length: Math.min(MOST_PAGES, pages) }, (_, index) => ({ id: String(index + 1), name: `Page ${index + 1}` })) : embedSections(type, content ?? {})),
+    [content, file, pages, type],
+  );
+  const sheet = type === "sheets";
+  const graphs = useMemo(() => (sheet ? sheetGraphs(content ?? {}) : []), [content, sheet]);
+  const ranges = useMemo(() => (sheet ? sheetRanges(content ?? null) : []), [content, sheet]);
+  const noun = sectionNoun(type, true);
+  const many = file ? "pages" : noun;
+  const name = `embed-${work._id}`;
+  const embed = useMemo(() => pretendEmbed(work, shown, content ?? {}), [content, shown, work]);
+  const empty = shown.show === "section" && !shown.sections.length;
+
+  const tick = (id: string, on: boolean) => {
+    const next = on ? [...shown.sections, id] : shown.sections.filter((other) => other !== id);
+    // In the work's own order, however they were ticked; none left is the whole again.
+    const ordered = parts.filter((part) => next.includes(part.id)).map((part) => part.id);
+    setShown(ordered.length ? { show: "section", sections: ordered } : WHOLE);
+  };
+
   return (
-    <div className="embed-show" style={workCardStyle(work.blueprintKey)}>
+    <div className="embed-show" style={workCardStyle(type, null, work.title, work.nativeFormat)}>
       <div className="embed-show-head">
-        <button type="button" onClick={onBack} aria-label="Back" title="Back">
-          <ChevronLeft className="size-4" />
-        </button>
+        {onBack ? (
+          <button type="button" onClick={onBack} aria-label="Back" title="Back">
+            <ChevronLeft className="size-4" />
+          </button>
+        ) : null}
         <span>{work.title || "Untitled"}</span>
       </div>
-      {single ? (
-        <p className="inline-reference-none">It has only one {sectionNoun(work.blueprintKey)}, so it shows whole.</p>
-      ) : (
-        <div className="embed-show-ways" role="radiogroup" aria-label="How it shows here">
-          {ways.map((way) => (
-            <button key={way.show} type="button" role="radio" aria-checked={show === way.show} onClick={() => setShow(way.show)}>
-              <WayGlyph way={way.show} />
-              {way.label}
-            </button>
-          ))}
+      <div className="embed-show-body">
+        <div className="embed-show-picture" data-work-card={type} aria-label="How it will look" role="group" inert>
+          {reading ? <GhostLines count={4} /> : content === undefined && !file ? <p className="work-embed-empty">It couldn&apos;t be read just now. You can still embed it whole.</p> : <EmbedFace embed={embed} content={content ?? undefined} onPages={setPages} />}
         </div>
-      )}
-      {show === "section" && !single ? (
-        <div className="embed-show-list" role="group" aria-label={`${many} to show`}>
-          {sections === null ? (
-            <p className="inline-reference-none">Reading its {many}…</p>
-          ) : (
-            sections.map((section) => (
-              <label key={section.id}>
-                <input
-                  type="checkbox"
-                  checked={chosen.includes(section.id)}
-                  onChange={(event) =>
-                    setChosen((current) => (event.target.checked ? [...current, section.id] : current.filter((id) => id !== section.id)))
-                  }
+        <div className="embed-show-options">
+          {sheet ? (
+            <>
+              <Rows
+                name={name}
+                title={graphs.length || ranges.length ? "Sheets" : undefined}
+                rows={parts.length
+                  ? [{ key: "one", label: "Every sheet, one at a time", shown: WHOLE }, ...parts.map((part) => ({ key: part.id, label: part.name, shown: { show: "section" as const, sections: [part.id] } }))]
+                  : [{ key: "one", label: "The whole sheet", shown: WHOLE }]}
+                value={shown}
+                onChoose={setShown}
+              />
+              <Rows name={name} title="Graphs" rows={graphs.map((graph) => ({ key: graph.id, label: graph.name, detail: parts.length ? graph.sheet : undefined, shown: { show: "one" as const, sections: [], chart: graph.id } }))} value={shown} onChoose={setShown} />
+              <fieldset className="embed-show-group">
+                <legend>Only some cells</legend>
+                <SuggestInput
+                  options={ranges}
+                  value={cells}
+                  aria-label="Cells to show"
+                  placeholder="Results!A1:C9"
+                  onChange={(value) => {
+                    setCells(value);
+                    if (sheetRange(value)) setShown({ show: "one", sections: [], range: value.trim() });
+                    else if (shown.range) setShown(WHOLE);
+                  }}
                 />
-                <span>{section.name}</span>
-              </label>
-            ))
+              </fieldset>
+            </>
+          ) : reading ? (
+            <p className="inline-reference-none">Reading its {many}…</p>
+          ) : parts.length < 2 ? (
+            <p className="inline-reference-none">{file ? "It shows whole." : `It has only one ${sectionNoun(type)}, so it shows whole.`}</p>
+          ) : (
+            <>
+              <Rows
+                name={name}
+                rows={[
+                  { key: "one", label: "One at a time", shown: WHOLE },
+                  ...(file ? [] : [{ key: "all", label: "All in order", shown: { show: "all" as const, sections: [] } }]),
+                ]}
+                value={shown}
+                onChoose={setShown}
+              />
+              <fieldset className="embed-show-group">
+                <legend>Only these {many}</legend>
+                {parts.map((part, index) => (
+                  <label key={part.id}>
+                    <input type="checkbox" checked={shown.show === "section" && shown.sections.includes(part.id)} onChange={(event) => tick(part.id, event.target.checked)} />
+                    <span>{part.name}</span>
+                    {file || part.name.endsWith(` ${index + 1}`) ? null : <small>{index + 1}</small>}
+                  </label>
+                ))}
+              </fieldset>
+            </>
           )}
         </div>
-      ) : null}
-      <button
-        type="button"
-        className="embed-show-add"
-        autoFocus
-        disabled={busy || !ready}
-        onClick={() =>
-          onEmbed(
-            show === "section"
-              ? { show, sections: (sections ?? []).filter((section) => chosen.includes(section.id)).map((section) => section.id) }
-              : { show: single ? "one" : show, sections: [] },
-          )
-        }
-      >
-        {busy ? <Loader2 className="inline size-3.5 animate-spin" /> : "Embed"}
+      </div>
+      <button type="button" className="embed-show-add" autoFocus disabled={busy || reading || empty} onClick={() => onEmbed(shown)}>
+        {busy ? <Loader2 className="inline size-3.5 animate-spin" aria-label="Working" /> : action}
       </button>
     </div>
   );

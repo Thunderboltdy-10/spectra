@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { fingerprint } from "@/features/spectra/code/go-ahead";
 
 /*
  * A message sent while a run waits or works joins that run instead of
@@ -12,7 +13,10 @@ const calls: Call[] = [];
 let joinable: unknown = null;
 let agentRuntime: unknown = { agentId: "agent-1" };
 
-vi.mock("@/lib/auth-server", () => ({ requireActor: async () => ({ clerkId: "user_1" }) }));
+vi.mock("@/lib/auth-server", () => ({ requireActor: async () => ({ clerkId: "user_1", accountId: "account_1" }) }));
+
+const computer = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/features/spectra/code/github-server", async (importOriginal) => ({ ...(await importOriginal<object>()), askComputer: computer.ask }));
 
 vi.mock("@/features/spectra/compute/files/attachment-preprocessor", () => {
   const prepareAttachments = async (input: Array<{ name?: string }> | undefined) =>
@@ -113,7 +117,8 @@ describe("a message joins the run it belongs to", () => {
       const claims = JSON.parse(Buffer.from(String(invite!.ticket).split(".")[0], "base64url").toString());
       expect(claims.sub).toBe(`run-1:exec-1:${relayIds[index]}`);
     }
-  });
+    // The first here also loads the whole runtime.
+  }, 60_000);
 
   it("joins a working run at its next turn, with its files", async () => {
     joinable = { runId: "run-1", executionId: "exec-1", threadId: "thread-1", status: "running", pending: null };
@@ -128,6 +133,13 @@ describe("a message joins the run it belongs to", () => {
     });
     expect(named("spectraThreads:appendMessage")[0]?.args).toMatchObject({ metadata: { steer: true } });
     expect(named("spectraRuns:beginRun")).toHaveLength(0);
+  });
+
+  it("takes words written while a program waits for a yes or no as a no and what to do instead", async () => {
+    joinable = { runId: "run-1", executionId: "exec-1", threadId: "thread-1", status: "awaiting_resolution", pending: { toolCallId: "ask-1", kind: "question", leave: true } };
+    await post({ action: "run", prompt: "Say hello there instead", surface: "chat", threadId: "thread-1" });
+    expect(named("spectraHarness:answer")[0]?.args).toMatchObject({ toolCallId: "ask-1", answer: { kind: "question", choiceKey: "deny" }, withWords: true });
+    expect(named("spectraHarness:queueSteer")[0]?.args).toMatchObject({ runId: "run-1", text: "Say hello there instead" });
   });
 
   it("answers a waiting run's question with the message and adds its files to the next turn", async () => {
@@ -183,6 +195,33 @@ describe("explicit agent choice", () => {
     expect(named("spectraRuns:scheduleExecution")[0]?.args).toMatchObject({ payload: { mode: "start", agentId: "agent-1" } });
     expect(named("spectraRuns:get")).toHaveLength(0);
     expect(events.map((event) => event.type)).toEqual(["run_created", "thread_ready"]);
+  });
+
+  describe("for a project on a computer", () => {
+    const word = "a-word-only-this-page-knows-and-nobody-reads";
+    beforeEach(() => void computer.ask.mockReset());
+
+    it("asks that computer first, and passes on only the word's fingerprint", async () => {
+      computer.ask.mockResolvedValue({});
+      await post({ action: "run", prompt: "Make it faster", surface: "chat", threadId: "thread-1", goAhead: { word, computer: "pc-1" } });
+      const goAhead = await fingerprint(word);
+      expect(computer.ask).toHaveBeenCalledWith({ accountId: "account_1", goAhead }, { do: "may-work" }, expect.any(Number), "pc-1");
+      expect(named("spectraRuns:beginRun")[0]?.args).toMatchObject({ goAhead, letIn: "pc-1" });
+      expect(JSON.stringify(calls)).not.toContain(word);
+    });
+
+    it.each(["run", "steer", "retry"])("writes nothing down when the computer doesn't know the device (%s)", async (action) => {
+      computer.ask.mockRejectedValue(new Error("NOT_LET_IN: This device isn’t let in on the computer yet."));
+      const { response, text } = await post({ action, prompt: "Hi", text: "Hi", surface: "chat", threadId: "thread-1", runId: "run-1", executionId: "exec-1", goAhead: { word, computer: "pc-1" } });
+      expect([response.status, response.headers.get("X-Spectra-Error"), text]).toEqual([403, "NOT_LET_IN", "This device isn’t let in on the computer yet."]);
+      for (const name of ["spectraRuns:beginRun", "spectraHarness:queueSteer", "spectraRuns:resetForRetry", "spectraThreads:appendMessage"]) expect(named(name)).toEqual([]);
+    });
+
+    it("never takes the server's word for a computer that wasn't asked", async () => {
+      await post({ action: "run", prompt: "Hi", surface: "chat", threadId: "thread-1", goAhead: { word }, letIn: "pc-1" });
+      expect(computer.ask).not.toHaveBeenCalled();
+      expect(named("spectraRuns:beginRun")[0]?.args).not.toHaveProperty("letIn");
+    });
   });
 
   it("switches the thread back to Auto when agentId is null", async () => {

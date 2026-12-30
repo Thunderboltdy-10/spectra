@@ -128,7 +128,7 @@ files, settings, updates and logs), so nothing Devices does is lost.
 
 ### Profile
 Sub-pages **Passport** (who you are, the passport and memory notes, as today's General tab), **Your activity**
-(today's Analytics tab) and **Account** (sign-in, email, sign out, delete account, through Clerk). A one-line "Your
+([ACTIVITY.md](../product/ACTIVITY.md)) and **Account** (sign-in, email, sign out, delete account, through Clerk). A one-line "Your
 connections" row links to Connections.
 
 ### Settings
@@ -161,8 +161,8 @@ places may show the same setting, reading and writing the same value, never a co
 | ManageBac choices | Connections › School | none |
 | Class shelves | Library › Classes | Setup |
 | Members and leaders of a shared space | That space's Share | School admin › Groups (for school groups) |
-| AI runtime and subscriptions | Settings › Spectra AI | The thread's runtime chip (07) |
-| AI permissions | Settings › Spectra AI › Permissions | Approval cards |
+| Models and plans | Settings › Spectra AI | The model menu, on the island and in a chat's header (07) |
+| What an AI may do | Settings › Permissions | Approval cards, a project's composer, Setup, Ctrl+K |
 | AI use this month | Settings › Spectra AI | The island, when close to the limit |
 | Which calendars show, their colours | Calendar's sidebar | Connections › that account (switch only) |
 | Mail signature, default sending account | Mail's settings | none |
@@ -367,6 +367,9 @@ One box, opened by Ctrl+K anywhere, for:
 - **Things**: artifacts, folders, spaces, threads, tasks, events, emails (searched live in the provider, labelled
   by account), people to share with.
 - **Not in your Library yet**: files and pages found in connected accounts, each with Add.
+
+Kinds, days, spaces and works said in what is typed ("physics slides last week") are understood the way the Library's own search
+understands them ([LIBRARY.md](../design/LIBRARY.md)). Works are found by name too.
 
 Results show their source glyph and place. Arrow keys move, Enter opens or runs, Tab fills the selected result in so
 a command can take its next part ("Move to › Biology"). Search over loaded rows runs in the browser, on the Library

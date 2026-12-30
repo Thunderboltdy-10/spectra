@@ -4,7 +4,9 @@
  * sheet range, board frame, card, question or file. Every chunk's embedding text starts with the
  * item title, so a passage is never embedded without knowing what it belongs to.
  */
+import { withoutElements, withoutTags } from "./markup";
 import { sheetCellEntries } from "./sheet-cells";
+import { wordsWithoutEmbeds } from "./text-embeds";
 
 export const CHUNK_TARGET_CHARS = 1_200;
 export const CHUNK_MAX_CHARS = 2_000;
@@ -47,10 +49,8 @@ export function foldForSearch(text: string) {
 }
 
 export function plainText(value: unknown) {
-  return str(value)
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+  return withoutTags(withoutElements(wordsWithoutEmbeds(str(value)), ["script", "style"], " ")
+    .replace(/<br\s{0,9}\/?>|<\/(p|div|li|h[1-6]|tr)>/gi, "\n"), " ")
     .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
     .replace(/&quot;/g, "\"").replace(/&#39;/g, "'")
     .replace(/[ \t\f\v]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();

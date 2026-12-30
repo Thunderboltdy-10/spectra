@@ -26,9 +26,12 @@ function everyAbility(): HarnessBackend {
   return Object.assign(new MemoryBackend(), {
     viewBoard: stub,
     readAttachment: stub,
-    runPython: stub,
+    device: stub,
     handOff: stub,
     bringConversation: stub,
+    bringPicture: stub,
+    helpers: stub,
+    models: stub,
   }) as unknown as HarnessBackend;
 }
 
@@ -41,13 +44,11 @@ function firstSentence(text: string) {
 }
 
 function toolTable(): string {
-  const session = createSession({
-    backend: everyAbility(),
-    prompt: "",
-    agents: [{ id: "memory", title: "Memory" }],
-    passport: { app: "chatgpt" },
-  });
-  const rows = buildHarnessTools(session).map((tool) => {
+  // A run that reads a passport has a tool of its own, and not the chat's.
+  const offered = [{}, { passport: { app: "chatgpt" } }].flatMap((kind) =>
+    buildHarnessTools(createSession({ backend: everyAbility(), prompt: "", agents: [{ id: "memory", title: "Memory" }], ...kind })),
+  );
+  const rows = [...new Map(offered.map((tool) => [tool.name, tool])).values()].filter((tool) => !tool.hidden).map((tool) => {
     const permission =
       typeof tool.effect === "function" || tool.category
         ? "By call"

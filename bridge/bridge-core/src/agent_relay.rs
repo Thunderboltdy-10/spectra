@@ -44,15 +44,9 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 const PROTOCOL: &str = "spectra-agent";
 /// Provider frames can carry whole documents.
 const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
-/// Keys that would silently move the session off the user's subscription.
-const REMOVED_ENV: [&str; 6] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "CODEX_API_KEY",
-    "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT",
-];
+/// Marks of a CLI that itself started Spectra. A person's own key stays: how they
+/// sign in is theirs, and Spectra says so when a key pays.
+const REMOVED_ENV: [&str; 2] = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"];
 /// A tool call waiting longer than this ends as a tool error the model can read.
 const MCP_REPLY_TIMEOUT: Duration = Duration::from_secs(60 * 5);
 /// The longest wait between two tries while the hub can't be reached.
@@ -69,8 +63,16 @@ const HUB_STABLE_AFTER: Duration = Duration::from_secs(30);
 /// The deployment has no hub, as on a local stack. Ask again later.
 const HUB_UNCONFIGURED_WAIT: Duration = Duration::from_secs(60 * 10);
 
-mod cli_update;
-pub use cli_update::run_cli_updates;
+mod copies;
+mod own_codex;
+mod releases;
+mod standing;
+mod updates;
+pub(crate) use copies::{find_program, resolve_program};
+pub use standing::programs_now;
+pub(crate) use standing::{claude_usage, forget as forget_standing, heard as heard_limits, limits_are_old};
+pub use updates::run_cli_updates;
+pub(crate) use updates::{Up, held as being_updated, unknown_model, waits_line};
 
 pub(crate) fn relay_root() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("HOME"))?;
@@ -154,6 +156,15 @@ struct StartFrame {
     /// Install or log in to the CLI in a terminal the person can see. Nothing else runs.
     #[serde(default)]
     setup: Option<SetupAction>,
+    /// One conversation, held open here for a thread. Everything after goes to `code/session.rs`.
+    #[serde(default)]
+    session: Option<crate::code::session::Hello>,
+    /// Signing in from someone's other device: one question, one answer.
+    #[serde(default, rename = "signIn")]
+    sign_in: Option<crate::code::sign_in::Asked>,
+    /// How Codex and Claude Code stand here, or an update of one: one question, one answer.
+    #[serde(default)]
+    programs: Option<standing::Asked>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -296,79 +307,6 @@ fn install_quietly(script: &str) -> bool {
     }
 }
 
-/// Where the official installers and the usual package managers put each CLI,
-/// for a Bridge that started before the install.
-fn installed_dirs(program: &str) -> Vec<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(home) = &home {
-        dirs.push(home.join(".local").join("bin"));
-        dirs.push(home.join(".bun").join("bin"));
-        dirs.push(home.join(".volta").join("bin"));
-    }
-    if cfg!(windows) {
-        if let Some(local) = var("LOCALAPPDATA") {
-            if program == "codex" {
-                dirs.push(local.join("Programs").join("OpenAI").join("Codex").join("bin"));
-            }
-            dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
-            dirs.push(local.join("pnpm"));
-        }
-        if let Some(roaming) = var("APPDATA") {
-            dirs.push(roaming.join("npm"));
-        }
-        if let Some(home) = &home {
-            dirs.push(home.join("scoop").join("shims"));
-        }
-    } else {
-        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-        if program == "codex" {
-            // The Codex app carries its own, often newer, runtime.
-            let bundles = std::iter::once(PathBuf::from("/Applications")).chain(home.as_ref().map(|home| home.join("Applications")));
-            for apps in bundles {
-                let resources = apps.join("Codex.app").join("Contents").join("Resources");
-                dirs.push(resources.join("bin"));
-                dirs.push(resources);
-            }
-        }
-        if let Some(home) = &home {
-            dirs.push(home.join(".npm-global").join("bin"));
-            // nvm keeps one folder per Node version; the newest is the likeliest.
-            dirs.extend(newest_first(&home.join(".nvm").join("versions").join("node")).into_iter().map(|dir| dir.join("bin")));
-        }
-    }
-    dirs
-}
-
-/// The folders inside `dir`, most recently changed first.
-fn newest_first(dir: &std::path::Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut found: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| (entry.metadata().and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH), entry.path()))
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    found.into_iter().map(|(_, path)| path).collect()
-}
-
-/// Claude Desktop ships Claude Code (`claude-code/<version>/[<build>/]claude`)
-/// beside its own data; the newest is used when there is no CLI of its own.
-fn claude_desktop_cli() -> Option<PathBuf> {
-    let root = if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA")?).join("Claude").join("claude-code")
-    } else {
-        PathBuf::from(std::env::var_os("HOME")?).join("Library").join("Application Support").join("Claude").join("claude-code")
-    };
-    let file = if cfg!(windows) { "claude.exe" } else { "claude" };
-    newest_first(&root).into_iter().find_map(|version| {
-        std::iter::once(version.join(file))
-            .chain(newest_first(&version).into_iter().map(|build| build.join(file)))
-            .find(|candidate| candidate.is_file())
-    })
-}
-
 /// The person's PATH as it is now: Bridge's own copy is from when it started,
 /// so on Windows the saved user and machine PATH are read again each time.
 pub(crate) fn current_path_dirs() -> Vec<PathBuf> {
@@ -417,128 +355,6 @@ fn registry_path(root: windows_sys::Win32::System::Registry::HKEY, key: &str) ->
         size = bytes.max(size * 2);
     }
     None
-}
-
-/// The names a CLI goes by in a folder: the program itself first, then (Windows)
-/// the `.cmd` shim npm, pnpm and others make.
-fn program_files(program: &str) -> Vec<String> {
-    if cfg!(windows) { vec![format!("{program}.exe"), format!("{program}.cmd")] } else { vec![program.to_string()] }
-}
-
-/// The CLI on the PATH as it is now, else where an installer or package manager
-/// puts it, else Claude Desktop's own (for `claude`), else its bare name (which
-/// then reports "not-installed").
-pub(crate) fn resolve_program(program: &str) -> PathBuf {
-    if program == "codex" {
-        if let Some(newest) = newest_codex() {
-            return newest;
-        }
-    }
-    resolve_in(program, &current_path_dirs(), &installed_dirs(program))
-        .or_else(|| if program == "claude" { claude_desktop_cli() } else { None })
-        .unwrap_or_else(|| PathBuf::from(program))
-}
-
-/// Another program on the PATH as it is now, such as git.
-pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
-    resolve_in(program, &current_path_dirs(), &[])
-}
-
-/// How long a pick of the newest Codex stands before the copies are asked again.
-const CODEX_PICK_TTL: Duration = Duration::from_secs(300);
-
-/// Every Codex on this computer (the PATH, the installers' folders, the Codex
-/// app's own runtime) can be a different version, and the first found was often
-/// an old CLI while the app shipped the new models (AI-1). Each copy is asked
-/// its version and the newest wins; the pick is kept for a few minutes.
-fn newest_codex() -> Option<PathBuf> {
-    static PICK: OnceLock<Mutex<Option<(std::time::Instant, Vec<PathBuf>, PathBuf)>>> = OnceLock::new();
-    let candidates = all_in("codex", &current_path_dirs(), &installed_dirs("codex"));
-    if candidates.is_empty() {
-        return None;
-    }
-    let cell = PICK.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cell.lock() {
-        if let Some((at, seen, pick)) = guard.as_ref() {
-            if at.elapsed() < CODEX_PICK_TTL && *seen == candidates && pick.is_file() {
-                return Some(pick.clone());
-            }
-        }
-    }
-    let pick = pick_newest(&candidates, cli_version);
-    if let (Some(pick), Ok(mut guard)) = (&pick, cell.lock()) {
-        *guard = Some((std::time::Instant::now(), candidates, pick.clone()));
-    }
-    pick
-}
-
-/// The newest of `candidates` by `version`; on a tie, or when none answers, the first.
-fn pick_newest(candidates: &[PathBuf], version: impl Fn(&std::path::Path) -> Option<(u64, u64, u64)>) -> Option<PathBuf> {
-    let mut best: Option<(&PathBuf, Option<(u64, u64, u64)>)> = None;
-    for candidate in candidates {
-        let found = version(candidate);
-        match &best {
-            Some((_, Some(top))) if found.is_none_or(|found| found <= *top) => {}
-            Some((_, None)) if found.is_none() => {}
-            _ => best = Some((candidate, found)),
-        }
-    }
-    best.map(|(path, _)| path.clone())
-}
-
-/// "codex-cli 0.173.0" and the like: the first x.y.z in what `--version` prints.
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    text.split(|c: char| !(c.is_ascii_digit() || c == '.')).find_map(|word| {
-        let mut parts = word.split('.').filter(|part| !part.is_empty()).map(|part| part.parse::<u64>().ok());
-        match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
-            (Some(major), Some(minor), Some(patch)) => Some((major, minor, patch)),
-            _ => None,
-        }
-    })
-}
-
-/// One copy's version, asked with a short leash so a stuck shim can't hold a session up.
-fn cli_version(path: &std::path::Path) -> Option<(u64, u64, u64)> {
-    let mut command = std::process::Command::new(path);
-    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let mut child = command.spawn().ok()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let mut out = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
-    parse_version(&out)
-}
-
-/// Every copy of `program` in `path` then `installed`, real executables before shims, once each.
-fn all_in(program: &str, path: &[PathBuf], installed: &[PathBuf]) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = Vec::new();
-    for file in program_files(program) {
-        for candidate in path.iter().chain(installed).map(|dir| dir.join(&file)) {
-            if candidate.is_file() && !found.contains(&candidate) {
-                found.push(candidate);
-            }
-        }
-    }
-    found
-}
-
-fn resolve_in(program: &str, path: &[PathBuf], installed: &[PathBuf]) -> Option<PathBuf> {
-    // A real executable anywhere beats a shim, which needs a shell and Node behind it.
-    program_files(program).into_iter().find_map(|file| path.iter().chain(installed).map(|dir| dir.join(&file)).find(|candidate| candidate.is_file()))
 }
 
 #[derive(Deserialize)]
@@ -639,7 +455,7 @@ fn codex_allowed_fields(method: &str) -> Option<&'static [&'static str]> {
 }
 
 /// The isolation every thread runs under, whatever the far side asked for.
-fn codex_config(asked: Option<&serde_json::Value>) -> serde_json::Value {
+pub(crate) fn codex_config(asked: Option<&serde_json::Value>) -> serde_json::Value {
     let mut config = serde_json::Map::new();
     config.insert("web_search".into(), "disabled".into());
     config.insert("project_doc_max_bytes".into(), 0.into());
@@ -662,6 +478,10 @@ fn codex_config(asked: Option<&serde_json::Value>) -> serde_json::Value {
     }
     for feature in CODEX_FEATURES_OFF {
         config.insert(format!("features.{feature}"), false.into());
+    }
+    // Codex's own helpers, questions and skills: here all of that is Spectra's. An older Codex passes over what it doesn't know.
+    for key in ["agents.enabled", "skills.include_instructions", "tools.experimental_request_user_input.enabled", "include_permissions_instructions"] {
+        config.insert(key.into(), false.into());
     }
     serde_json::Value::Object(config)
 }
@@ -787,7 +607,7 @@ pub async fn store_socket(
                         let reply = tokio::select! {
                             biased;
                             _ = revoked.changed() => return,
-                            reply = crate::rooms::answer_store_request(rooms.clone(), text.to_string()) => reply,
+                            reply = store_answer(&state, &rooms, text.to_string()) => reply,
                         };
                         if !state.local_relay_matches(&identity) { return; }
                         let sent = tokio::select! {
@@ -854,7 +674,7 @@ async fn local_session(mut socket: WebSocket, program: &'static str, state: Arc<
     if !state.local_relay_matches(&identity) { return; }
     let (to_cli, from_far) = mpsc::channel::<String>(64);
     let (to_far, mut from_cli) = mpsc::channel::<String>(64);
-    let session = tokio::spawn(run_cli(program, start, from_far, to_far));
+    let session = run_or_attend(program, state.clone(), start, from_far, to_far);
     let _cancel_session = AbortOnDrop(session.abort_handle());
     loop {
         if !state.local_relay_matches(&identity) { break; }
@@ -951,6 +771,9 @@ pub async fn mcp(Path(id): Path<String>, headers: HeaderMap, body: String) -> Re
     if headers.contains_key("origin") {
         return StatusCode::FORBIDDEN.into_response();
     }
+    if let Some(answer) = crate::code::session::mcp(&id, &body) {
+        return answer;
+    }
     let route = mcp_routes().lock().ok().and_then(|routes| routes.get(&id).cloned());
     let Some(route) = route else {
         return StatusCode::NOT_FOUND.into_response();
@@ -998,8 +821,27 @@ async fn run_cli(
         let _ = to_far.send(relay_note("setup", opened)).await;
         return;
     }
-    let _live = LiveSession::start();
+    if let Some(asked) = start.sign_in.take() {
+        let said = if asked.from_afar() { crate::code::sign_in::answer(asked).await } else { Err("Do this on the computer itself.".to_string()) };
+        let _ = to_far.send(match said {
+            Ok(said) => serde_json::json!({ "relay": "sign-in", "detail": said }).to_string(),
+            Err(said) => relay_note("error", &said),
+        }).await;
+        return;
+    }
+    if let Some(asked) = start.programs.take() {
+        let said = standing::answer(asked).await;
+        let _ = to_far.send(serde_json::json!({ "relay": "programs", "detail": said }).to_string()).await;
+        return;
+    }
     let codex = program == "codex";
+    let agent = if codex { crate::code::model::Agent::Codex } else { crate::code::model::Agent::Claude };
+    if being_updated(agent) {
+        let _ = to_far.send(relay_note("waits", &waits_line(agent))).await;
+    }
+    // Asking each copy for its version, and waiting for an update, both take a thread's time.
+    let Ok((_up, resolved)) = tokio::task::spawn_blocking(move || (Up::come(agent), resolve_program(program))).await else { return };
+    let _live = LiveSession::start();
     let claude_usage = !codex && matches!(start.claude, Some(ClaudeIntent::Usage));
     let (template, mcp) = if codex {
         (vec!["app-server".to_string()], false)
@@ -1062,7 +904,6 @@ async fn run_cli(
         }
         arg
     });
-    let resolved = resolve_program(program);
     let mut command = Command::new(&resolved);
     // The CLI's own folder first, for what it starts in turn.
     if let Some(dir) = resolved.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -1160,7 +1001,7 @@ async fn run_cli(
                         let _ = to_far.send(relay_note("error", "Codex tried to act outside Spectra's tools, so Spectra Bridge stopped it.")).await;
                         break;
                     }
-                    if to_far.send(line).await.is_err() {
+                    if to_far.send(without_address(line)).await.is_err() {
                         break;
                     }
                 }
@@ -1183,6 +1024,29 @@ async fn run_cli(
     }
     let _ = child.kill().await;
     drop(mcp_guard);
+}
+
+/// Whose account it is stays on the computer: the programs say its address where
+/// they say that someone is signed in, and Spectra only needs the kind of account.
+fn without_address(line: String) -> String {
+    const WHOSE: [&str; 5] = ["email", "orgName", "orgId", "organization", "organizationUuid"];
+    if !WHOSE.iter().any(|key| line.contains(&format!("\"{key}\""))) {
+        return line;
+    }
+    // `claude auth status` prints its answer over several lines.
+    if let Some(key) = WHOSE.iter().find(|key| line.trim_start().starts_with(&format!("\"{key}\":"))) {
+        return format!("\"{key}\": null{}", if line.trim_end().ends_with(',') { "," } else { "" });
+    }
+    let Ok(mut frame) = serde_json::from_str::<serde_json::Value>(&line) else { return line };
+    let mut changed = false;
+    for place in ["", "/result/account", "/response/response/account"] {
+        if let Some(serde_json::Value::Object(account)) = frame.pointer_mut(place) {
+            for key in WHOSE {
+                changed |= account.remove(key).is_some();
+            }
+        }
+    }
+    if changed { frame.to_string() } else { line }
 }
 
 static LIVE_SESSIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1354,11 +1218,18 @@ fn hub_request(
 struct HubOpen {
     open: String,
     provider: String,
+    /// Whose app a page elsewhere looks at.
+    #[serde(default)]
+    project: Option<String>,
+    /// What this computer gave that page for it.
+    #[serde(default)]
+    pass: Option<String>,
 }
 
 async fn hub_control(ticket: &HubTicket, state: Arc<crate::server::ServerState>, identity: crate::server::LocalRelayIdentity, rooms: Arc<crate::rooms::Rooms>, mut changes: tokio::sync::watch::Receiver<u64>) -> anyhow::Result<()> {
     anyhow::ensure!(state.work_account().as_ref().is_some_and(|(_, account)| account == &ticket.account_id), "Hub ticket belongs to another work account");
-    let endpoint = format!("{}/_spectra/agent-hub/bridge", ticket.url.trim_end_matches('/'));
+    // `afar`: what a page elsewhere may be connected to here. A hub that gets no such word says this app is an older one.
+    let endpoint = format!("{}/_spectra/agent-hub/bridge?afar=1", ticket.url.trim_end_matches('/'));
     let (mut socket, _) = tokio::select! {
         biased;
         _ = changes.changed() => return Ok(()),
@@ -1379,16 +1250,18 @@ async fn hub_control(ticket: &HubTicket, state: Arc<crate::server::ServerState>,
                     last_heard = std::time::SystemTime::now();
                     if let Ok(open) = serde_json::from_str::<HubOpen>(&text) {
                         let base = ticket.url.trim_end_matches('/').to_string();
-                        let rooms = rooms.clone();
+                        let (rooms, state) = (rooms.clone(), state.clone());
                         let mut stopped = stop.subscribe();
                         pipes.spawn(async move {
-                            let result = if matches!(open.provider.as_str(), "rooms" | "store") {
-                                hub_work_pipe(&base, &open.open, &open.provider, rooms, stopped).await
+                            let result = if matches!(open.provider.as_str(), "code" | "terminal" | "app") {
+                                hub_page_line(&base, open, state, stopped).await
+                            } else if matches!(open.provider.as_str(), "rooms" | "store") {
+                                hub_work_pipe(&base, &open.open, &open.provider, state, rooms, stopped).await
                             } else {
                                 tokio::select! {
                                     biased;
                                     _ = stopped.changed() => Ok(()),
-                                    result = hub_pipe(&base, &open.open, &open.provider) => result,
+                                    result = hub_pipe(state, &base, &open.open, &open.provider) => result,
                                 }
                             };
                             if let Err(error) = result {
@@ -1418,8 +1291,16 @@ async fn hub_control(ticket: &HubTicket, state: Arc<crate::server::ServerState>,
     result
 }
 
+/// What the server asks this computer for, on a local connection and through the hub alike: a code project, or stored work.
+async fn store_answer(state: &Arc<crate::server::ServerState>, rooms: &Arc<crate::rooms::Rooms>, text: String) -> String {
+    match crate::code::work::answered(state, &text).await {
+        Some(reply) => reply,
+        None => crate::rooms::answer_store_request(rooms.clone(), text).await,
+    }
+}
+
 /// A hub connection for stored work rather than a provider's program.
-async fn hub_work_pipe(base: &str, sid: &str, provider: &str, rooms: Arc<crate::rooms::Rooms>, mut stopped: tokio::sync::watch::Receiver<u64>) -> anyhow::Result<()> {
+async fn hub_work_pipe(base: &str, sid: &str, provider: &str, state: Arc<crate::server::ServerState>, rooms: Arc<crate::rooms::Rooms>, mut stopped: tokio::sync::watch::Receiver<u64>) -> anyhow::Result<()> {
     let endpoint = hub_pipe_url(base, sid);
     let (socket, _) = tokio::select! {
         biased;
@@ -1438,7 +1319,7 @@ async fn hub_work_pipe(base: &str, sid: &str, provider: &str, rooms: Arc<crate::
                 Err(error) => Some(Err(error)),
             }
         });
-        crate::rooms::serve_store_requests(Box::pin(sink), Box::pin(stream), rooms, stopped).await;
+        crate::rooms::serve_store_requests(Box::pin(sink), Box::pin(stream), stopped, |text| store_answer(&state, &rooms, text)).await;
     } else {
         let sink = sink.with(|bytes: Vec<u8>| async move {
             Ok::<_, tokio_tungstenite::tungstenite::Error>(HubMessage::Binary(bytes.into()))
@@ -1455,7 +1336,24 @@ async fn hub_work_pipe(base: &str, sid: &str, provider: &str, rooms: Arc<crate::
     Ok(())
 }
 
-async fn hub_pipe(base: &str, sid: &str, provider: &str) -> anyhow::Result<()> {
+/// A line for a page of the same person on another device (`code/afar.rs`).
+async fn hub_page_line(base: &str, open: HubOpen, state: Arc<crate::server::ServerState>, mut stopped: tokio::sync::watch::Receiver<u64>) -> anyhow::Result<()> {
+    let endpoint = hub_pipe_url(base, &open.open);
+    let (socket, _) = tokio::select! {
+        biased;
+        _ = stopped.changed() => return Ok(()),
+        socket = tokio_tungstenite::connect_async(hub_request(&endpoint, None)?) => socket?,
+    };
+    match (open.provider.as_str(), open.project) {
+        ("code", _) => crate::code::afar::code_line(state, socket, stopped).await,
+        ("terminal", _) => crate::code::afar::terminal_line(state, socket, stopped).await,
+        ("app", Some(project)) => crate::code::afar_app::line(state, socket, project, open.pass, stopped).await,
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn hub_pipe(state: Arc<crate::server::ServerState>, base: &str, sid: &str, provider: &str) -> anyhow::Result<()> {
     let Some(program) = executable(provider) else {
         anyhow::bail!("unknown provider");
     };
@@ -1479,7 +1377,7 @@ async fn hub_pipe(base: &str, sid: &str, provider: &str) -> anyhow::Result<()> {
     };
     let (to_cli, from_far) = mpsc::channel::<String>(64);
     let (to_far, mut from_cli) = mpsc::channel::<String>(64);
-    let session = tokio::spawn(run_cli(program, start, from_far, to_far));
+    let session = run_or_attend(program, state, start, from_far, to_far);
     let _cancel_session = AbortOnDrop(session.abort_handle());
     loop {
         tokio::select! {
@@ -1505,6 +1403,14 @@ async fn hub_pipe(base: &str, sid: &str, provider: &str) -> anyhow::Result<()> {
     session.abort();
     let _ = socket.close(None).await;
     Ok(())
+}
+
+/// A program of this connection's own, or the thread's conversation, which outlives it.
+fn run_or_attend(program: &'static str, state: Arc<crate::server::ServerState>, start: StartFrame, from_far: mpsc::Receiver<String>, to_far: mpsc::Sender<String>) -> tokio::task::JoinHandle<()> {
+    match start.session.clone() {
+        Some(hello) => tokio::spawn(crate::code::session::attend(state, hello, from_far, to_far)),
+        None => tokio::spawn(run_cli(program, start, from_far, to_far)),
+    }
 }
 
 struct AbortOnDrop(tokio::task::AbortHandle);
@@ -1604,6 +1510,10 @@ mod tests {
                         let reply = socket.next().await.unwrap().unwrap().into_text().unwrap();
                         let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
                         assert_eq!(reply["result"]["title"], "Private A work");
+                        // A code project's requests come this way too.
+                        socket.send(Message::Text(r#"{"id":2,"method":"code","params":{"do":"something newer"}}"#.into())).await.unwrap();
+                        let reply: serde_json::Value = serde_json::from_str(&socket.next().await.unwrap().unwrap().into_text().unwrap()).unwrap();
+                        assert_eq!(reply, serde_json::json!({ "id": 2, "error": "This version of Spectra for desktop doesn't know that yet." }));
                     }
                     // The CLI receives no start frame and never runs a program.
                     opened.fetch_add(1, Ordering::SeqCst);
@@ -1687,57 +1597,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cli_is_looked_for_where_its_installer_puts_it() {
-        let dirs = installed_dirs("codex");
-        assert!(dirs.iter().any(|dir| dir.ends_with(std::path::Path::new(".local").join("bin"))));
-        if cfg!(windows) {
-            assert!(dirs.iter().any(|dir| dir.ends_with("npm")), "npm's global folder is looked in");
-            assert!(dirs.iter().any(|dir| dir.ends_with(std::path::Path::new("WinGet").join("Links"))));
-        }
-        assert_eq!(resolve_program("spectra-no-such-cli"), PathBuf::from("spectra-no-such-cli"));
-    }
-
-    #[test]
-    fn a_real_executable_beats_a_shim_and_installed_folders_follow_the_path() {
-        let root = tempfile::tempdir().unwrap();
-        let (path_dir, npm_dir, local_dir) = (root.path().join("path"), root.path().join("npm"), root.path().join("local"));
-        for dir in [&path_dir, &npm_dir, &local_dir] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        let exe = if cfg!(windows) { "fake.exe" } else { "fake" };
-        // Only a shim on the PATH: found, so an npm install is seen.
-        if cfg!(windows) {
-            std::fs::write(npm_dir.join("fake.cmd"), "").unwrap();
-            assert_eq!(resolve_in("fake", std::slice::from_ref(&path_dir), std::slice::from_ref(&npm_dir)), Some(npm_dir.join("fake.cmd")));
-        }
-        // An installed executable wins over the shim, wherever each is.
-        std::fs::write(local_dir.join(exe), "").unwrap();
-        assert_eq!(resolve_in("fake", std::slice::from_ref(&path_dir), &[npm_dir.clone(), local_dir.clone()]), Some(local_dir.join(exe)));
-        // The PATH comes first among real executables.
-        std::fs::write(path_dir.join(exe), "").unwrap();
-        assert_eq!(resolve_in("fake", std::slice::from_ref(&path_dir), std::slice::from_ref(&local_dir)), Some(path_dir.join(exe)));
-        assert_eq!(resolve_in("missing", &[path_dir], &[local_dir]), None);
-    }
-
-    #[test]
-    fn the_newest_codex_wins() {
-        assert_eq!(parse_version("codex-cli 0.173.0\n"), Some((0, 173, 0)));
-        assert_eq!(parse_version("v1.2.3-beta"), Some((1, 2, 3)));
-        assert_eq!(parse_version("nothing here"), None);
-        let (old, new, quiet) = (PathBuf::from("old"), PathBuf::from("new"), PathBuf::from("quiet"));
-        let version = |path: &std::path::Path| match path.to_str() {
-            Some("old") => Some((0, 165, 0)),
-            Some("new") => Some((0, 173, 0)),
-            _ => None,
-        };
-        assert_eq!(pick_newest(&[old.clone(), new.clone()], version), Some(new.clone()));
-        assert_eq!(pick_newest(&[quiet.clone(), old.clone()], version), Some(old.clone()));
-        assert_eq!(pick_newest(&[new.clone(), old.clone()], version), Some(new));
-        assert_eq!(pick_newest(&[quiet.clone()], version), Some(quiet));
-        assert_eq!(pick_newest(&[], version), None);
-    }
-
-    #[test]
     fn the_quiet_install_runs_only_the_official_installer() {
         assert_eq!(setup_script("codex", SetupAction::InstallQuiet, true).as_deref(), Some("irm https://chatgpt.com/codex/install.ps1 | iex"));
         assert_eq!(setup_script("claude", SetupAction::InstallQuiet, false).as_deref(), Some("curl -fsSL https://claude.ai/install.sh | bash"));
@@ -1763,6 +1622,24 @@ mod tests {
         assert!(!mcp);
         assert!(!plain.iter().any(|arg| arg == "--mcp-config" || arg == "--effort"));
         assert_eq!(claude_command(&claude_start(serde_json::json!({ "mode": "auth-status" }))).unwrap().0, strings(&["auth", "status"]));
+    }
+
+    #[test]
+    fn the_address_of_an_account_stays_here() {
+        let said = ["{", "  \"loggedIn\": true,", "  \"email\": \"someone@example.com\",", "  \"orgName\": \"Someone\"", "}"];
+        let told: String = said.iter().map(|line| without_address((*line).into())).collect::<Vec<_>>().join("\n");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&told).unwrap(), serde_json::json!({ "loggedIn": true, "email": null, "orgName": null }));
+        for line in [
+            r#"{"email":"someone@example.com","loggedIn":true}"#,
+            r#"{"id":2,"result":{"account":{"type":"chatgpt","email":"someone@example.com","planType":"plus"}}}"#,
+            r#"{"type":"control_response","response":{"subtype":"success","response":{"account":{"email":"someone@example.com","organization":"Someone"},"models":[]}}}"#,
+        ] {
+            let told = without_address(line.into());
+            assert!(!told.contains("example.com") && !told.contains("Someone"), "{told}");
+        }
+        // What the model writes or a tool is given is never touched.
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"email":"teacher@example.com"}}]}}"#;
+        assert_eq!(without_address(tool.into()), tool);
         for refused in [
             serde_json::json!({ "mode": "prompt", "model": "haiku --dangerously-skip-permissions" }),
             serde_json::json!({ "mode": "prompt", "model": "haiku", "effort": "--tools=Bash" }),

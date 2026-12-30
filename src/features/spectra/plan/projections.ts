@@ -1,3 +1,4 @@
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
 import {
   validatePlanDependencies,
   type PlanContent,
@@ -650,7 +651,7 @@ export function planToIcs(plan: PlanContent, name: string) {
     );
     if (task.dueAt !== undefined) lines.push(`DUE:${icsDate(task.dueAt)}`);
     const description = [
-      task.description,
+      wordsWithoutEmbeds(task.description).trim(),
       icsEstimate(task.estimateMinutes),
       task.officialDeadlineRef
         ? `Official deadline from ${task.officialDeadlineRef}. Spectra does not move it.`
@@ -724,7 +725,7 @@ export function taskToIcs(task: IcsTask, options: { uid: string; name: string })
       }
     }
   }
-  const description = [task.description, icsEstimate(task.estimateMinutes)].filter(Boolean).join("\n");
+  const description = [wordsWithoutEmbeds(task.description ?? "").trim(), icsEstimate(task.estimateMinutes)].filter(Boolean).join("\n");
   if (description) lines.push(`DESCRIPTION:${icsText(description)}`);
   if (due !== null) lines.push(...icsAlarms(due, task.reminders ?? [], allDay, summary));
   lines.push("END:VTODO", "END:VCALENDAR");

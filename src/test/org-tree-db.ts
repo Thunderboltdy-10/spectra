@@ -28,6 +28,9 @@ const INDEXES: Record<string, Record<string, string[]>> = {
     by_trashed_root: ["trashedRootId"],
     by_account_trash_root: ["accountId", "isTrashRoot", "deletedAt"],
   },
+  activityStarts: {
+    by_account: ["accountId"],
+  },
   artifactUserStates: {
     by_artifact_updated: ["artifactId", "updatedAt"],
   },
@@ -51,6 +54,12 @@ const INDEXES: Record<string, Record<string, string[]>> = {
   },
   spectraRunTabs: {
     by_thread: ["threadId"],
+  },
+  spectraThreadHistory: {
+    by_thread: ["threadId", "through"],
+  },
+  spectraTalks: {
+    by_thread: ["threadId", "through"],
   },
   spectraWorkspaces: {
     by_account_starter: ["ownerAccountId", "starterKey"],
@@ -98,7 +107,7 @@ class FakeQuery {
     const filtered = this.rows.filter((row) =>
       builder.equalities.every(
         ([field, value]) => (row[field] ?? undefined) === (value ?? undefined),
-      ),
+      ) && builder.floors.every(([field, value]) => compare(row[field], value) >= 0),
     );
     return new FakeQuery(filtered, this.fields, this.descending);
   }
@@ -163,8 +172,13 @@ class FakeQuery {
 
 class IndexBuilder {
   equalities: Array<[string, unknown]> = [];
+  floors: Array<[string, unknown]> = [];
   eq(field: string, value: unknown) {
     this.equalities.push([field, value]);
+    return this;
+  }
+  gte(field: string, value: unknown) {
+    this.floors.push([field, value]);
     return this;
   }
 }

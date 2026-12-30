@@ -64,6 +64,7 @@ describe("deploy env check", () => {
       SPECTRA_CONNECTOR_BRIDGE_KEY: production.SPECTRA_SECRET_BRIDGE_KEY,
       SPECTRA_AGENT_EVAL_BRIDGE_KEY: "too-short",
       MANAGEBAC_API_KEY: "shared-school-key",
+      SPECTRA_ANSWERS_TEST: "openrouter",
       SPECTRA_TEST_INLINE_RUNS: "1",
     });
     expect(problems).toEqual([
@@ -77,6 +78,7 @@ describe("deploy env check", () => {
       "SPECTRA_AGENT_EVAL_BRIDGE_KEY is set but shorter than 32 characters.",
       "SPECTRA_CONNECTOR_BRIDGE_KEY reuses the value of SPECTRA_SECRET_BRIDGE_KEY; each trust boundary needs its own key.",
       "MANAGEBAC_API_KEY must not be set in production: it lets a blank admin token fall back to one shared ManageBac key.",
+      "SPECTRA_ANSWERS_TEST must not be set in production: it sends Spectra AI's answers through a test address.",
       "SPECTRA_TEST_INLINE_RUNS must not be set in production: it runs every AI run inside the request instead of the durable scheduler.",
     ]);
   });

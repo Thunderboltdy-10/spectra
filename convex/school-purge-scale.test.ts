@@ -87,7 +87,7 @@ async function remaining(t: ReturnType<typeof convexTest>, schoolId: Id<"schools
 
 it("purges school rows through school indexes or one bounded walk", async () => {
   const f = await purgeFixture({ queued: false });
-  const scheduler = { runAfter: async () => null };
+  const scheduler = { runAfter: async () => null, runAt: async () => "10000_scheduled_functions", cancel: async () => null };
   for (let batch = 0; batch < 2_000; batch += 1) {
     const measured = await f.t.run(async ctx => {
       const stage = (await ctx.db.query("schoolPurgeProgress").first())!.stage;

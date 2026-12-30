@@ -2,6 +2,7 @@
 
 import { useMovingFiles } from "./moving-files";
 import { useRef, type CSSProperties } from "react";
+import { steady } from "@/components/ui/steady";
 import { IsolatedErrorBoundary } from "@/components/global-error-boundary";
 import { Icon } from "@/components/icons";
 import type { ClassIdentity } from "../../../../shared/class-identity";
@@ -59,7 +60,7 @@ type LibraryNoteProps = {
   picked?: boolean;
 };
 
-function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: LibraryNoteProps) {
+const LibraryNoteCard = steady(function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: LibraryNoteProps) {
   const picking = picked !== undefined;
   const type = workType(node);
   const card = useRef<HTMLButtonElement>(null);
@@ -115,7 +116,7 @@ function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: Li
       {picking ? <PickMark /> : null}
     </button>
   );
-}
+});
 
 /** Whether other people can open this work, said the way its mark reads. */
 export function sharedLabel(node: TreeNode) {

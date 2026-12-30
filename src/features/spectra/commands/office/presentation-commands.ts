@@ -2217,14 +2217,14 @@ export function presentationCommandBindings(
       id: "data.bindSource",
       label: "Linked source",
       icon: Link2,
-      contextualTab: selection.objectType === "embed" ? "Shape" : "Chart",
+      contextualTab: "Chart",
       group: "Data",
       priority: "secondary",
       requires: "edit",
       disabled: !selection.bindable,
       hint: selection.bindable
-        ? "Bind this object to another Spectra artifact, so the slide follows the numbers"
-        : "Charts and linked artifacts carry a source",
+        ? "Draw this chart from cells of a spreadsheet, so the slide follows the numbers"
+        : "A chart carries a source",
       touches: ["charts"],
       onSelect: (value) => handlers.object.bindSource(stringParam(value) ?? null),
     },
@@ -2232,7 +2232,7 @@ export function presentationCommandBindings(
       id: "data.live",
       label: selection.sourceLive ? "Pin the current values" : "Follow the source live",
       icon: RefreshCw,
-      contextualTab: selection.objectType === "embed" ? "Shape" : "Chart",
+      contextualTab: "Chart",
       group: "Data",
       priority: "secondary",
       requires: "edit",
@@ -2246,14 +2246,14 @@ export function presentationCommandBindings(
       id: "data.refreshChart",
       label: "Refresh chart data",
       icon: RefreshCw,
-      contextualTab: selection.objectType === "embed" ? "Shape" : "Chart",
+      contextualTab: "Chart",
       group: "Data",
       priority: "advanced",
       requires: "edit",
       disabled: !selection.bindable,
       hint: selection.bindable
         ? "Reads the source again and redraws the chart"
-        : "Charts and linked artifacts carry a source",
+        : "A chart carries a source",
       touches: ["charts"],
       manifestOps: ["generate_chart"],
       onSelect: () => handlers.object.refreshChart(),

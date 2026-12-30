@@ -1,5 +1,8 @@
 import { CONTENT_HEIGHT_SCRIPT } from "./content-height";
+import { PAGE_PICTURE_SCRIPT } from "./page-picture";
 import { normalizeCodeNetworkOrigins } from "../code/network-policy";
+import { replaceScripts } from "../code/script-tags";
+import { replaceElements, replaceTags, withoutElements } from "../../../../shared/markup";
 import {
   sanitizeSpectraThemeTokens,
   SPECTRA_EMBED_THEME_TOKENS,
@@ -117,7 +120,8 @@ export type SpectraSandboxHostMessage = {
   themeTokens?: SpectraSandboxTheme["themeTokens"];
   resources?: Record<string, unknown>;
   parameters?: Record<string, string | number | boolean>;
-  exportRequest?: { id: string; format: "svg" | "png" | "webm" };
+  /** `whole`: the page as it stands, not only its first drawing. */
+  exportRequest?: { id: string; format: "svg" | "png" | "webm"; whole?: boolean };
 };
 
 /** Where a link followed inside the page leads. */
@@ -390,7 +394,7 @@ export function buildSpectraSandboxDocument({
   const styles: string[] = [];
   const rewriteAssetReferences = (source: string) =>
     source.replace(
-      /url\(\s*(["']?)([^"')]+)\1\s*\)/gi,
+      /url\(\s*(["']?)([^"'()\s](?:[^"'()]{0,2000}[^"'()\s])?)\1\s*\)/gi,
       (match, _quote: string, reference: string) => {
         const path = localReference(reference);
         const asset = path ? assetByPath.get(path) : undefined;
@@ -398,9 +402,12 @@ export function buildSpectraSandboxDocument({
       },
     );
 
-  body = body.replace(
-    /<script\b([^>]*)\bsrc\s*=\s*(["'])(.*?)\2[^>]*>\s*<\/script\s*>/gi,
-    (_match, _attributes, _quote, reference: string) => {
+  // Read tag by tag: a page of tags left open would keep one pattern for them all busy for minutes.
+  body = replaceScripts(
+    body,
+    ({ attributes, source }) => {
+      const reference = /\bsrc\s*=\s*(["'])(.*?)\1/i.exec(attributes)?.[2];
+      if (reference === undefined || source.trim()) return undefined;
       const path = localReference(htmlFile ? beside(htmlFile.normalizedPath, reference) : reference);
       const file = path ? byPath.get(path) : undefined;
       if (file) scripts.push({ name: file.path, source: file.source });
@@ -408,9 +415,9 @@ export function buildSpectraSandboxDocument({
       return "";
     },
   );
-  body = body.replace(
-    /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,
-    (match, attributes: string, source: string) => {
+  body = replaceScripts(
+    body,
+    ({ attributes, source }, match) => {
       const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1] ?? "";
       // A page keeps its data, shaders and templates in script tags too.
       if (DATA_SCRIPT.test(type)) return match;
@@ -425,9 +432,12 @@ export function buildSpectraSandboxDocument({
       return inner ? withImports(inner, [...seen, path!]) : match;
     });
   let linked = false;
-  body = body.replace(
-    /<link\b([^>]*)\bhref\s*=\s*(["'])(.*?)\2[^>]*>/gi,
-    (match, _attributes: string, _quote, reference: string) => {
+  body = replaceTags(
+    body,
+    "link",
+    (match) => {
+      const reference = /\bhref\s*=\s*(["'])(.*?)\1/i.exec(match)?.[2];
+      if (reference === undefined) return match;
       if (!/rel\s*=\s*(["'])?stylesheet\1?/i.test(match)) return "";
       const path = localReference(htmlFile ? beside(htmlFile.normalizedPath, reference) : reference);
       const file = path ? byPath.get(path) : undefined;
@@ -438,9 +448,10 @@ export function buildSpectraSandboxDocument({
       return "";
     },
   );
-  body = body.replace(
-    /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi,
-    (_match, source: string) => {
+  body = replaceElements(
+    body,
+    ["style"],
+    (_attributes, source) => {
       if (source.trim()) styles.push(source);
       return "";
     },
@@ -451,17 +462,20 @@ export function buildSpectraSandboxDocument({
     for (const file of scriptFiles)
       if (!scripts.some((script) => script.source === file.source)) scripts.push({ name: file.path, source: file.source });
   }
-  const bodyMatch = body.match(/<body\b([^>]*)>([\s\S]*?)<\/body\s*>/i);
-  const bodyAttributes = bodyMatch?.[1]?.trim() ?? "";
-  if (bodyMatch) body = bodyMatch[2] ?? "";
+  const bodies: Array<{ attributes: string; inner: string }> = [];
+  replaceElements(body, ["body"], (attributes, inner) => {
+    bodies.push({ attributes, inner });
+    return "";
+  });
+  const bodyAttributes = bodies[0]?.attributes.trim() ?? "";
+  if (bodies[0]) body = bodies[0].inner;
   else
-    body = body
-      .replace(/<!doctype[^>]*>/gi, "")
-      .replace(/<\/?(?:html|head)\b[^>]*>/gi, "")
-      .replace(/<title\b[^>]*>[\s\S]*?<\/title\s*>/gi, "")
-      .replace(/<meta\b[^>]*>/gi, "");
+    body = withoutElements(
+      body.replace(/<!doctype[^>]{0,2000}>/gi, "").replace(/<\/?(?:html|head)\b[^>]{0,2000}>/gi, ""),
+      ["title"],
+    ).replace(/<meta\b[^>]{0,4000}>/gi, "");
   body = body.replace(
-    /\b(src|poster)\s*=\s*(["'])(.*?)\2/gi,
+    /\b(src|poster)\s*=\s*(["'])(.{0,2000}?)\2/gi,
     (match, attribute: string, quote: string, reference: string) => {
       const path = localReference(reference);
       const asset = path ? assetByPath.get(path) : undefined;
@@ -647,6 +661,9 @@ export function buildSpectraSandboxDocument({
     if (!requestId || completedExportRequests.has(requestId)) return;
     completedExportRequests.add(requestId);
     if (completedExportRequests.size > 40) completedExportRequests.delete(completedExportRequests.values().next().value);
+    try {
+      if (request.whole) { post({ type: 'spectra:export', requestId, format: 'svg', ...spectraPagePicture() }); return; }
+    } catch (error) { post({ type: 'spectra:export', requestId, format: 'svg', error: String(error && error.message || error).slice(0, 480) }); return; }
     const source = document.querySelector('svg');
     try {
       const canvasSource = !source ? document.querySelector('canvas') : null;
@@ -796,6 +813,7 @@ export function buildSpectraSandboxDocument({
     } else if (link && link.href) { event.preventDefault(); post({ type: 'spectra:interaction', name: 'link.open', detail: { href: String(link.getAttribute('href') || '').slice(0, 500) } }); }
   });
   ${CONTENT_HEIGHT_SCRIPT}
+  ${PAGE_PICTURE_SCRIPT}
   let reportedHeight = 0;
   const reportLayout = () => {
     const height = Math.max(48, Math.min(budgets.maxHeight, spectraContentHeight() || 48));
@@ -804,7 +822,22 @@ export function buildSpectraSandboxDocument({
     post({ type: 'spectra:resize', height });
   };
   window.addEventListener('load', () => scheduleReport(), true);
-  window.addEventListener('resize', () => scheduleReport());
+  // A page that measured its drawing before there was room for it is told to measure again once there is.
+  const emptyDrawing = () => [...document.querySelectorAll('canvas')].some((canvas) => canvas.width === 0 && canvas.clientWidth > 0);
+  let waitingForRoom = false;
+  const tellOnceThereIsRoom = (started) => {
+    if (waitingForRoom || (!started && document.documentElement.clientWidth > 0)) return;
+    waitingForRoom = true;
+    const hadNone = document.documentElement.clientWidth === 0;
+    const look = () => {
+      if (document.documentElement.clientWidth === 0) { requestAnimationFrame(look); return; }
+      waitingForRoom = false;
+      if (hadNone || emptyDrawing()) window.dispatchEvent(new Event('resize'));
+    };
+    requestAnimationFrame(look);
+  };
+  window.addEventListener('resize', () => { scheduleReport(); tellOnceThereIsRoom(); });
+  tellOnceThereIsRoom();
   const accessibleName = (element) => {
     const direct = element.getAttribute('aria-label') || element.getAttribute('title') || '';
     if (direct.trim()) return direct.trim();
@@ -864,7 +897,7 @@ export function buildSpectraSandboxDocument({
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
   const layoutObserver = new ResizeObserver(reportLayout); layoutObserver.observe(document.documentElement); const observeBody = () => { if (document.body) layoutObserver.observe(document.body); }; if (document.body) observeBody(); else document.addEventListener('DOMContentLoaded', observeBody, { once: true });
   const startupTimer = setTimeout(() => { if (!ready) post({ type: 'spectra:error', code: 'startup_timeout', message: 'The embedded experience did not finish starting in time.' }); }, budgets.startupTimeoutMs);
-  window.__spectraReady = () => { if (ready) return; ready = true; clearTimeout(startupTimer); scheduleReport(); post({ type: 'spectra:ready', sdkVersion: version }); };
+  window.__spectraReady = () => { if (ready) return; ready = true; clearTimeout(startupTimer); scheduleReport(); tellOnceThereIsRoom(true); post({ type: 'spectra:ready', sdkVersion: version }); };
 })();`;
 
   const execution = scripts.length

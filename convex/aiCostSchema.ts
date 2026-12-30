@@ -17,4 +17,6 @@ export const vMeteredCost = v.object({
   reportedCostMicros: v.number(),
   /** Models sent to be priced late: their cost so far arrives with the price. */
   lateKeys: v.optional(v.array(v.string())),
+  /** Tokens of each model counted so far, by "source model", for the use by hour and model (aiUsage.ts). */
+  models: v.optional(v.array(v.object({ name: v.string(), ...vTokenKinds.fields, cacheWrite: v.optional(v.number()) }))),
 });

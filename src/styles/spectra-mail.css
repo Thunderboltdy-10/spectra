@@ -1003,6 +1003,11 @@ button.mail-row-pick:hover .mail-row-tick,
   color: color-mix(in oklab, var(--accent-coral) 80%, var(--text-primary));
 }
 
+.mail-row-tag[data-tone="ready"] {
+  background: color-mix(in oklab, var(--brand-primary) 12%, transparent);
+  color: var(--brand-primary);
+}
+
 .mail-row-tag[data-tone="error"] {
   background: color-mix(in oklab, var(--accent-coral) 14%, transparent);
   color: var(--accent-coral);
@@ -2396,6 +2401,107 @@ button.mail-row-pick:hover .mail-row-tick,
 }
 
 /* Answering, again at the foot: where the eye ends. */
+/* An answer written while they were away, under the email it answers. */
+.mail-ready {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+}
+
+.mail-ready > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.mail-ready > header svg {
+  color: var(--brand-primary);
+}
+
+.mail-ready > header b {
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.mail-ready > p {
+  max-width: 68ch;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--text-primary);
+}
+
+.mail-ready-missing {
+  font-size: 13px;
+  color: color-mix(in oklab, var(--hue-yellow) 50%, var(--text-primary));
+}
+
+.mail-ready > footer {
+  display: flex;
+  gap: 8px;
+}
+
+/* What Spectra may do with an inbox, asked over its list. */
+.mail-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 4px 10px 14px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+}
+
+.mail-ask h3 {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.mail-ask label {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  cursor: pointer;
+}
+
+.mail-ask label[data-off] {
+  opacity: 0.55;
+}
+
+.mail-ask label > span {
+  min-width: 0;
+  flex: 1;
+}
+
+.mail-ask b {
+  display: block;
+  font-size: 14px;
+  font-weight: 620;
+}
+
+.mail-ask label span span,
+.mail-ask p {
+  display: block;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mail-ask > button {
+  align-self: flex-start;
+}
+
 .mail-answer {
   display: flex;
   flex-wrap: wrap;
@@ -2509,6 +2615,22 @@ button.mail-row-pick:hover .mail-row-tick,
   border-radius: var(--radius-card);
   background: var(--bg-hover);
   cursor: pointer;
+}
+
+.mail-settings-alone {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  background: var(--bg-hover);
+}
+
+.mail-settings-alone .mail-settings-sort {
+  background: none;
+}
+
+.mail-settings-sort.is-under {
+  padding-top: 0;
+  padding-left: 28px;
 }
 
 .mail-settings-sort b {

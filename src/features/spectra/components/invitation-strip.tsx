@@ -1,8 +1,8 @@
 "use client";
 
-import { Check, ChevronDown, LayoutGrid, Loader2, Mail } from "@/components/icons/glyph-icons";
-import { Button } from "@/components/ui/button";
+import { ChevronDown, Folder, Layers, LayoutGrid, Mail } from "@/components/icons/glyph-icons";
 import { LifeKey } from "@/components/ui/life-moments";
+import { AnswerPair } from "../questions/answer-pair";
 import { workTypeMeta } from "./artifact-card";
 import type { SpectraShareInvitation } from "../data/api";
 
@@ -61,9 +61,10 @@ function InvitationLine({
   working: boolean;
   onRespond: (invitationId: string, response: "accept" | "decline") => void;
 }) {
-  const meta = invitation.resource.typeKey !== "workspace" ? workTypeMeta[invitation.resource.typeKey] : null;
-  const Icon = meta?.icon ?? LayoutGrid;
-  const kind = invitation.resourceType === "workspace" ? "a space" : `a ${(meta?.label ?? "work").toLowerCase()}`;
+  const type = invitation.resource.typeKey;
+  const meta = type === "workspace" || type === "folder" || type === "work" ? null : workTypeMeta[type];
+  const Icon = meta?.icon ?? (type === "folder" ? Folder : type === "work" ? Layers : LayoutGrid);
+  const kind = invitation.resourceType === "workspace" ? "a space" : type === "folder" || type === "work" ? `a ${type}` : `a ${(meta?.label ?? "work").toLowerCase()}`;
   return (
     <li className="invitation-line">
       <LifeKey id={`invitation:${invitation.invitationId}`} />
@@ -76,13 +77,7 @@ function InvitationLine({
         {invitation.message ? <q>{invitation.message}</q> : null}
       </div>
       <div className="invitation-line-actions">
-        <Button variant="ghost" size="sm" disabled={working} onClick={() => onRespond(invitation.invitationId, "decline")}>
-          Decline
-        </Button>
-        <Button variant="primary" size="sm" disabled={working} onClick={() => onRespond(invitation.invitationId, "accept")}>
-          {working ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-          Accept
-        </Button>
+        <AnswerPair busy={working} yes={{ label: "Accept", onPress: () => onRespond(invitation.invitationId, "accept") }} no={{ label: "Decline", onPress: () => onRespond(invitation.invitationId, "decline") }} />
       </div>
     </li>
   );

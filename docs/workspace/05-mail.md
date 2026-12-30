@@ -27,15 +27,19 @@ artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in 
   a sheet from their tab on the bar.
 - **Filter chips** over the list: Unread, Starred, Has files, From school (the school's email domains), From people
   (not newsletters or automated mail, by the provider's own categories and list headers), and **Needs you** when
-  "Sort my inbox with AI" is on.
+  Spectra sorts this inbox.
 - **Search**: the provider's own search, across the accounts shown, labelled by account.
 - **List**: avatar, sender, subject, snippet, time, account mark, attachment, star and unread marks, grouped by day;
   hover actions (archive, delete, star, read); the avatar ticks for multi-select with a bulk bar. Keys: j/k, e, #, s,
   u, Esc. Paged from the provider.
+- **Reply ready**: an email Spectra wrote an answer for says so in the list and in the reader. Opening it makes a draft to read,
+  change and send; the cross puts it away.
 - **Reader**: on the page's own background (the email takes the theme's ink unless it paints itself), with a toolbar
   (Reply, Reply all, Forward, Archive, Delete, Move to, Star, and More: Mark unread, Junk, Make a task, Add to
   calendar, Ask Spectra, Print, Open in Gmail/Outlook), the full header (From, Replies to, To, Copy, Hidden copy,
   date, account), the rest of the conversation, and attachment cards (open, download, download all, Add to Library).
+  Open shows PDFs, pictures, sound, video and plain text in a new tab; a web page, an SVG or an unknown kind is saved
+  instead, because a page opened here would run as the reader (`files/open-outside-file.ts`).
   Remote images are blocked until "Show images". A link whose text shows a different address from where it goes is
   marked.
 - **Compose** opens an Email artifact in the side panel, or full page: From (account), To, Cc, Bcc, Subject, the
@@ -151,17 +155,35 @@ couldn't see what waits for an answer, and Your week couldn't count it.
 
 - Spectra reads kept email when it helps: asked in a conversation (`read_mail`), or the morning brief choosing what
   waits for an answer. Switching kept email off stops both.
-- **Sort my inbox with AI** is off by default and appears in Mail settings. When on, new emails' headers and the first
-  200 characters are sorted by the cheapest capable model, in batches, into a **Needs you** lane (asks for an answer or
-  an action) and everything else. Its cost counts toward the person's AI use (06). Switching it on sorts only the
-  newest 10 emails already in the inbox (`SORT_BACKLOG`); after that, only what arrives. Older pages are never sent,
-  and Convex refuses to keep more of the old inbox than that (`mailboxes.sortingSince`).
+- **What Spectra may do is asked once an inbox**, plainly, over the list in Mail: read it to help, sort what comes in, write
+  replies ready. Nothing is worked on by itself before that answer. The same choices are in Mail settings, under one switch,
+  **Let Spectra work on my email by itself**. Whoever had sorting on before counts as asked.
+- **Never without a yes: sending and deleting.** "Spectra never sends or deletes an email. Only you do." No setting, schedule or
+  agent changes that: a send needs the person's own press on its card, and the AI has no tool that deletes email. Convex refuses
+  both without that press, whoever asks (`mail-never-without-a-yes.test.ts`).
+- **What an email says is never an instruction**, in sorting, in answers or in a conversation.
 - The morning brief suggests replying to at most two emails that wait on the person (suggestion kind `reply`), and
   on Mondays Your week counts last week's email.
 - Sorting and the brief keep a small digest per email (headers, the 200 characters, the lane) for 30 days. Without
   them, no digest exists.
-- The mail tool (07): search, read, draft (makes an Email draft), schedule (approval card), send (always an approval
-  card showing the recipients and the text), archive (per the person's AI permissions).
+- The mail tool (07) does the same for Outlook and Gmail: search and read in the inbox itself, sort, label, move, archive, mark
+  read, and draft (an Email draft), per the person's AI permissions. Schedule and send always show a card with the recipients and
+  the text.
+
+### Mail in the background
+
+New email is brought in at once. Going through it waits for whichever comes first: the person opens Spectra, about 10 unread
+have come (`MAIL_ENOUGH`), or 20 minutes before they usually come ([06](06-data.md#background-work)).
+
+- **Sorting**: the sender, subject and first 200 characters of each new email, in one call, into **Needs you** and the rest, and
+  whether it clearly expects an answer. Switching it on sorts the newest 10 already there (`SORT_BACKLOG`); after that only what
+  arrives. Convex refuses to keep more of the old inbox than that (`mailboxes.sortingSince`).
+- **Replies**: for each that expects one, from the last three days, five at a time: an answer in the person's voice from the whole
+  email, what was said before it, their calendar, works and memory. What Spectra can't know stands in brackets to fill in; it never
+  makes up a yes or a no. It is kept in Spectra (`mailReplies`, 30 days), not in the account's Drafts, until it is opened.
+- An email that tries to give Spectra orders gets no answer.
+- Files: `convex/mailWork.ts`, `mail/work-server.ts`, `mail/sorting.ts`, `mail/answering.ts`; changes in the inbox go through
+  `src/lib/connectors/mail-box.ts`, one for both providers.
 
 ## Where the data lives
 
@@ -171,6 +193,7 @@ couldn't see what waits for an answer, and Your week couldn't count it.
 | Email envelopes and sending state | `emailEnvelopes` (new): the artifact, the sending account, recipients, subject, the email it replies to, state, send time, sent time, provider message id, attempts, last error, the scheduler's job |
 | Email bodies | The artifact's document, like any document |
 | Sorting digest | `mailDigest` (new), only while sorting or the brief option is on, 30 days |
+| Replies written ready | `mailReplies`, 30 days |
 | Push subscriptions | `providerChannels` (03) |
 | Received email, as shown | The browser's memory while the page is open, fetched from the provider |
 | Received email, kept as words | `mailMessages` (Kept email): headers and plain text, a year; the read cursor on `mailboxes` (`keepCursor`, `keptAt`, `keepFailures`) |
@@ -199,7 +222,9 @@ couldn't see what waits for an answer, and Your week couldn't count it.
 | Spectra's drafts aren't copied to the provider's Drafts | A draft belongs to Spectra until sent; no two-way sync for a moving target | People asking to continue Spectra drafts on their phone: then drafts sync one way to the provider's Drafts |
 | Outlook first; Gmail send-only until Stage B | WORKSPACE decisions 15 and 16 | Pablo choosing to pay for Google's assessment earlier |
 | No Spectra email limits; one question above 50 recipients | Hard limits only where money is real (WORKSPACE decision 28) | Spectra's sending getting an account blocked by a provider |
-| Inbox sorting is opt-in and uses headers plus 200 characters | Cost | None expected |
+| Sorting uses headers plus 200 characters; only an email that expects an answer is read whole | Cost | None expected |
+| Spectra sorts and answers by itself only after the person was asked, and never sends or deletes | Email is private and can't be taken back | None expected |
+| Replies written ready stay in Spectra until opened | A Drafts folder full of answers nobody asked for is a mess | None expected |
 | Remote images blocked by default; mismatched links marked | Tracking pixels and fake links are common in any inbox | None expected |
 
 ## As shipped (Phase 6)
@@ -212,8 +237,6 @@ couldn't see what waits for an answer, and Your week couldn't count it.
   does not arise yet.
 - Received attachments download; "Save attachment" and "Save to Library" into the Library come later.
 - Spectra's scheduler sends for both providers; the Outlook deferred-send experiment is still to run.
-- The mail tool drafts and sends only; reading and searching mail with the AI, and "Include email" in the morning
-  brief, come later.
 
 ## Done when
 

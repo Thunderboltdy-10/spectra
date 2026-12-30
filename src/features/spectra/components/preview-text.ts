@@ -1,3 +1,5 @@
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
+
 function decodeEntityCodePoint(rawCode: string, radix: 10 | 16) {
   const codePoint = Number.parseInt(rawCode, radix);
   return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
@@ -8,6 +10,7 @@ function decodeEntityCodePoint(rawCode: string, radix: 10 | 16) {
 /** Plain-text boundary for every compact preview, card, row, and inspector. */
 export function previewText(value: string | null | undefined, fallback = "") {
   if (!value) return fallback;
+  value = wordsWithoutEmbeds(value);
   if (!/[<&]/.test(value)) return value.trim() || fallback;
   const withSpacing = value
     .replace(/<\s*br\s*\/?\s*>/gi, " ")

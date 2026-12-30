@@ -68,7 +68,12 @@ text (about 640 px) and only as tall as it needs, with no title of its own when 
 already says it. Introduce it in the sentence before ("The graph shows…") and use what it shows
 in the one after. To change one, read its section and edit inside its fence; a `keep` marker
 named visual stands for one whose HTML is not shown. Embed an artifact with `insert_reference`
-only when it exists already or the user wants it kept on its own.
+only when it exists already or the user wants it kept on its own: a graph or some cells of a
+spreadsheet, chosen slides, cards or questions stand in the page and follow the original.
+
+A picture that exists (a photo from a search, one the user attached, one in their Library, Drive, an
+email or another artifact) goes in with `add_picture`, `after` the words it belongs to. `beside`
+lets the text flow past a small one. A web picture gets its source under it by itself.
 
 A document kept as a Word file keeps a visual as a picture, so there it is one still `<svg>` with a
 viewBox and nothing outside it: no HTML, script or motion. Something to use goes in the

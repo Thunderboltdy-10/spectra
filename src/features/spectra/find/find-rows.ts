@@ -2,7 +2,8 @@ import type { ComponentType } from "react";
 import type { IconName } from "@/components/icons/glyphs";
 import { presentNode } from "../artifacts/presentation";
 import type { KBarEntry, KBarSearchResult } from "../commands/kbar";
-import type { IndexRow } from "../library-index/index-query";
+import { fitsNarrow, type IndexRow } from "../library-index/index-query";
+import { NO_NAMES, saysWhat, type SearchNames, type Understood } from "../library-index/understand";
 import { nameScore, placeScore, type FindPlace } from "./find-places";
 
 /*
@@ -17,6 +18,8 @@ export type Glyph = IconName | ComponentType<{ className?: string }>;
 /** What a thing opens. */
 export type ThingTarget =
   | { type: "work"; workId: string; region?: unknown }
+  /** One of the person's works, which opens on its own page. */
+  | { type: "unit"; workUnitId: string }
   | { type: "folder"; nodeId: string }
   | { type: "workspace"; workspaceId: string; nodeId?: string }
   | { type: "thread"; threadId: string; title: string };
@@ -75,12 +78,16 @@ function thingOf(row: IndexRow): { thing: ThingTarget; glyph: IconName; tint?: s
   return null;
 }
 
+/** What was asked for by kind, day or place stands with the good matches, under a name that is exactly it. */
+const UNDERSTOOD_SCORE = 78;
+
 /** A row of the device's index as a row of the box. */
-export function indexRowToFind(row: IndexRow, query: string, at: number): FindRow | null {
+export function indexRowToFind(row: IndexRow, query: string, at: number, asked?: Understood): FindRow | null {
   const thing = thingOf(row);
   if (!thing) return null;
   const name = row.name || "Untitled";
-  const score = query ? nameScore(name, query) : 50;
+  // Understood, the index already chose: by name, or by what it is.
+  const score = !query ? 50 : asked?.narrow ? Math.max(nameScore(name, query), UNDERSTOOD_SCORE) : nameScore(name, query);
   if (query && score <= 0) return null;
   return {
     id: `thing:${row.nodeId}`,
@@ -131,6 +138,10 @@ function semanticToFind(result: KBarSearchResult, query: string, whereIs?: (work
   return null;
 }
 
+function workToFind(work: SearchNames["works"][number], score: number): FindRow {
+  return { id: `thing:unit:${work.id}`, kind: "thing", label: work.name || "Untitled", within: "Works", glyph: "work", thing: { type: "unit", workUnitId: work.id }, container: false, score: score + 1 };
+}
+
 function commandToFind(entry: KBarEntry): FindRow {
   return { id: entry.id, kind: "command", label: entry.label, ...(entry.contextLabel ? { within: entry.contextLabel } : {}), glyph: entry.command.icon as Glyph, entry, score: entry.score };
 }
@@ -142,11 +153,15 @@ function actionScore(action: FindAction, query: string) {
 function sameThing(row: FindRow) {
   if (row.kind !== "thing") return row.id;
   const thing = row.thing;
-  return thing.type === "work" ? `work:${thing.workId}` : thing.type === "thread" ? `thread:${thing.threadId}` : thing.type === "folder" ? `node:${thing.nodeId}` : `workspace:${thing.workspaceId}`;
+  return thing.type === "unit" ? `unit:${thing.workUnitId}` : thing.type === "work" ? `work:${thing.workId}` : thing.type === "thread" ? `thread:${thing.threadId}` : thing.type === "folder" ? `node:${thing.nodeId}` : `workspace:${thing.workspaceId}`;
 }
 
 export type FindInput = {
   query: string;
+  /** What the query was understood to say; its things then come chosen by kind, day and place. */
+  asked?: Understood;
+  /** The person's works, found by name. */
+  works?: SearchNames["works"];
   places: readonly FindPlace[];
   /** Commands ranked for this page (`buildKBarEntries`), page commands left out. */
   commands: readonly KBarEntry[];
@@ -177,6 +192,9 @@ export function readsAsQuestion(query: string) {
   return text.endsWith("?") || QUESTION_START.test(text) || text.split(/\s+/).length >= 5;
 }
 
+/** "physics slides from last week" has the length of a request and is a search all the same: nothing in it is left over. */
+export const whollyUnderstood = (asked: Understood | undefined) => Boolean(asked && asked.parts.length > 1 && !asked.words);
+
 /** The box's groups, in the order they are shown. */
 export function findGroups(input: FindInput): FindGroup[] {
   const query = input.query.trim();
@@ -200,9 +218,22 @@ export function findGroups(input: FindInput): FindGroup[] {
     .slice(0, LIMITS.places);
 
   const seen = new Set<string>();
+  const { asked } = input;
+  const narrow = asked?.narrow;
+  // Found by its words, a thing still has to be the kind that was asked for, from those days and from there.
+  const byMeaning = narrow
+    ? input.semantic.filter((result) => {
+        const row = result.kind === "artifact" ? input.whereIs?.(result.id) : undefined;
+        return row !== undefined && fitsNarrow(row, narrow);
+      })
+    : input.semantic;
   const things = [
-    ...input.indexRows.map((row, at) => indexRowToFind(row, query, at)),
-    ...input.semantic.map((result) => semanticToFind(result, query, input.whereIs)),
+    ...(input.works ?? NO_NAMES.works).flatMap((work) => {
+      const score = nameScore(work.name, query);
+      return score > 0 ? [workToFind(work, score)] : [];
+    }),
+    ...input.indexRows.map((row, at) => indexRowToFind(row, query, at, asked)),
+    ...byMeaning.map((result) => semanticToFind(result, query, input.whereIs)),
   ]
     .filter((row): row is FindRow => Boolean(row))
     .filter((row) => {
@@ -224,7 +255,7 @@ export function findGroups(input: FindInput): FindGroup[] {
 
   const ranked = [
     { key: "places" as const, title: GROUP_TITLES.places, rows: places },
-    { key: "things" as const, title: GROUP_TITLES.things, rows: things },
+    { key: "things" as const, title: narrow ? `${GROUP_TITLES.things}: ${saysWhat(asked.parts)}` : GROUP_TITLES.things, rows: things },
     { key: "do" as const, title: GROUP_TITLES.do, rows: doRows },
   ]
     .filter((group) => group.rows.length)
@@ -239,7 +270,7 @@ export function findGroups(input: FindInput): FindGroup[] {
 
   const ask = { key: "ask" as const, rows: [{ id: "ask", kind: "ask", label: query, glyph: "agent", text: query, score: 0 } satisfies FindRow] };
   const rest = [...ranked, ...(outside.length ? [{ key: "outside" as const, title: GROUP_TITLES.outside, rows: outside }] : [])];
-  return readsAsQuestion(query) ? [ask, ...rest] : [...rest, ask];
+  return readsAsQuestion(query) && !whollyUnderstood(asked) ? [ask, ...rest] : [...rest, ask];
 }
 
 function placeRow(place: FindPlace, score: number): FindRow {
@@ -254,11 +285,11 @@ function actionRow(action: FindAction, score: number): FindRow {
  * The box narrowed to one folder or workspace: what is in it, or what in it
  * matches, and asking Spectra once something is typed.
  */
-export function scopedGroups(indexRows: readonly IndexRow[], query: string): FindGroup[] {
+export function scopedGroups(indexRows: readonly IndexRow[], query: string, asked?: Understood): FindGroup[] {
   const term = query.trim();
   const rows = indexRows
     .map((row, at) => {
-      const found = indexRowToFind(row, term, at);
+      const found = indexRowToFind(row, term, at, asked);
       // Straight inside the folder: where it is goes without saying.
       return found && !row.parentPath?.length ? { ...found, within: undefined } : found;
     })
@@ -266,7 +297,7 @@ export function scopedGroups(indexRows: readonly IndexRow[], query: string): Fin
     .sort((a, b) => b.score - a.score)
     .slice(0, 12);
   return [
-    ...(rows.length ? [{ key: "things" as const, title: term ? GROUP_TITLES.things : "In here", rows }] : []),
+    ...(rows.length ? [{ key: "things" as const, title: !term ? "In here" : asked?.narrow ? `In here: ${saysWhat(asked.parts)}` : GROUP_TITLES.things, rows }] : []),
     ...(term ? [{ key: "ask" as const, rows: [{ id: "ask", kind: "ask", label: term, glyph: "agent", text: term, score: 0 } satisfies FindRow] }] : []),
   ];
 }

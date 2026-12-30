@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PublicShareShell } from "../pages/public-share-shell";
+import { ArtifactContent, PublicShareShell } from "../pages/public-share-shell";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../components/published-code-runtime", () => ({
@@ -43,6 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -95,5 +96,15 @@ describe("public shared space", () => {
     render(<PublicShareShell />);
     await screen.findByText("Shared view expired");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("keeps the place of another artifact standing on a shared board, not its name, and never asks for it", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    const node = { id: "n1", type: "embed", x: 0, y: 0, width: 320, height: 200, semanticLabel: "Rainfall table", content: { embedId: "embed-1" } };
+    render(<ArtifactContent artifact={{ artifactId: "b", title: "Climate board", summary: "", blueprintKey: "whiteboard", content: { version: 1, nodes: [node], edges: [] }, updatedAt: 1 } as never} />);
+    expect(screen.queryByText("Rainfall table")).toBeNull();
+    expect(screen.getByText("Embedded artifact")).toBeTruthy();
+    expect(screen.getByText(/isn't part of this link/)).toBeTruthy();
   });
 });

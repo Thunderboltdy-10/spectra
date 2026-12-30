@@ -1,6 +1,6 @@
 import { SHAPE_KINDS, type ShapeKind } from "../../../whiteboard/shapes";
 import { normalizeMath } from "../../../rich-content/markdown";
-import { boardWebPicture, cleanBoardFigure } from "../../../whiteboard/figures";
+import { cleanBoardFigure } from "../../../whiteboard/figures";
 import {
   normalizeWhiteboardContent,
   whiteboardNodeText,
@@ -75,8 +75,7 @@ export type WhiteboardEditOp =
     }
   | {
       op: "picture";
-      svg?: string;
-      url?: string;
+      svg: string;
       alt: string;
       page?: PageRef;
       near?: string;
@@ -731,25 +730,22 @@ export function applyWhiteboardEdits(
         break;
       }
       case "picture": {
-        if ((op.svg === undefined) === (op.url === undefined)) throw new AuthoringError(`${label}: give one of svg (a figure you draw) or url (a picture on the web).`);
+        if (op.svg === undefined) throw new AuthoringError(`${label}: svg is the figure you draw. A picture that exists already, from the web too, goes in with add_picture.`);
         const alt = typeof op.alt === "string" ? op.alt.trim() : "";
         if (!alt) throw new AuthoringError(`${label}: alt says what the picture shows; it is empty.`);
         if (op.at !== undefined && op.near !== undefined) throw new AuthoringError(`${label}: give one of at or near.`);
-        let figure: ReturnType<typeof cleanBoardFigure> | undefined;
-        if (op.svg !== undefined) {
-          try {
-            figure = cleanBoardFigure(op.svg);
-          } catch (error) {
-            throw new AuthoringError(`${label}: ${error instanceof Error ? error.message : "svg is not a figure."}`);
-          }
-        } else if (!boardWebPicture(op.url)) throw new AuthoringError(`${label}: url must be a picture's https address.`);
+        let figure: ReturnType<typeof cleanBoardFigure>;
+        try {
+          figure = cleanBoardFigure(op.svg);
+        } catch (error) {
+          throw new AuthoringError(`${label}: ${error instanceof Error ? error.message : "svg is not a figure."}`);
+        }
         const clampSize = (value: unknown) => Math.max(40, Math.min(2_400, Number(value) || 0));
-        // A figure keeps its own shape; a web picture is shown whole inside its box.
-        const ratio = figure ? figure.height / figure.width : 2 / 3;
+        const ratio = figure.height / figure.width;
         let width: number, height: number;
         if (Array.isArray(op.size)) [width, height] = [clampSize(op.size[0]), clampSize(op.size[1])];
         else {
-          width = typeof op.size === "number" ? clampSize(op.size) : Math.min(560, Math.max(240, figure?.width ?? 420));
+          width = typeof op.size === "number" ? clampSize(op.size) : Math.min(560, Math.max(240, figure.width));
           height = clampSize(width * ratio);
         }
         const near = op.near ? resolveNode(board, op.near, label, "near") : undefined;
@@ -775,7 +771,7 @@ export function applyWhiteboardEdits(
           rotation: 0,
           zIndex: board.nodes.length + 1,
           accessibilityOrder: board.nodes.length + 1,
-          content: figure ? { figure: figure.svg, name: truncate(alt, 120) } : { url: op.url!.trim(), name: truncate(alt, 120) },
+          content: { figure: figure.svg, name: truncate(alt, 120) },
           semanticLabel: truncate(alt, 120),
         });
         added.add(id);

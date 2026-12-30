@@ -114,33 +114,28 @@ animated layout properties.
 
 **Writing into an artifact** (`docs/workspace/07-ai.md`, "Writing inside artifacts").
 
-- What the AI writes is saved at once; only the showing is paced. Words appear at a steady pace that starts at 40
-  words a second and rises to 80 for long writes, so any write is fully shown within 6 seconds. It is faster than a
-  person and never a block at a time.
-- New words fade in over 120 ms from a slight blur. Words being replaced fade out over 120 ms before the new ones are
-  revealed. Nothing flashes, and nothing disappears and comes back.
-- Sheet cells fill at 15 a second; slides, board nodes and blocks arrive 150 ms apart and condense out of particles.
-- An edit in several places is worked from the top of the page down, and at the normal speed each place gets about
-  0.4 s, up to 2.6 s for all of them, so none changes unseen.
-- A soft spectral band follows the writing front. The field glows in the paper around it (see [LIFE.md](LIFE.md)).
+- What the AI writes is saved at once; only the showing is paced (`hand/writing-pace.ts`): one steady pace, about 40
+  words a second, with a short breath at commas, full stops and new paragraphs. Only a long text goes quicker, evenly
+  from its start. Never a block at a time, never a burst, and nothing is skipped.
+- A new artifact is written as Spectra thinks of it, in its own editor. What is still to come is not seen, and what is
+  written never moves. Each word goes from Spectra's ink to the page's own colour in 420 ms.
+- Tables come row by row, a slide's objects one at a time, a sheet cell by cell in reading order with its charts last.
+- It never goes back over what it wrote. A later edit is one smooth scroll to the place, and only the words that change.
+- No frames, boxes, tints or bands round what Spectra changes: the caret and the ink are all there is.
 - When the person types in the same block, the pacing stops and the rest is shown at once.
-- Reduced motion: no word-by-word reveal; the block appears with a 120 ms fade and a highlight that fades over 2 s.
+- Reduced motion: no word-by-word reveal; the words are simply there.
 
 **Spectra's cursor.** One arrow, on pages and in artifacts, that becomes a caret where words are written
 (`hand/motion.ts` holds the numbers).
 
 - A reach takes 90 to 400 ms by distance and size, on a slight curve that slows into its target. A press dips the arrow and the
   control for about 90 ms.
-- It leaves 0.9 s after its last act. It says its name only while it crosses the page, never over words.
+- It stays where it last worked while the task goes on, and sets out for the next thing from there. It leaves 0.9 s after
+  the task is over. It says its name only while it crosses the page, never over words.
 - It is never drawn where its place is not visible. The page moves with it only while someone watches, on a spring
   that keeps the work in the middle band.
-- Another person's AI wears that person's colour.
+- It goes by "Pablo's AI" for everyone. Another person, and their AI, is the same cursor in that person's colour.
 - Reduced motion: it is simply there, without the reach.
-
-**Afterwards.**
-
-- The light fades about 1.2 s after the last write.
-- A faint tint stays on changed regions until the user has seen them, then fades.
 
 ### The highlight
 
@@ -162,6 +157,14 @@ Points at the part of the screen that matters now, then goes (`highlight/highlig
 - A small buffer smooths uneven network chunks, so text never stutters or jumps.
 - The scroll follows, unless the user has scrolled up.
 - A reply starts as light that leaves the prism and crosses the field to where its first words go. A little light then follows the writing front, and when the reply is complete the paper pulses softly where the words settled.
+
+### The light that draws a card
+
+- For what the island brings up by itself: a question, an OK, "Finished" (`island/card-light.ts`,
+  [ISLAND.md](ISLAND.md#how-a-card-comes-and-goes)). From both ends of the island's top border to the middle, up, and round the card
+  anticlockwise, in 780 ms; the border keeps a hint of violet for 260 ms more.
+- Leaving is plain: 170 ms, down a little and out. An answer lights the border once first.
+- Reduced motion: neither.
 
 ### Captions
 

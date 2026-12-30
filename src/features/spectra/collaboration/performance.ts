@@ -47,6 +47,8 @@ export type AiPerformance = {
   regionIds: string[];
   /** Epoch ms the performance starts (the next one in a run starts after this one ends). */
   startAt: number;
+  /** When it was made, for one kept until its artifact is opened: what a run did plays in the order it did it. */
+  madeAt?: number;
   /** The server's estimate of how long it plays, for queueing. */
   estimateMs: number;
   seed: number;
@@ -204,12 +206,25 @@ export function performanceBeats(performance: AiPerformance, live: ArtifactLiveV
   // In a document, words already on the page change first: that can be shown at
   // once, while a new paragraph has to be in the room before it can be drawn.
   const rewritten = performance.typeKey === "document" ? rewrittenOnly(base, desired) : null;
-  if (rewritten)
-    return [
-      ...buildArtifactLivePreviewBeats(base, rewritten, performance.choreography, pacing),
-      ...buildArtifactLivePreviewBeats(rewritten, desired, undefined, pacing),
-    ];
-  return buildArtifactLivePreviewBeats(base, desired, performance.choreography, pacing);
+  const beats = rewritten
+    ? [
+        ...buildArtifactLivePreviewBeats(base, rewritten, performance.choreography, pacing),
+        ...buildArtifactLivePreviewBeats(rewritten, desired, undefined, pacing),
+      ]
+    : buildArtifactLivePreviewBeats(base, desired, performance.choreography, pacing);
+  return performance.typeKey === "document" ? withoutStyleTrips(beats, base) : beats;
+}
+
+/** A new paragraph comes with its style, and the outline follows the headings: nobody goes back over either. */
+function withoutStyleTrips(beats: AiStreamBeat[], base: ArtifactLiveValue): AiStreamBeat[] {
+  const before = new Set(blocksOf(base).map((block) => block.id));
+  const kept: AiStreamBeat[] = [];
+  beats.forEach((beat, index) => {
+    const at = beat.focusPath && /\/blocks\/[^/]+\/attrs(\/|$)/.test(beat.focusPath) ? stableBlockPath(beat.focusPath, beat.value).blockId : undefined;
+    if (!beat.focusPath?.startsWith("/content/outline") && (!at || before.has(at))) kept.push(beat);
+    else if (index === beats.length - 1 && kept.length) kept[kept.length - 1] = { ...kept.at(-1)!, value: beat.value };
+  });
+  return kept;
 }
 
 /** The document with its rewritten blocks done and its new ones still to come; null when it is not both. */

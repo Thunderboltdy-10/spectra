@@ -4,6 +4,7 @@ import type { ArtifactTypeKey } from "../artifacts/types";
 import type { CompilerStageState as FoundryCompilerStageState } from "../agents/foundry/compiler";
 import type { CompiledAgentResult } from "../agents/foundry/foundry-document";
 import type { ArtifactCardView } from "../components/artifact-card";
+import type { ProgramBuild } from "../code/program-build";
 import type { PublishedCodeBuildProjection } from "../code/published-build";
 import type { QuizExperience } from "../quiz/experience";
 import type { TimetablePersonalState } from "../timetable/model";
@@ -355,6 +356,8 @@ export type SpectraArtifact = {
   /** An official course syllabus: shown read-only. */
   syllabus?: { id: string; level?: "SL" | "HL"; part?: "syllabus" | "assessment" | "reference" };
   storageStoreId?: string;
+  /** Kept on a computer that did not answer: `content` is an empty page, not the work. */
+  bodyUnread?: true;
   /** Counts moves between a computer and the cloud; each starts a fresh live history. */
   storageEpoch?: number;
   /** Set after a rename until the live document catches up: this title in the document is out of date. */
@@ -609,6 +612,10 @@ export type SpectraThread = {
   workUnitId?: string;
   workRole?: "main" | "earlier" | "helper";
   helper?: { name: string };
+  /** The ordinary thread this helper works for. */
+  helperOf?: string;
+  /** Helpers work for it, or have. */
+  hasHelpers?: boolean;
   readSchemaVersion?: number;
   /** The agent the person chose for this conversation, kept for its next message. Absent: Auto. */
   agentId?: string;
@@ -745,7 +752,7 @@ export type SpectraRunTab = {
   hiddenAt?: number;
   /** The work whose chat this is, and who is helping in it now (shown by the sidebar and the chat, never by the island). */
   workUnitId?: string;
-  helpers?: Array<{ threadId: string; name: string; /** What it is doing, in a few words. */ about?: string }>;
+  helpers?: Array<{ threadId: string; name: string; /** What it is doing, in a few words. */ about?: string; /** waiting: for a place. asking: for an answer. */ state?: "working" | "waiting" | "asking"; /** Only the person can answer it. */ needsPerson?: boolean }>;
   /** The run last seen on some device: read everywhere while it is still `runId`. */
   seenRunId?: string;
   createdAt: number;
@@ -903,6 +910,15 @@ export type SpectraTimetableReminderNotification = {
   readAt?: number;
 };
 
+export type KeptOn = {
+  /** What the person calls their computer, when it is known. */
+  deviceName?: string;
+  /** Someone else's artifact, on their computer: whose. */
+  owner?: string;
+  /** Spectra has a file's name and nothing of what is in it. */
+  nameOnly?: true;
+};
+
 export type SpectraArtifactEmbed =
   import("../../../../shared/artifact-embed").ArtifactEmbedReference & {
   effectiveInteraction?: "read" | "interact" | "edit";
@@ -937,7 +953,7 @@ export type SpectraArtifactEmbed =
     name?: string;
   };
   /** The computer the work is kept on, when its contents live only there. */
-  keptOn?: { deviceName: string };
+  keptOn?: KeptOn;
   runtimeBuild?: {
     buildId: string;
     artifactVersionId: string;
@@ -980,16 +996,19 @@ export type SpectraOverview = {
   resultCards: SpectraResultCard[];
 };
 
+/** What can be shared: a "work" here is a work with its own page (workUnits), not an artifact. */
+export type SpectraShareableType = "workspace" | "artifact" | "agent" | "folder" | "work";
+
 export type SpectraShareInvitation = {
   invitationId: string;
-  resourceType: "workspace" | "artifact" | "agent";
+  resourceType: SpectraShareableType;
   resourceId: string;
   level: "read" | "modify";
   message?: string;
   expiresAt?: number;
   createdAt: number;
   inviter: { accountId: string; name: string; avatarUrl?: string } | null;
-  resource: { title: string; typeKey: SpectraBlueprintKey | "workspace" };
+  resource: { title: string; typeKey: SpectraBlueprintKey | "workspace" | "folder" | "work" };
 };
 
 export type SpectraSchoolMember = {
@@ -1217,7 +1236,8 @@ async function withDeviceBody<T extends SpectraArtifact | null>(artifact: T): Pr
   if (artifact?.storageHome !== "device") return artifact;
   const { readDeviceWork } = await import("../bridge/device-works");
   const stored = await readDeviceWork(artifact._id);
-  if (!stored) return artifact;
+  // What the server holds in its place is an empty page of its type, not the work.
+  if (!stored) return { ...artifact, bodyUnread: true };
   return {
     ...artifact,
     ...(stored.title ? { title: stored.title } : {}),
@@ -2102,7 +2122,7 @@ export async function searchSpectraSchoolMembers(search: string, limit = 20) {
 }
 
 export async function getSpectraShareState(
-  resourceType: "workspace" | "artifact" | "agent",
+  resourceType: SpectraShareableType,
   resourceId: string,
 ) {
   const qs = new URLSearchParams({
@@ -2116,7 +2136,7 @@ export async function getSpectraShareState(
 }
 
 export async function getSpectraPublicLinks(
-  resourceType: "workspace" | "artifact" | "agent",
+  resourceType: SpectraShareableType,
   resourceId: string,
 ) {
   const qs = new URLSearchParams({
@@ -3061,6 +3081,8 @@ export async function getPublishedCodeBuild(artifactId: string) {
 export async function publishCodeBuild(
   artifactId: string,
   expectedSourceHash: string,
+  /** The program as this device built it from that source. Python has none. */
+  program?: ProgramBuild,
 ) {
   return readJson<{
     ok: true;
@@ -3074,6 +3096,7 @@ export async function publishCodeBuild(
         action: "publish",
         artifactId,
         expectedSourceHash,
+        ...(program ? { program } : {}),
       }),
     }),
   );

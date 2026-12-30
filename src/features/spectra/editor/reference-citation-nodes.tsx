@@ -96,7 +96,7 @@ export const WordField = Node.create({
   },
 });
 
-function ReferenceNodeView({ node, selected, editor, getPos }: NodeViewProps) {
+function ReferenceNodeView({ node, selected, editor, getPos, extension }: NodeViewProps) {
   const embedId =
     typeof node.attrs.embedId === "string" ? node.attrs.embedId : "";
   const ids = stackedEmbedIds(node.attrs);
@@ -194,7 +194,7 @@ function ReferenceNodeView({ node, selected, editor, getPos }: NodeViewProps) {
           seamless
           onLost={editor.isEditable ? putBack : undefined}
           tabs={ids.length > 1 ? <EmbedStackTabs embedIds={ids} active={active} onChoose={setShownId} /> : undefined}
-          onStackAnother={editor.isEditable ? addAnother : undefined}
+          onStackAnother={editor.isEditable && extension.options.stacks ? addAnother : undefined}
           onUnstack={editor.isEditable && ids.length > 1 ? takeOut : undefined}
         />
       ) : (
@@ -239,8 +239,10 @@ const stackOnDrop = new Plugin({
   },
 });
 
-export const SpectraReferenceNode = Node.create({
+export const SpectraReferenceNode = Node.create<{ stacks: boolean }>({
   name: "spectraReference",
+  /** `stacks`: several can share one card as tabs. A text field stores each by itself. */
+  addOptions: () => ({ stacks: true }),
   group: "block",
   atom: true,
   selectable: true,
@@ -258,7 +260,18 @@ export const SpectraReferenceNode = Node.create({
       versionPolicy: { default: "live" },
       pinnedVersionId: { default: null },
       contextPolicy: { default: "summary" },
-      displayPreferences: { default: null },
+      displayPreferences: {
+        default: null,
+        parseHTML: (element: HTMLElement) => {
+          try {
+            return JSON.parse(element.getAttribute("data-display") ?? "null");
+          } catch {
+            return null;
+          }
+        },
+        renderHTML: (attributes: Record<string, unknown>) =>
+          attributes.displayPreferences && typeof attributes.displayPreferences === "object" ? { "data-display": JSON.stringify(attributes.displayPreferences) } : {},
+      },
       state: { default: "ready" },
       // The other works on this card, each a tab (reference-stack.ts).
       stack: {
@@ -308,7 +321,7 @@ export const SpectraReferenceNode = Node.create({
     ];
   },
   addProseMirrorPlugins() {
-    return [stackOnDrop];
+    return this.options.stacks ? [stackOnDrop] : [];
   },
   addNodeView() {
     const render = ReactNodeViewRenderer(ReferenceNodeView);

@@ -2,7 +2,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spectraBus } from "../../events";
-import { __resetFollowAi, disengageFollowAi, endFollowedRun, isFollowingAi, noteAiLocation } from "../follow-ai";
+import { __resetFollowAi, disengageFollowAi, endFollowedRun, getFollowedAiActorId, isFollowingAi, noteAiLocation } from "../follow-ai";
 import { useWatch } from "../use-watch";
 
 vi.mock("../../events", () => ({ spectraBus: { command: vi.fn(async () => ({ kind: "handled", value: undefined })), emit: vi.fn(), on: vi.fn(() => () => undefined) } }));
@@ -37,6 +37,24 @@ describe("Watch", () => {
     expect(result.current.label).toBe("Watch");
   });
 
+  it("pressed before a new task has a name, it is never about the last one", () => {
+    vi.useFakeTimers();
+    noteAiLocation({ actorId: "run-1", artifactId: "essay" });
+    endFollowedRun("run-1");
+    const { result } = renderHook(() => useWatch(null));
+    act(() => result.current.toggle());
+    expect(isFollowingAi()).toBe(true);
+    expect(getFollowedAiActorId()).toBeNull();
+    expect(spectraBus.command).not.toHaveBeenCalled();
+    // The task only talks: it ends all the same.
+    act(() => {
+      endFollowedRun("run-2");
+      vi.advanceTimersByTime(3_000);
+    });
+    vi.useRealTimers();
+    expect(isFollowingAi()).toBe(false);
+  });
+
   it("opens nothing for someone who is not watching", () => {
     noteAiLocation({ actorId: "run-1", artifactId: "essay" });
     expect(spectraBus.command).not.toHaveBeenCalled();
@@ -54,10 +72,13 @@ describe("the end of a watched task", () => {
     followAiActor("run-1");
     noteAiLocation({ actorId: "run-1", artifactId: "sheet" });
     endFollowedRun("run-1");
-    vi.advanceTimersByTime(4_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(isFollowingAi()).toBe(true);
     forgetCommittedPerformance("op");
-    vi.advanceTimersByTime(1_000);
+    // Then there is a moment to see all of it.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(isFollowingAi()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_500);
     expect(isFollowingAi()).toBe(false);
     vi.useRealTimers();
   });

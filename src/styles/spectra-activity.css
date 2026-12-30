@@ -1,0 +1,290 @@
+/*
+ * Your activity (src/features/spectra/profile/activity-page.tsx). The chart of
+ * tokens and the shelf carry the colour; the days and hours stay in one hue.
+ */
+
+.activity {
+  --activity-hue: var(--brand-accent);
+  display: grid;
+  min-width: 0;
+  gap: 48px;
+  padding-top: 14px;
+  container: activity / inline-size;
+}
+.activity > * {
+  min-width: 0;
+}
+.activity [data-waiting] {
+  visibility: hidden;
+}
+.activity em {
+  color: var(--text-tertiary);
+  font-style: normal;
+}
+.activity-none,
+.activity-note {
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+
+/* ------------------------------------------------------------------ tokens */
+
+.activity-tokens > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 24px;
+  margin-bottom: 34px;
+}
+.activity-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 14px;
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  line-height: 1.35;
+}
+.activity-total b {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: clamp(52px, 8cqi, 76px);
+  font-variant-numeric: lining-nums;
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 0.84;
+}
+.activity-total em {
+  display: block;
+  font-size: var(--text-caption);
+}
+
+/* ----------------------------------------------------------------- figures */
+
+.activity-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+}
+.activity-figures > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.activity-figures dd {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-display);
+  font-variant-numeric: lining-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.activity-figures dt {
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.activity-figures em {
+  display: block;
+  font-size: var(--text-caption);
+}
+
+/* ------------------------------------------------------------------- shelf */
+
+.activity-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.activity-heading h2 {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-metric);
+  font-weight: 400;
+  line-height: 1.2;
+}
+.activity-heading span {
+  color: var(--text-tertiary);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-spines {
+  display: flex;
+  height: 124px;
+  align-items: flex-end;
+  gap: 8px;
+  padding-inline: 6px;
+  border-bottom: 6px solid color-mix(in oklab, var(--folder-kraft) 46%, var(--bg-primary));
+}
+.activity-spines > span {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex-basis: 0;
+  align-items: flex-end;
+  gap: 2px;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+/* Each kind has its own height, as books of one size stand together. */
+.activity-spines i {
+  height: var(--tall, 84%);
+  min-width: 1px;
+  max-width: 20px;
+  flex: 1 1 0;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in oklab, var(--kind) 82%, var(--bg-primary));
+}
+.activity-spines i:nth-child(3n + 2) {
+  background: color-mix(in oklab, var(--kind) 72%, var(--bg-primary));
+}
+.activity-spines [data-kind="document"] {
+  --tall: 96%;
+}
+.activity-spines [data-kind="flashcard_deck"] {
+  --tall: 58%;
+}
+.activity-spines [data-kind="quiz"] {
+  --tall: 70%;
+}
+.activity-spines [data-kind="presentation"] {
+  --tall: 78%;
+}
+.activity-spines [data-kind="whiteboard"] {
+  --tall: 100%;
+}
+.activity-spines[data-only] > span:not([data-here]) {
+  opacity: 0.32;
+}
+
+.activity-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin-top: 16px;
+}
+.activity-kinds li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.activity-kinds svg {
+  color: var(--kind);
+}
+.activity-kinds b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* -------------------------------------------------------- days and the day */
+
+.activity-when {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 48px clamp(32px, 6cqi, 72px);
+}
+.activity-calendar {
+  display: flex;
+  gap: 3px;
+}
+.activity-calendar > div {
+  display: grid;
+  min-width: 0;
+  max-width: 26px;
+  flex: 1 1 0;
+  gap: 3px;
+}
+.activity-calendar small {
+  width: 0;
+  height: 18px;
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  line-height: 1;
+  white-space: nowrap;
+}
+.activity-calendar i {
+  aspect-ratio: 1;
+  border-radius: 24%;
+}
+.activity-calendar [data-depth="0"] {
+  background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+}
+.activity-calendar [data-depth="1"] {
+  background: color-mix(in oklab, var(--activity-hue) 34%, var(--bg-primary));
+}
+.activity-calendar [data-depth="2"] {
+  background: color-mix(in oklab, var(--activity-hue) 56%, var(--bg-primary));
+}
+.activity-calendar [data-depth="3"] {
+  background: color-mix(in oklab, var(--activity-hue) 78%, var(--bg-primary));
+}
+.activity-calendar [data-depth="4"] {
+  background: var(--activity-hue);
+}
+.activity-calendar [data-today] {
+  box-shadow: 0 0 0 1.5px var(--bg-primary), 0 0 0 3px color-mix(in oklab, var(--text-primary) 55%, transparent);
+}
+
+.activity-hours {
+  display: flex;
+  height: 138px;
+  gap: 2px;
+  border-bottom: 1px solid var(--border-default);
+}
+.activity-hours > span {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: flex-end;
+}
+.activity-hours i {
+  width: 100%;
+  min-height: 3px;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in oklab, var(--activity-hue) 78%, var(--bg-primary));
+}
+.activity-hours i[data-none] {
+  min-height: 0;
+}
+.activity-hours > span:hover i {
+  background: var(--activity-hue);
+}
+.activity-hour-marks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+@container activity (max-width: 700px) {
+  .activity-when {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .activity-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container activity (max-width: 460px) {
+  /* The last four months, large enough to press. */
+  .activity-calendar > div:nth-last-child(n + 19) {
+    display: none;
+  }
+  .activity-spines {
+    gap: 5px;
+    padding-inline: 2px;
+  }
+  .activity-spines > span,
+  .activity-spines i {
+    gap: 1px;
+  }
+}

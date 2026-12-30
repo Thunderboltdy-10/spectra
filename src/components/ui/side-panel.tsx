@@ -159,6 +159,9 @@ export function PanelTabs({
   if (current >= keep) ordered.splice(keep - 1, 0, ...ordered.splice(current, 1));
   const shown = ordered.slice(0, keep);
   const more = ordered.slice(keep);
+  // The width from which every name in the row has room.
+  const namesFit =
+    shown.length < 3 ? "@min-[240px]/tabs:inline" : shown.length < 4 ? "@min-[340px]/tabs:inline" : shown.length < 6 ? "@min-[420px]/tabs:inline" : shown.length < 7 ? "@min-[640px]/tabs:inline" : "@min-[740px]/tabs:inline";
   function move(from: number, by: number) {
     const next = shown[(from + by + shown.length) % shown.length];
     onChange(next.id);
@@ -200,7 +203,7 @@ export function PanelTabs({
             )}
           >
             {words ? null : <Icon name={tab.icon} size={16} animate={tab.busy} />}
-            <span className={cn(selected || words ? "inline" : cn("hidden phone:inline", tabs.length < 3 ? "@min-[240px]/tabs:inline" : tabs.length < 4 ? "@min-[340px]/tabs:inline" : "@min-[420px]/tabs:inline"))}>{tab.label}</span>
+            <span className={cn(selected || words ? "inline" : cn("hidden phone:inline", namesFit))}>{tab.label}</span>
             {tab.count ? (
               <span
                 data-alert={tab.alert || undefined}

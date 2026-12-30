@@ -108,7 +108,7 @@ function inlinesToMarkdown(content: readonly RichInline[], lineBreak = "\n"): st
         output += `[^${inline.id}]`;
         break;
       case "image":
-        output += `![${inline.alt}](${destination(inline.url)})`;
+        output += `![${inline.alt}](${destination(inline.url)}${inline.title ? ` "${inline.title.replace(/"/g, "'")}"` : ""})`;
         break;
       // Markdown has no tracked changes or comments: a deletion reads struck
       // through, everything else as its own text.
@@ -152,7 +152,10 @@ function tableCell(content: readonly RichInline[]) {
   return inlinesToMarkdown(content, "<br>").replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
 
-function blockToMarkdown(block: RichBlock): string {
+/** `embeds`: which embed it is, not only its artifact, for text that is stored and opened again. */
+type MarkdownKeeps = { embeds?: boolean };
+
+function blockToMarkdown(block: RichBlock, keep: MarkdownKeeps): string {
   switch (block.type) {
     case "paragraph":
       // A picture on a line of its own is the same picture read back as a block.
@@ -164,13 +167,13 @@ function blockToMarkdown(block: RichBlock): string {
       return block.items.map((item, index) => {
         const marker = block.kind === "ordered" ? `${(block.start ?? 1) + index}. ` : block.kind === "task" ? `- [${item.checked ? "x" : " "}] ` : "- ";
         const indent = " ".repeat(block.kind === "ordered" ? marker.length : 2);
-        const body = item.blocks.map((child, childIndex) => (childIndex && child.type !== "list" ? "\n" : "") + blockToMarkdown(child)).join("\n");
+        const body = item.blocks.map((child, childIndex) => (childIndex && child.type !== "list" ? "\n" : "") + blockToMarkdown(child, keep)).join("\n");
         return prefixLines(body, marker, indent).trimEnd() || marker.trimEnd();
       }).join("\n");
     case "quote":
-      return prefixLines(blocksToMarkdown(block.blocks), "> ", "> ").replace(/^> $/gm, ">");
+      return prefixLines(blocksToMarkdown(block.blocks, keep), "> ", "> ").replace(/^> $/gm, ">");
     case "callout":
-      return prefixLines(`[!${TONE_ALERT[block.tone]}]\n${blocksToMarkdown(block.blocks)}`.trimEnd(), "> ", "> ").replace(/^> $/gm, ">");
+      return prefixLines(`[!${TONE_ALERT[block.tone]}]\n${blocksToMarkdown(block.blocks, keep)}`.trimEnd(), "> ", "> ").replace(/^> $/gm, ">");
     case "code_block": {
       const longest = Math.max(2, ...(block.code.match(/`+/g) ?? []).map((run) => run.length));
       const fence = "`".repeat(longest + 1);
@@ -185,8 +188,9 @@ function blockToMarkdown(block: RichBlock): string {
       return [row(head), `|${" --- |".repeat(width)}`, ...rows.map(row)].join("\n");
     }
     case "media":
-      return `![${block.alt}](${destination(block.url)})`;
+      return `![${block.alt}](${destination(block.url)}${block.title ? ` "${block.title}"` : ""})`;
     case "embed":
+      if (keep.embeds && block.embedId) return `[[embed:${block.embedId}${block.workId ? `|${block.workId}` : ""}]]`;
       return block.workId ? `[[ref:${block.workId}${block.label ? `|${block.label}` : ""}]]` : "";
     case "rule":
       return "---";
@@ -197,13 +201,13 @@ function blockToMarkdown(block: RichBlock): string {
   }
 }
 
-function blocksToMarkdown(blocks: readonly RichBlock[]) {
-  return blocks.map(blockToMarkdown).filter((text) => text.length > 0).join("\n\n");
+function blocksToMarkdown(blocks: readonly RichBlock[], keep: MarkdownKeeps) {
+  return blocks.map((block) => blockToMarkdown(block, keep)).filter((text) => text.length > 0).join("\n\n");
 }
 
 /** The shared model as the Markdown its parser reads back. */
-export function richContentToMarkdown(ast: SpectraRichContentAst): string {
-  return blocksToMarkdown(ast.blocks);
+export function richContentToMarkdown(ast: SpectraRichContentAst, keep: MarkdownKeeps = {}): string {
+  return blocksToMarkdown(ast.blocks, keep);
 }
 
 // ---------------------------------------------------------------------------

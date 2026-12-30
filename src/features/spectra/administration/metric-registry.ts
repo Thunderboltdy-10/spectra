@@ -30,13 +30,6 @@ const records = (id: string, label: string, measure: string, scope: MetricScope,
   ({ id, label, measure, unit, source: "Convex records", scope, firstMeasured: "always" }) as const;
 
 export const SPECTRA_METRIC_REGISTRY = [
-  // Analytics (a person's own)
-  records("account.work_created", "Artifacts made", "Artifacts the person created in the range, not counting deleted ones.", "account_private"),
-  records("account.active_workspaces", "Spaces in use", "Active spaces with something changed in the range.", "account_private"),
-  records("account.ai_runs", "Asked Spectra", "AI requests the person started in the range.", "account_private"),
-  records("account.ai_completion_rate", "Finished", "Requests that completed, of those that ended.", "account_private", "percent"),
-  { id: "account.model_tokens", label: "AI use", measure: "Tokens read and written by the person's AI, by calendar month.", unit: "tokens", source: "Convex totals", scope: "account_private", firstMeasured: TELEMETRY_FROM },
-  { id: "account.collaboration_bytes", label: "Live editing", measure: "Bytes the collaboration service passed for the person.", unit: "bytes", source: "Cloudflare telemetry", scope: "account_private", firstMeasured: TELEMETRY_FROM },
 
   // School admin
   records("school.members", "Members", "Active members whose account is active.", "school_aggregate"),

@@ -64,7 +64,13 @@ async function fixture(patch: Record<string, unknown> = { appearance: { theme: "
       runId: ids.runId, executionId: EXECUTION, status: "awaiting_confirmation", approvalReasons: ["Switch to dark mode?"],
     });
   };
-  return { t, actor, other, ids, runExecute, pauseForApproval };
+  const inThread = () => t.run(async (ctx) => {
+    const run = (await ctx.db.get(ids.runId))!;
+    const threadId = await ctx.db.insert("spectraThreads", { ownerAccountId: ids.accountId!, schoolId: run.schoolId, title: "Chat", origin: "chat", status: "active", messageCount: 0, createdAt: 1, updatedAt: 1 });
+    await ctx.db.patch(ids.runId, { threadId });
+    return threadId;
+  });
+  return { t, actor, other, ids, runExecute, pauseForApproval, inThread };
 }
 
 describe("AI harness durable state", () => {
@@ -183,7 +189,7 @@ describe("AI harness durable state", () => {
     expect(joined).toMatchObject({ runId: f.ids.runId, threadId });
   });
 
-  it("applies an approved settings change; Always allow stores nothing for a category without an area", async () => {
+  it("applies an approved settings change, and stores nothing of a wider yes", async () => {
     const f = await fixture();
     await f.pauseForApproval();
     await expect(
@@ -226,8 +232,9 @@ describe("AI harness durable state", () => {
     await f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" });
   });
 
-  it("stops asking first in an area when the user picks Always allow on its approval", async () => {
+  it("allows a kind of change for the rest of its thread, and never in the person's settings", async () => {
     const f = await fixture();
+    const threadId = await f.inThread();
     await f.actor.mutation(api.accountPreferences.writeLayer, {
       scope: "account", scopeKey: "account", values: { ai: { permissionAskFirst: ["library", "calendar"] } },
     });
@@ -236,18 +243,74 @@ describe("AI harness durable state", () => {
       runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1",
       answer: { kind: "approval", allowed: true, alwaysAllow: true },
     });
-    const prefs = await f.t.run((ctx) => ctx.db.query("accountPreferences").collect());
-    expect((prefs[0]?.values as { ai?: { permissionAskFirst?: string[] } }).ai?.permissionAskFirst).toEqual(["calendar"]);
+    const { prefs, thread } = await f.t.run(async (ctx) => ({ prefs: await ctx.db.query("accountPreferences").collect(), thread: await ctx.db.get(threadId) }));
+    expect((prefs[0]?.values as { ai?: { permissionAskFirst?: string[] } }).ai?.permissionAskFirst).toEqual(["library", "calendar"]);
+    expect(thread?.allowedPermissionCategories).toEqual(["library_changes"]);
   });
 
-  it("never stores Always allow for an Outward or Remove step", async () => {
+  it.each(["sharing", "publishing", "external_send", "permanent_delete"])("allows %s only this once, also when told for the thread", async (category) => {
     const f = await fixture();
-    await f.pauseForApproval("sharing");
+    const threadId = await f.inThread();
+    await f.pauseForApproval(category);
     await f.actor.mutation(api.spectraHarness.answer, {
       runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1",
       answer: { kind: "approval", allowed: true, alwaysAllow: true },
     });
-    expect(await f.t.run((ctx) => ctx.db.query("accountPreferences").collect())).toEqual([]);
+    expect((await f.t.run((ctx) => ctx.db.get(threadId)))?.allowedPermissionCategories ?? []).toEqual([]);
+  });
+
+  describe("whatever a worker says, the stored choice holds", () => {
+    const SEND = { command: "send_email", args: { to: ["ana@example.test"], subject: "Hi", body: "Hello" } };
+    const INVITE = { command: "change_sharing", args: { action: "invite", resourceType: "artifact", resourceId: "x", subjectId: "y", level: "read" } };
+    const LINK = { command: "change_sharing", args: { action: "create_public_link", resourceType: "artifact", resourceId: "x" } };
+    const SETTINGS = { command: "change_spectra_settings", args: { patch: { appearance: { theme: "dark" } } } };
+    const goes = async (ai: Record<string, unknown> | null, input: Record<string, unknown>, more: { asksFirst?: boolean; helps?: boolean } = {}) => {
+      const f = await fixture();
+      const threadId = await f.inThread();
+      if (ai) await f.actor.mutation(api.accountPreferences.writeLayer, { scope: "account", scopeKey: "account", values: { ai } });
+      await f.t.run(async (ctx) => {
+        await ctx.db.patch(f.ids.operationId, { input });
+        if (more.asksFirst) await ctx.db.patch(threadId, { agentMode: "ask" });
+        if (more.helps) {
+          // Asked by a run of a chat that keeps to Careful; the helper's own thread says nothing.
+          const { _id, _creationTime, ...run } = (await ctx.db.get(f.ids.runId))!;
+          const { _id: _threadId, _creationTime: _made, ...thread } = (await ctx.db.get(threadId))!;
+          const chat = await ctx.db.insert("spectraThreads", { ...thread, agentMode: "ask" });
+          const askedByRunId = await ctx.db.insert("spectraAiRuns", { ...run, threadId: chat });
+          await ctx.db.patch(threadId, { helper: { name: "Mia", task: "Look", edits: [], askedByRunId, askedAt: 1 } as never });
+        }
+      });
+      return f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" }).then(() => "goes", (error: Error) => (error.message.includes("AI_PERMISSION_REQUIRED") ? "stops" : Promise.reject(error)));
+    };
+    const full = { permissionProfile: "full" };
+
+    it("holds an email and an invitation, with Full access too", async () => {
+      for (const input of [SEND, INVITE]) for (const ai of [null, full, { ...full, permissionRows: [{ row: "publish", answer: "allow" }] }]) expect(await goes(ai, input)).toBe("stops");
+    });
+
+    it("lets a public link go only with Full access or that row allowed", async () => {
+      expect(await goes(null, LINK)).toBe("stops");
+      expect(await goes({ permissionProfile: "careful" }, LINK)).toBe("stops");
+      expect(await goes(full, LINK)).toBe("goes");
+      expect(await goes({ permissionRows: [{ row: "publish", answer: "allow" }] }, LINK)).toBe("goes");
+    });
+
+    it("keeps a thread, and whoever helps it, to Careful", async () => {
+      expect(await goes(full, SETTINGS)).toBe("goes");
+      expect(await goes(full, SETTINGS, { asksFirst: true })).toBe("stops");
+      expect(await goes(full, SETTINGS, { helps: true })).toBe("stops");
+    });
+
+    it("refuses what was turned off", async () => {
+      expect(await goes({ ...full, permissionRows: [{ row: "settings", answer: "off" }] }, SETTINGS)).toBe("stops");
+    });
+  });
+
+  it.each([{ ai: { permissionProfile: "full" } }, { ai: { permissionRows: [{ row: "delete", answer: "allow" }] } }, { ai: { suggestEdits: false } }])("writes no permission for an AI with Full access: %o", async (patch) => {
+    const f = await fixture(patch);
+    await f.actor.mutation(api.accountPreferences.writeLayer, { scope: "account", scopeKey: "account", values: { ai: { permissionProfile: "full" } } });
+    await f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" });
+    await expect(f.runExecute()).rejects.toThrow("AI_PERMISSION_SELF_GRANT");
   });
 
   it("never lets the AI change its own permissions, even when approved", async () => {

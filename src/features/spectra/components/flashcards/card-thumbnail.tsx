@@ -1,5 +1,5 @@
 import { clozeAnswer, clozePrompt, type DeckCard } from "../artifact-content-model";
-import { plainTextFromStored } from "../../rich-content";
+import { nameFromStored } from "../../rich-content";
 
 /**
  * A card as the rail shows it: a small index card, the prompt above the rule
@@ -8,9 +8,9 @@ import { plainTextFromStored } from "../../rich-content";
  */
 export function CardThumbnail({ card }: { card: DeckCard }) {
   const cloze = card.variant === "cloze";
-  const front = plainTextFromStored(card.front);
+  const front = nameFromStored(card.front, "");
   const prompt = cloze ? clozePrompt(front) : front;
-  const answer = cloze ? clozeAnswer(front) : plainTextFromStored(card.back);
+  const answer = cloze ? clozeAnswer(front) : nameFromStored(card.back, "");
   return (
     <div className="spectra-item-rail-preview rail-thumb" data-thumb="card">
       <p className="rail-thumb-prompt" data-empty={!prompt || undefined}>

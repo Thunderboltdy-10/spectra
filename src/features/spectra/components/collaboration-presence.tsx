@@ -1,21 +1,17 @@
 "use client";
 
-import { Eye, Users, X, CornerUpLeft, EyeOff, MousePointer2 } from "@/components/icons/glyph-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Eye, Users, X, CornerUpLeft, EyeOff } from "@/components/icons/glyph-icons";
+import { useEffect, useMemo, useState } from "react";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  clientRectsForSelectionRange,
-  positionForPresenceAnchor,
-  selectionIsActive,
-} from "../collaboration/presence-anchor";
+import { selectionIsActive } from "../collaboration/presence-anchor";
 import type { CollaborationPresence } from "../collaboration/types";
-import { follow, resumeFollow, useFollow } from "../collaboration/follow";
+import { follow, meetAgain, resumeFollow, useFollow } from "../collaboration/follow";
 import { followAiActor, useFollowAi } from "../collaboration/follow-ai";
-import { stableAiActorId } from "../collaboration/ai-actor-id";
+import { aiActorOf, useAisHere } from "./presence/ais-here";
 import {
   actorLabel,
   describeAiWork,
@@ -23,15 +19,7 @@ import {
   presenceColor as actorPresenceColor,
   stateIsVisible,
 } from "../collaboration/interaction-model";
-import { visiblePage } from "../collaboration/visible-page";
 import type { ArtifactCommentRegion } from "./artifact-comments-panel";
-
-function aiActorIdForPerson(person: CollaborationPresence): string | null {
-  return stableAiActorId({
-    clientId: person.clientId,
-    runId: person.runId ?? person.interactionState?.actor?.runId,
-  });
-}
 
 function collapseCollaborators(
   people: CollaborationPresence[],
@@ -40,7 +28,7 @@ function collapseCollaborators(
   for (const person of people) {
     const key =
       person.actorKind === "ai"
-        ? `ai:${aiActorIdForPerson(person) ?? person.clientId}`
+        ? `ai:${aiActorOf(person)}`
         : // One person, however many tabs, windows or chats they are here from.
           `human:${person.accountId ?? person.clientId}`;
     const previous = rows.get(key);
@@ -129,550 +117,9 @@ export function presenceColor(person: CollaborationPresence) {
   });
 }
 
-function positionsEqual(
-  left: Record<string, { left: number; top: number }>,
-  right: Record<string, { left: number; top: number }>,
-) {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => {
-    const a = left[key];
-    const b = right[key];
-    return (
-      a &&
-      b &&
-      Math.abs(a.left - b.left) < 0.75 &&
-      Math.abs(a.top - b.top) < 0.75
-    );
-  });
-}
-
-function selectionRectsEqual(
-  left: Record<
-    string,
-    Array<{ left: number; top: number; width: number; height: number }>
-  >,
-  right: Record<
-    string,
-    Array<{ left: number; top: number; width: number; height: number }>
-  >,
-) {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => {
-    const a = left[key] ?? [];
-    const b = right[key] ?? [];
-    if (a.length !== b.length) return false;
-    return a.every(
-      (rect, index) =>
-        Math.abs(rect.left - (b[index]?.left ?? 0)) < 0.75 &&
-        Math.abs(rect.top - (b[index]?.top ?? 0)) < 0.75 &&
-        Math.abs(rect.width - (b[index]?.width ?? 0)) < 0.75 &&
-        Math.abs(rect.height - (b[index]?.height ?? 0)) < 0.75,
-    );
-  });
-}
-
-function cssEscape(value: string) {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function")
-    return CSS.escape(value);
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-}
-
-function paintableTarget(element: HTMLElement | null): HTMLElement | null {
-  if (!element) return null;
-  const hiddenTarget = element.closest<HTMLElement>(
-    '[data-spectra-hidden-target="true"]',
-  );
-  if (
-    hiddenTarget &&
-    (!document.activeElement || !hiddenTarget.contains(document.activeElement))
-  )
-    return null;
-  const rect = element.getBoundingClientRect();
-  return rect.width > 0 || rect.height > 0 ? element : null;
-}
-
-function resolveAiTarget(
-  studio: HTMLElement,
-  person: CollaborationPresence,
-): HTMLElement | null {
-  if (person.cursor?.anchor) {
-    const { kind, id } = person.cursor.anchor;
-    if (kind === "block") {
-      const block = studio.querySelector<HTMLElement>(
-        `[data-block-id="${cssEscape(id)}"]`,
-      );
-      if (paintableTarget(block)) return block;
-    }
-    if (kind === "address") {
-      const cell = studio.querySelector<HTMLElement>(
-        `[data-address="${cssEscape(id)}"]`,
-      );
-      if (paintableTarget(cell)) return cell;
-    }
-    if (kind === "region") {
-      const region =
-        studio.querySelector<HTMLElement>(
-          `[data-region-id="${cssEscape(id)}"]`,
-        ) ||
-        studio.querySelector<HTMLElement>(
-          `[data-spectra-region="${cssEscape(id)}"]`,
-        );
-      if (paintableTarget(region)) return region;
-    }
-    if (kind === "path") {
-      // Prefer the canonical annotation, so a migrated editor needs no legacy
-      // duplicate; `data-ai-path` remains only for editors not yet converted.
-      const byPath =
-        studio.querySelector<HTMLElement>(
-          `[data-spectra-target="${cssEscape(id)}"]`,
-        ) ??
-        studio.querySelector<HTMLElement>(`[data-ai-path="${cssEscape(id)}"]`);
-      if (paintableTarget(byPath)) return byPath;
-      const blockMatch = id.match(/\/(?:content\/)?blocks\/(?:id:)?([^/]+)/i);
-      if (blockMatch) {
-        const block = studio.querySelector<HTMLElement>(
-          `[data-block-id="${cssEscape(decodeURIComponent(blockMatch[1]!))}"]`,
-        );
-        if (paintableTarget(block)) return block;
-      }
-    }
-  }
-  if (person.activeRegionId) {
-    const region =
-      studio.querySelector<HTMLElement>(
-        `[data-region-id="${cssEscape(person.activeRegionId)}"]`,
-      ) ||
-      studio.querySelector<HTMLElement>(
-        `[data-spectra-region="${cssEscape(person.activeRegionId)}"]`,
-      ) ||
-      studio.querySelector<HTMLElement>(
-        `[data-block-id="${cssEscape(person.activeRegionId)}"]`,
-      );
-    if (paintableTarget(region)) return region;
-  }
-  // Last resort: one active AI region only — never pick among many and thrash.
-  const regions = Array.from(
-    studio.querySelectorAll<HTMLElement>('[data-ai-region="true"]'),
-  ).filter((element) => {
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  });
-  if (regions.length === 1) return paintableTarget(regions[0]!);
-  return (
-    paintableTarget(
-      regions.find((element) =>
-        element.matches('input, textarea, select, [contenteditable="true"]'),
-      ) ??
-        regions[0] ??
-        null,
-    ) ?? null
-  );
-}
-
-export function CollaborationCursorLayer({
-  presence,
-  currentClientId,
-  currentAccountId,
-  currentDisplayName,
-}: {
-  presence: CollaborationPresence[];
-  currentClientId?: string;
-  currentAccountId?: string;
-  currentDisplayName?: string;
-}) {
-  const collaborators = useMemo(
-    () =>
-      presence.filter(
-        (person) =>
-          person.clientId !== currentClientId &&
-          (person.actorKind === "ai"
-            ? person.previewPhase === "streaming" ||
-              (person.previewPatches?.length ?? 0) > 0
-            : validCursor(person.cursor) ||
-              selectionIsActive(person.selection) ||
-              Boolean(person.menu?.open)),
-      ),
-    [presence, currentClientId],
-  );
-  const presenceKey = useMemo(
-    () =>
-      collaborators
-        .map((person) =>
-          [
-            person.clientId,
-            person.activeRegionId ?? "",
-            person.previewSequence ?? "",
-            person.previewGesture ?? "",
-            person.cursor?.mode ?? "",
-            person.cursor?.anchor?.kind ?? "",
-            person.cursor?.anchor?.id ?? "",
-            person.cursor?.anchor?.offsetX ??
-              person.cursor?.anchor?.offset ??
-              "",
-            person.cursor?.anchor?.offsetY ?? "",
-            person.cursor?.anchor?.charOffset ?? "",
-            person.cursor?.anchor?.lineIndex ?? "",
-            person.cursor?.updatedAt ?? "",
-            person.cursor?.x ?? "",
-            person.cursor?.y ?? "",
-            JSON.stringify(person.selection?.ranges ?? []),
-            person.menu?.open ? "1" : "0",
-            person.menu?.highlighted ?? "",
-            person.interaction?.kind ?? "",
-          ].join(":"),
-        )
-        .join("|"),
-    [collaborators],
-  );
-  const layerRef = useRef<HTMLDivElement>(null);
-  const [positions, setPositions] = useState<
-    Record<string, { left: number; top: number }>
-  >({});
-  const [selectionRects, setSelectionRects] = useState<
-    Record<
-      string,
-      Array<{ left: number; top: number; width: number; height: number }>
-    >
-  >({});
-  useEffect(() => {
-    if (!collaborators.length) {
-      setPositions((previous) =>
-        Object.keys(previous).length === 0 ? previous : {},
-      );
-      setSelectionRects((previous) =>
-        Object.keys(previous).length === 0 ? previous : {},
-      );
-      return;
-    }
-    const layer = layerRef.current;
-    const studio = layer?.closest(".spectra-artifact-studio");
-    if (!layer || !(studio instanceof HTMLElement)) return;
-    let frame = 0;
-    const update = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const next: Record<string, { left: number; top: number }> = {};
-        const nextSelections: Record<
-          string,
-          Array<{ left: number; top: number; width: number; height: number }>
-        > = {};
-        const layerRect = layer.getBoundingClientRect();
-        for (const person of collaborators) {
-          if (selectionIsActive(person.selection)) {
-            const rects = person.selection!.ranges.flatMap((range) =>
-              clientRectsForSelectionRange(studio, range).map((rect) => ({
-                left: rect.left - layerRect.left,
-                top: rect.top - layerRect.top,
-                width: Math.max(rect.width, 2),
-                height: rect.height,
-              })),
-            );
-            if (rects.length) nextSelections[person.clientId] = rects;
-          } else if (
-            person.selection?.kind === "text" &&
-            person.selection.collapsed &&
-            person.selection.ranges[0]
-          ) {
-            // Collapsed caret: still resolve exact glyph position for the bar.
-            const range = person.selection.ranges[0]!;
-            const rects = clientRectsForSelectionRange(studio, range);
-            if (rects[0]) {
-              next[person.clientId] = {
-                left: rects[0].left - layerRect.left,
-                top: rects[0].top - layerRect.top,
-              };
-            }
-          }
-          if (person.actorKind === "ai") {
-            if (next[person.clientId]) continue;
-            if (person.cursor?.anchor) {
-              const anchored = positionForPresenceAnchor(
-                layer,
-                studio,
-                person.cursor,
-              );
-              if (anchored) {
-                next[person.clientId] = anchored;
-                continue;
-              }
-            }
-            const target = resolveAiTarget(studio, person);
-            if (target) {
-              const targetRect = target.getBoundingClientRect();
-              const studioRect = studio.getBoundingClientRect();
-              if (
-                targetRect.right <= studioRect.left ||
-                targetRect.left >= studioRect.right ||
-                targetRect.bottom <= studioRect.top ||
-                targetRect.top >= studioRect.bottom
-              )
-                continue;
-              const charOffset =
-                typeof person.cursor?.anchor?.charOffset === "number"
-                  ? person.cursor.anchor.charOffset
-                  : undefined;
-              if (
-                charOffset !== undefined &&
-                person.cursor?.anchor?.kind === "block"
-              ) {
-                const anchored = positionForPresenceAnchor(
-                  layer,
-                  studio,
-                  person.cursor,
-                );
-                if (anchored) {
-                  next[person.clientId] = anchored;
-                  continue;
-                }
-              }
-              next[person.clientId] = {
-                left: Math.max(
-                  12,
-                  Math.min(
-                    layerRect.width - 24,
-                    targetRect.left - layerRect.left + 4,
-                  ),
-                ),
-                top: Math.max(
-                  14,
-                  Math.min(
-                    layerRect.height - 42,
-                    targetRect.top - layerRect.top + 4,
-                  ),
-                ),
-              };
-              continue;
-            }
-          }
-          if (next[person.clientId]) continue;
-          if (person.cursor?.anchor) {
-            const anchored = positionForPresenceAnchor(
-              layer,
-              studio,
-              person.cursor,
-            );
-            if (anchored) {
-              next[person.clientId] = anchored;
-              continue;
-            }
-            // A semantic anchor that is collapsed, on another slide/sheet, or
-            // outside this peer's scroll viewport has no honest in-editor
-            // position. Keep the actor in the collaboration surface only;
-            // never fall back to normalized remote coordinates or edge-pin it.
-            continue;
-          }
-          if (validCursor(person.cursor)) {
-            next[person.clientId] = {
-              // Different pane widths can legitimately put the collaborator at
-              // the very edge of this viewport. Keep the body exact enough to
-              // convey direction, but inset it so the cursor and name do not
-              // disappear beneath the layer's clipping boundary.
-              left: Math.max(
-                12,
-                Math.min(
-                  layerRect.width - 24,
-                  person.cursor.x * layerRect.width,
-                ),
-              ),
-              top: Math.max(
-                14,
-                Math.min(
-                  layerRect.height - 34,
-                  person.cursor.y * layerRect.height,
-                ),
-              ),
-            };
-          }
-        }
-        // The layer covers the whole studio, header included: what has scrolled
-        // out of the page, or under something pinned to it, is not drawn.
-        const page = visiblePage(studio);
-        for (const [clientId, at] of Object.entries(next))
-          if (!page.shows(layerRect.left + at.left, layerRect.top + at.top)) delete next[clientId];
-        for (const [clientId, rects] of Object.entries(nextSelections)) {
-          const shown = rects.filter((rect) => page.shows(layerRect.left + rect.left, layerRect.top + rect.top + rect.height / 2));
-          if (shown.length) nextSelections[clientId] = shown;
-          else delete nextSelections[clientId];
-        }
-        setPositions((previous) =>
-          positionsEqual(previous, next) ? previous : next,
-        );
-        setSelectionRects((previous) =>
-          selectionRectsEqual(previous, nextSelections)
-            ? previous
-            : nextSelections,
-        );
-      });
-    };
-    update();
-    const observer = new MutationObserver(update);
-    observer.observe(studio, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: [
-        "data-ai-region",
-        "data-block-id",
-        "data-address",
-        "data-region-id",
-      ],
-    });
-    studio.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      studio.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
-    };
-  }, [collaborators, presenceKey]);
-  if (!collaborators.length) return null;
-
-  return (
-    <div
-      ref={layerRef}
-      className="pointer-events-none absolute inset-0 z-dropdown overflow-hidden"
-      aria-hidden="true"
-    >
-      {collaborators.map((person) => {
-        const color = presenceColor(person);
-        const rects = selectionRects[person.clientId] ?? [];
-        return rects.map((rect, index) => (
-          <div
-            key={`${person.clientId}:sel:${index}`}
-            className="absolute rounded-chip"
-            style={{
-              left: rect.left,
-              top: rect.top,
-              width: rect.width,
-              height: rect.height,
-              backgroundColor: `color-mix(in oklab, ${color} 28%, transparent)`,
-              outline: `1px solid color-mix(in oklab, ${color} 45%, transparent)`,
-            }}
-          />
-        ));
-      })}
-      {collaborators.map((person) => {
-        if (!person.menu?.open) return null;
-        const position = positions[person.clientId];
-        if (!position) return null;
-        const color = presenceColor(person);
-        return (
-          <div
-            key={`${person.clientId}:menu`}
-            className="absolute left-0 top-0 z-chrome min-w-[148px] overflow-hidden rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] py-1 shadow-card transition-transform duration-[var(--motion-slow)] ease-standard motion-reduce:transition-none"
-            style={{
-              transform: `translate3d(${Math.max(8, position.left)}px, ${position.top + 22}px, 0)`,
-              outline: `1px solid color-mix(in oklab, ${color} 35%, transparent)`,
-            }}
-          >
-            <div
-              className="px-2.5 pb-1 pt-1 text-micro font-semibold "
-              style={{ color }}
-            >
-              {person.menu.label}
-            </div>
-            {person.menu.options.map((option) => {
-              const active = option.value === person.menu?.highlighted;
-              return (
-                <div
-                  key={option.value}
-                  className={`px-2.5 py-1.5 text-caption ${active ? "font-semibold text-white" : "text-[var(--text-primary)]"}`}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: color,
-                        }
-                      : undefined
-                  }
-                >
-                  {option.label}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-      {collaborators.map((person) => {
-        const name = presenceName(
-          person,
-          presence,
-          currentAccountId,
-          currentDisplayName,
-        );
-        const color = presenceColor(person);
-        const position = positions[person.clientId];
-        if (!position) return null;
-        const mode =
-          person.cursor?.mode ??
-          (person.interaction?.kind === "typing" ||
-          person.interaction?.kind === "focus"
-            ? "typing"
-            : person.interaction?.kind === "selecting" ||
-                person.previewGesture === "erasing" ||
-                person.previewGesture === "selecting"
-              ? "selecting"
-              : person.actorKind === "ai" && person.previewPhase === "streaming"
-                ? "typing"
-                : "pointer");
-        const showPointer = mode === "pointer";
-        const showCaret =
-          mode === "typing" ||
-          mode === "selecting" ||
-          person.interaction?.kind === "focus";
-        return (
-          <div
-            key={person.clientId}
-            // Moved by transform, not left/top: a glide is compositor-only and
-            // never re-lays out the layer. A human cursor tracks nearly live;
-            // an AI pointer glides so its jumps between targets read as travel.
-            className={`absolute left-0 top-0 transition-transform ease-standard motion-reduce:transition-none ${
-              person.actorKind === "ai" && mode === "pointer"
-                ? "duration-[var(--motion-slow)]"
-                : "duration-[var(--motion-instant)]"
-            }`}
-            style={{
-              transform: `translate3d(${position.left}px, ${position.top}px, 0)`,
-            }}
-          >
-            {showCaret ? (
-              <span
-                className="ml-0 inline-block h-[1.22em] w-[3px] rounded-full animate-pulse motion-reduce:animate-none"
-                style={{
-                  backgroundColor: color,
-                  boxShadow: `0 0 8px color-mix(in oklab, ${color} 55%, transparent)`,
-                }}
-              />
-            ) : showPointer ? (
-              <MousePointer2
-                strokeWidth={2.35}
-                className="h-6 w-6 -translate-x-1.5 -translate-y-1.5 scale-x-[1.12] fill-current drop-shadow-[0_2px_4px_rgba(20,18,15,.22)]"
-                style={{ color }}
-              />
-            ) : null}
-            {person.actorKind === "ai" &&
-            (mode === "typing" || mode === "selecting") ? null : (
-              <span
-                className="ml-2 -mt-0.5 inline-flex max-w-48 items-center gap-1.5 whitespace-nowrap rounded-chip px-2 py-1 text-micro font-semibold text-white shadow-card"
-                style={{ backgroundColor: color }}
-              >
-                {name}
-              </span>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 export function CollaborationPresenceIndicator({
   presence,
+  artifactId,
   currentClientId,
   currentAccountId,
   currentDisplayName,
@@ -680,6 +127,8 @@ export function CollaborationPresenceIndicator({
   onFocusPresence,
 }: {
   presence: CollaborationPresence[];
+  /** Its AI is here from the first words it writes on it. */
+  artifactId?: string;
   currentClientId?: string;
   currentAccountId?: string;
   currentDisplayName?: string;
@@ -689,26 +138,16 @@ export function CollaborationPresenceIndicator({
   const [open, setOpen] = useState(false);
   const followState = useFollow();
   const followAi = useFollowAi();
+  const ais = useAisHere(presence, currentAccountId, artifactId);
   const collaborators = useMemo(
     () =>
-      collapseCollaborators(
-        presence.filter((person) => {
-          if (person.clientId === currentClientId || (person.actorKind !== "ai" && currentAccountId && person.accountId === currentAccountId)) return false;
-          // Idle AI peers after a run must not linger as permanent avatars —
-          // only show them while they are actively streaming or pointing.
-          if (person.actorKind === "ai") {
-            if (person.interactionState)
-              return stateIsVisible(person.interactionState);
-            return (
-              person.previewPhase === "streaming" ||
-              (person.previewPatches?.length ?? 0) > 0
-            );
-          }
-          return true;
-        }),
-      ),
-    [currentAccountId, currentClientId, presence],
+      collapseCollaborators([
+        ...presence.filter((person) => person.actorKind !== "ai" && person.clientId !== currentClientId && !(currentAccountId && person.accountId === currentAccountId)),
+        ...ais,
+      ]),
+    [ais, currentAccountId, currentClientId, presence],
   );
+  useEffect(() => meetAgain(collaborators), [collaborators]);
   if (collaborators.length === 0) return null;
   const regionNames = new Map(
     regions.map((region) => [region.regionId, region.label]),
@@ -719,14 +158,7 @@ export function CollaborationPresenceIndicator({
       validCursor(person.cursor) ||
       selectionIsActive(person.selection),
   ).length;
-  const activeAi = collaborators.find(
-    (person) =>
-      person.actorKind === "ai" &&
-      (person.interactionState
-        ? stateIsVisible(person.interactionState)
-        : person.previewPhase === "streaming" ||
-          (person.previewPatches?.length ?? 0) > 0),
-  );
+  const activeAi = collaborators.find((person) => person.actorKind === "ai");
   const activeAiName = activeAi
     ? presenceName(activeAi, presence, currentAccountId, currentDisplayName)
     : null;
@@ -742,7 +174,7 @@ export function CollaborationPresenceIndicator({
   // A semantic frame names the control and the act; the line/region fallback is
   // only for peers still on the coarse protocol.
   const activeAiPlace = activeAi?.interactionState
-    ? describeAiWork(activeAi.interactionState)
+    ? stateIsVisible(activeAi.interactionState) ? describeAiWork(activeAi.interactionState) : null
     : activeAiLine != null
       ? activeAiRegion
         ? `${activeAiRegion}, line ${activeAiLine}`
@@ -762,30 +194,28 @@ export function CollaborationPresenceIndicator({
   const disengagedFrom = followState.disengagedFrom;
   return (
     <div className="relative flex items-center gap-1.5">
-      {followedTarget ? (
+      {/* Only where they are: watched from a work into its artifact, both pages have faces. */}
+      {followedTarget && followedPerson ? (
         <button
           type="button"
           data-spectra-follow-control=""
           onClick={() => followState.disengage("explicit")}
           className="spectra-follow-chip flex h-9 items-center gap-1.5 rounded-full pl-2 pr-2.5 text-micro font-semibold"
           style={{
-            backgroundColor: followedPerson
-              ? `color-mix(in oklab, ${presenceColor(followedPerson)} 7%, var(--bg-primary))`
-              : "var(--bg-hover)",
+            backgroundColor: `color-mix(in oklab, ${presenceColor(followedPerson)} 7%, var(--bg-primary))`,
             color: "var(--text-secondary)",
           }}
-          title="Stop following"
+          title={`Stop watching ${(followedTarget as { label: string }).label}`}
+          aria-label={`Watching ${(followedTarget as { label: string }).label}. Stop`}
         >
           <span
             className="spectra-follow-chip-dot h-1.5 w-1.5 rounded-full"
             style={{
-              backgroundColor: followedPerson
-                ? presenceColor(followedPerson)
-                : "var(--text-tertiary)",
+              backgroundColor: presenceColor(followedPerson),
             }}
           />
-          <span className="max-w-32 truncate">
-            Following{" "}
+          <span className="spectra-follow-chip-words max-w-32 truncate">
+            Watching{" "}
             <span className="text-[var(--text-primary)]">
               {(followedTarget as { label: string }).label}
             </span>
@@ -811,7 +241,7 @@ export function CollaborationPresenceIndicator({
               {collaborators.slice(0, 3).map((person) => (
                 <span
                   key={person.clientId}
-                  className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-[var(--bg-primary)] text-micro font-bold text-white shadow-sm"
+                  className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-[var(--bg-primary)] text-micro font-bold text-[var(--sig-on)] shadow-sm"
                   style={{ backgroundColor: presenceColor(person) }}
                   title={presenceName(
                     person,
@@ -882,8 +312,7 @@ export function CollaborationPresenceIndicator({
                   : region;
               const followable = person.interactionState != null;
               const aiActorId =
-                person.actorKind === "ai" ? aiActorIdForPerson(person) : null;
-              const verb = person.actorKind === "ai" ? "Watch" : "Follow";
+                person.actorKind === "ai" ? aiActorOf(person) : null;
               const isFollowed =
                 person.actorKind === "ai"
                   ? Boolean(
@@ -909,7 +338,7 @@ export function CollaborationPresenceIndicator({
                     title="Show where they are"
                   >
                     <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-micro font-bold text-white"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-micro font-bold text-[var(--sig-on)]"
                       style={{ backgroundColor: presenceColor(person) }}
                     >
                       {person.actorKind === "ai" ? (
@@ -942,18 +371,18 @@ export function CollaborationPresenceIndicator({
                       className={`spectra-follow-row-action mx-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-control transition ${
                         isFollowed
                           ? "bg-[color-mix(in_oklab,var(--brand-primary)_8%,var(--bg-primary))] text-[var(--brand-primary)]"
-                          : "text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] max-lg:opacity-100 lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100"
+                          : "text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                       }`}
                       aria-label={
                         isFollowed
-                          ? `Stop ${verb.toLowerCase()}ing ${label}`
-                          : `${verb} ${label}`
+                          ? `Stop watching ${label}`
+                          : `Watch ${label}`
                       }
                       aria-pressed={isFollowed}
                       title={
                         isFollowed
-                          ? `Stop ${verb.toLowerCase()}ing ${label}`
-                          : `${verb} ${label}`
+                          ? `Stop watching ${label}`
+                          : `Watch ${label}`
                       }
                       onClick={() => {
                         if (isFollowed) {
@@ -966,6 +395,7 @@ export function CollaborationPresenceIndicator({
                             kind: "collaborator",
                             clientId: person.clientId,
                             label,
+                            ...(person.accountId ? { accountId: person.accountId } : {}),
                           });
                         }
                         setOpen(false);
@@ -996,7 +426,7 @@ export function CollaborationPresenceIndicator({
           <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand-primary)_12%,transparent)] text-[var(--brand-primary)]">
             <CornerUpLeft className="h-3 w-3" />
           </span>
-          Return to{" "}
+          Back to{" "}
           <span className="font-semibold text-[var(--text-primary)]">
             {disengagedFrom.kind === "presenter"
               ? `${disengagedFrom.label}'s presentation`

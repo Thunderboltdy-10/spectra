@@ -111,8 +111,34 @@ describe("an embed of an artifact kept on one computer", () => {
       .withIdentity(identity)
       .query(api.artifactEmbeds.listForContainer, { containerType: "artifact", containerId: String(page) });
     const bySource = new Map(embeds.map((embed) => [embed.sourceArtifactId, embed]));
-    expect(bySource.get(kept)).toMatchObject({ state: "ready", keptOn: { deviceName: "Study laptop" } });
+    expect(bySource.get(kept)).toMatchObject({ state: "ready", keptOn: { deviceName: "Study laptop", nameOnly: true } });
     expect(bySource.get(shared)).toMatchObject({ state: "ready" });
     expect((bySource.get(shared) as { keptOn?: unknown }).keptOn).toBeUndefined();
+  });
+
+  it("tells someone else whose computer it is on, and not what that computer is called", async () => {
+    const t = setupTest();
+    const { page, kept, shared } = await seed(t);
+    await t.run(async (ctx) => {
+      const work = (await ctx.db.get(kept))!;
+      const ana = await ctx.db.insert("accounts", { clerkId: "ana", email: "ana@example.test", emailVerified: true, name: "Ana", status: "active", createdAt: Date.now(), updatedAt: Date.now() });
+      for (const workId of [kept, shared]) {
+        await ctx.db.patch(workId, { ownerAccountId: ana, storageHome: workId === shared ? "device" : undefined });
+        await ctx.db.insert("accessGrants", { schoolId: work.schoolId, resourceType: "artifact", resourceId: String(workId), principalType: "account", principalId: String(work.ownerAccountId), level: "read", capabilities: ["read"], source: "direct", createdByAccountId: ana, createdAt: Date.now(), updatedAt: Date.now() });
+      }
+    });
+    const { embeds } = await t.withIdentity(identity).query(api.artifactEmbeds.listForContainer, { containerType: "artifact", containerId: String(page) });
+    expect(embeds.map((embed) => (embed as { keptOn?: unknown }).keptOn)).toEqual([{ owner: "Ana" }, { owner: "Ana" }]);
+  });
+
+  it("says where an artifact is shown, only to someone who can open both, and not where it was taken out", async () => {
+    const t = setupTest();
+    const { page, shared } = await seed(t);
+    const asOwner = t.withIdentity(identity);
+    const places = await asOwner.query(api.artifactEmbeds.shownIn, { artifactId: shared });
+    expect(places).toEqual([{ embedId: expect.any(String), hostId: String(page), title: "Page", blueprintKey: "document" }]);
+    expect(await t.query(api.artifactEmbeds.shownIn, { artifactId: shared })).toEqual([]);
+    await t.run((ctx) => ctx.db.patch(places[0]!.embedId, { removedAt: Date.now() }));
+    expect(await asOwner.query(api.artifactEmbeds.shownIn, { artifactId: shared })).toEqual([]);
   });
 });

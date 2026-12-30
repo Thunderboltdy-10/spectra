@@ -33,7 +33,7 @@ function isConvexError(value) {
  * Next-side throw). A frame with nothing but "Server Error" has no words.
  */
 function unframe(raw) {
-  const uncaught = raw.match(/Uncaught (?:Convex)?Error:\s*([^\n]+)/);
+  const uncaught = raw.match(/(?:Uncaught (?:Convex)?Error:\s*)+([^\n]+)/);
   if (uncaught) return uncaught[1];
   const text = raw
     .replace(/\[CONVEX [A-Z]+\([^)]*\)\]\s*/g, "")

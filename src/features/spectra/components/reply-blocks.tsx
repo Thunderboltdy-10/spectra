@@ -9,6 +9,7 @@ import { api } from "../../../../convex/_generated/api";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { createKeptWork } from "../bridge/device-works";
 import { FileViewer } from "../files/file-viewer";
+import { ShowPictures, usePictureGate } from "../pictures/held-pictures";
 import { settleLabels } from "../widgets/figure-labels";
 import { downloadDocumentBlob } from "./artifact-studio-file-utils";
 import { drawIcons, withoutOpenIcon } from "./figure-icons";
@@ -36,6 +37,26 @@ let purifier: Purifier | null = null;
 /** A picture a figure may show: one on the web, over https. */
 export const webPicture = (value: string) => /^https:\/\/[^\s"<>]+$/i.test(value.trim());
 
+/** Set around one cleaning: which pictures load, and whether any was kept back. */
+let gate: { loads: (address: string) => boolean; held: boolean } = { loads: () => true, held: false };
+
+function gated<T>(loads: ((address: string) => boolean) | undefined, clean: () => T): { made: T; held: boolean } {
+  gate = { loads: loads ?? (() => true), held: false };
+  try {
+    return { made: clean(), held: gate.held };
+  } finally {
+    gate = { loads: () => true, held: false };
+  }
+}
+
+/** A picture on the web that may load now. One that waits is left out until it is asked for. */
+function picture(value: string) {
+  if (!webPicture(value)) return false;
+  if (gate.loads(value)) return true;
+  gate.held = true;
+  return false;
+}
+
 /** Shapes, paths, text, groups, gradients, markers, gentle motion and pictures from the web; nothing that runs or links. */
 function figurePurifier(): Purifier {
   if (purifier) return purifier;
@@ -44,7 +65,7 @@ function figurePurifier(): Purifier {
     const value = data.attrValue ?? "";
     // Paint and filters may point inside the figure (url(#id)), never outside it.
     if (/url\(\s*['"]?\s*(?!#)/i.test(value) || /(?:java|vb)script:|data:/i.test(value)) data.keepAttr = false;
-    if (/^(?:xlink:)?href$/i.test(data.attrName) && !value.trim().startsWith("#") && !(node.nodeName.toLowerCase() === "image" && webPicture(value))) data.keepAttr = false;
+    if (/^(?:xlink:)?href$/i.test(data.attrName) && !value.trim().startsWith("#") && !(node.nodeName.toLowerCase() === "image" && picture(value))) data.keepAttr = false;
   });
   instance.addHook("afterSanitizeAttributes", (node) => {
     // An animation may move or fade a shape; it may not rewrite where something points.
@@ -247,7 +268,8 @@ function SvgFigure({ code, complete, caption }: { code: string; complete: boolea
   // Only a figure that arrives while the reply is being written draws itself in.
   const live = useRef(!complete);
   const [open, setOpen] = useState<{ url: string; title: string; markup: string; width: number; height: number; paper: string } | null>(null);
-  const svg = useMemo(() => cleanFigure(drawIcons(complete ? settleLabels(code) : finishedPart(code, complete), "svg")), [code, complete]);
+  const { loads, show: showPictures } = usePictureGate();
+  const { made: svg, held } = useMemo(() => gated(loads, () => cleanFigure(drawIcons(complete ? settleLabels(code) : finishedPart(code, complete), "svg"))), [code, complete, loads]);
 
   useLayoutEffect(() => {
     const node = host.current;
@@ -288,6 +310,7 @@ function SvgFigure({ code, complete, caption }: { code: string; complete: boolea
   return (
     <figure className="reply-figure" data-drawing={!complete || undefined}>
       <div ref={host} className="reply-figure-canvas" role="img" aria-label={title} />
+      {held && complete ? <ShowPictures onShow={showPictures} /> : null}
       {caption ? <figcaption>{caption}</figcaption> : null}
       {complete && svg && keepable ? (
         <button type="button" className="reply-figure-open" onClick={show} aria-label={`Open ${title} full size`}>
@@ -338,7 +361,7 @@ function panelPurifierOf(): Purifier {
         .join(";");
     }
     if ((name === "src" && node.nodeName.toLowerCase() === "img") || (name === "href" && node.nodeName.toLowerCase() === "image")) {
-      if (!webPicture(value)) data.keepAttr = false;
+      if (!picture(value)) data.keepAttr = false;
     } else if (/^(?:xlink:)?href$/.test(name) && node.nodeName.toLowerCase() !== "a" && !value.trim().startsWith("#")) data.keepAttr = false;
   });
   instance.addHook("afterSanitizeAttributes", (node) => {
@@ -425,14 +448,15 @@ function HtmlPanel({ code, complete, caption }: { code: string; complete: boolea
       current = false;
     };
   }, [needsMaths, render]);
-  const tree = useMemo(() => {
+  const { loads, show: showPictures } = usePictureGate();
+  const { made: tree, held } = useMemo(() => gated(loads, () => {
     if (typeof window === "undefined" || code.length > MAX_FIGURE_CHARS) return null;
     const fragment = panelPurifierOf().sanitize(drawIcons(withoutOpenIcon(finishedHtml(code, complete)), "html"), PANEL_CONFIG) as unknown as DocumentFragment;
     const wrapper = document.createElement("div");
     wrapper.append(fragment);
     if (render) typesetPanel(wrapper, render);
     return wrapper;
-  }, [code, complete, render]);
+  }), [code, complete, loads, render]);
 
   useLayoutEffect(() => {
     const node = host.current;
@@ -448,6 +472,7 @@ function HtmlPanel({ code, complete, caption }: { code: string; complete: boolea
   return (
     <figure className="reply-figure reply-panel" data-drawing={!complete || undefined}>
       <div ref={host} className="reply-panel-body" />
+      {held && complete ? <ShowPictures onShow={showPictures} /> : null}
       {caption ? <figcaption>{caption}</figcaption> : null}
     </figure>
   );

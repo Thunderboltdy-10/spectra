@@ -2,15 +2,17 @@ import type { SpectraMessage, SpectraResultCard, SpectraRun, SpectraRunTab, Spec
 import { forgetThreadRequests, invalidateSpectraCache } from "../data/api";
 import { forgetPractice } from "../data/thread-cache";
 import { spectraBus } from "../events";
-import { practiceId, setPractice } from "../data/practice";
+import { practiceId, setPractice, setPracticeHelping } from "../data/practice";
 import { clearRunTabs, refreshRunTabs } from "../island/run-tabs";
 import { ndjsonStream } from "../showcase/showcase-transport";
-import { practiceReply, type PracticeReply } from "./practice-replies";
+import { PRACTICE_WORK, practiceReply, type PracticeReply } from "./practice-replies";
 
 /*
  * The threads of Setup's practice (08), held on this page. It answers what
  * the island and its thread cards ask the account for, event by event as a
- * real run does, so nothing in the app draws a run differently here. A run
+ * real run does, so nothing in the app draws a run differently here. The
+ * work the island is shown with has its chat here too, with something said in
+ * it before, and a helper that comes back to it. A run
  * that reads another AI's notes is a real one and goes through.
  */
 
@@ -46,6 +48,24 @@ export class PracticeWorld {
   private hidden = new Set<string>();
   private seen = new Set<string>();
   private stopped = new Set<string>();
+
+  private work: string | null = null;
+
+  /** `changed`: something came in without anyone asking (a helper is back), so what is on screen reads again. */
+  constructor(private readonly changed: () => void = () => {}) {}
+
+  /** The work the island is shown with: its chat is there, read, from two days ago. */
+  withWork() {
+    if (this.work) return { threadId: this.work, title: PRACTICE_WORK.title };
+    const threadId = (this.work = practiceId(`thread-${this.key}-work`));
+    const runId = practiceId(`run-${this.key}-work`);
+    const at = Date.now() - 2 * 86_400_000;
+    const reply: PracticeReply = { title: PRACTICE_WORK.title, steps: [], text: PRACTICE_WORK.before[1].content };
+    this.begin(runId, threadId, PRACTICE_WORK.before[0].content, reply, at);
+    this.finish(runId, threadId, reply, at + 40_000);
+    this.seen.add(runId);
+    return { threadId, title: PRACTICE_WORK.title };
+  }
 
   /** What it answers; null leaves the request to the account. */
   answer = (url: URL, method: string, body: Record<string, unknown> | null, signal: AbortSignal | null): Response | null => {
@@ -112,7 +132,7 @@ export class PracticeWorld {
     return [...newest.values()]
       .filter(({ run }) => !this.hidden.has(run._id))
       .sort((a, b) => b.run.updatedAt - a.run.updatedAt)
-      .map(({ run, card }) => ({ _id: `tab-${run._id}`, runId: run._id, threadId: run.threadId!, surface: "chat", createdAt: run.createdAt, updatedAt: run.updatedAt, ...(this.seen.has(run._id) ? { seenRunId: run._id } : {}), run, thread: this.threads.get(run.threadId!)!, card, context: null }) as unknown as SpectraRunTab);
+      .map(({ run, card }) => ({ _id: `tab-${run._id}`, runId: run._id, threadId: run.threadId!, surface: "chat", createdAt: run.createdAt, updatedAt: run.updatedAt, ...(this.seen.has(run._id) ? { seenRunId: run._id } : {}), ...(run.threadId === this.work ? { workUnitId: practiceId("work") } : {}), run, thread: this.threads.get(run.threadId!)!, card, context: null }) as unknown as SpectraRunTab);
   }
 
   private run(body: Record<string, unknown>, signal: AbortSignal | null): Response {
@@ -126,20 +146,27 @@ export class PracticeWorld {
     this.count += 1;
     const runId = practiceId(`run-${this.key}-${this.count}`);
     const threadId = typeof body.threadId === "string" && this.threads.has(body.threadId) ? body.threadId : practiceId(`thread-${this.key}-${this.count}`);
-    const reply = practiceReply(prompt, Date.now(), [...this.threads.values()].map((thread) => thread.title));
+    const reply = practiceReply(prompt, Date.now(), [...this.threads.values()].map((thread) => thread.title), threadId === this.work);
     const started = Date.now();
     const events: Parameters<typeof ndjsonStream>[0] = [
       { event: { type: "run_created", runId, card: this.cardView(runId, threadId, reply, "running") } },
       { wait: 140, event: { type: "thread_ready", runId, threadId }, before: () => this.begin(runId, threadId, prompt, reply, started) },
     ];
     if (!this.threads.has(threadId)) events.push({ wait: 260, event: { type: "thread_title", runId, title: reply.title } });
+    const { helper } = reply;
+    const helperId = practiceId(`helper-${this.key}-${this.count}`);
     reply.steps.forEach((step, index) => {
       const id = `${runId}-step-${index}`;
-      events.push({ wait: 280, event: { type: "step", runId, id, label: step.label, status: "running" } });
+      // The helper begins with the step that asks for it, and is seen at it from then on.
+      const begins = helper && index === 1 ? () => setPracticeHelping(threadId, [{ threadId: helperId, name: helper.name, about: helper.about, doing: helper.doing }]) : undefined;
+      events.push({ wait: 280, event: { type: "step", runId, id, label: step.label, status: "running" }, ...(begins ? { before: begins } : {}) });
       events.push({ wait: step.ms, event: { type: "step", runId, id, label: step.label, status: "done", durationMs: step.ms } });
     });
     for (const [index, piece] of pieces(reply.text).entries()) events.push({ wait: index ? 34 : 320, event: { type: "text_delta", runId, content: piece } });
-    events.push({ wait: 220, event: { type: "final", runId, summary: reply.text, card: this.cardView(runId, threadId, reply, "completed") }, before: () => this.finish(runId, threadId, reply) });
+    events.push({ wait: 220, event: { type: "final", runId, summary: reply.text, card: this.cardView(runId, threadId, reply, "completed") }, before: () => {
+      this.finish(runId, threadId, reply);
+      if (helper) globalThis.setTimeout(() => this.helperBack(threadId, helperId, helper), helper.ms);
+    } });
     return ndjsonStream(events, this.until(runId, signal));
   }
 
@@ -160,17 +187,28 @@ export class PracticeWorld {
   }
 
   private begin(runId: string, threadId: string, prompt: string, reply: PracticeReply, started: number) {
-    const thread: SpectraThread = this.threads.get(threadId) ?? { _id: threadId, title: reply.title, origin: "chat", status: "active", createdAt: started, updatedAt: started };
-    this.threads.set(threadId, { ...thread, updatedAt: Date.now(), lastRunId: runId });
+    const thread: SpectraThread = this.threads.get(threadId) ?? { _id: threadId, title: reply.title, origin: "chat", status: "active", createdAt: started, updatedAt: started, ...(threadId === this.work ? { workRole: "main" as const } : {}) };
+    this.threads.set(threadId, { ...thread, updatedAt: started, lastRunId: runId });
     this.messages.set(threadId, [...(this.messages.get(threadId) ?? []), { _id: `${runId}-ask`, threadId, role: "user", content: prompt, runId, createdAt: started }]);
-    this.keep(runId, threadId, reply, { _id: runId, status: "running", phase: "reading", sourceSurface: "chat", threadId, userPrompt: prompt, createdAt: started, updatedAt: Date.now() });
+    this.keep(runId, threadId, reply, { _id: runId, status: "running", phase: "reading", sourceSurface: "chat", threadId, userPrompt: prompt, createdAt: started, updatedAt: started });
   }
 
-  private finish(runId: string, threadId: string, reply: PracticeReply) {
+  /** The helper's word is folded into the chat, and Spectra says what comes of it, without being asked. */
+  private helperBack(threadId: string, helperId: string, helper: NonNullable<PracticeReply["helper"]>) {
+    setPracticeHelping(threadId, []);
     const now = Date.now();
+    const runId = `${helperId}-back`;
+    const reply: PracticeReply = { title: this.threads.get(threadId)?.title ?? "", steps: [], text: helper.then };
+    this.messages.set(threadId, [...(this.messages.get(threadId) ?? []), { _id: `${helperId}-report`, threadId, role: "assistant", content: helper.report, metadata: { helper: { threadId: helperId, name: helper.name } }, createdAt: now }]);
+    this.keep(runId, threadId, reply, { _id: runId, status: "running", phase: "reading", sourceSurface: "chat", threadId, userPrompt: "", createdAt: now, updatedAt: now });
+    this.finish(runId, threadId, reply, now + 1);
+    this.changed();
+  }
+
+  private finish(runId: string, threadId: string, reply: PracticeReply, now = Date.now()) {
     const said = [...(this.messages.get(threadId) ?? []), { _id: `${runId}-answer`, threadId, role: "assistant" as const, content: reply.text, runId, createdAt: now }];
     this.messages.set(threadId, said);
-    this.threads.set(threadId, { ...this.threads.get(threadId)!, updatedAt: now, lastMessageAt: now, messageCount: said.length, previewText: reply.text.slice(0, 140) });
+    this.threads.set(threadId, { ...this.threads.get(threadId)!, lastRunId: runId, updatedAt: now, lastMessageAt: now, messageCount: said.length, previewText: reply.text.slice(0, 140) });
     this.keep(runId, threadId, reply, { ...this.runs.get(runId)!.run, status: "completed", outcome: "answer_only", phase: "completed", finalSummary: reply.text, updatedAt: now });
   }
 }
@@ -184,9 +222,20 @@ export function practiceRead() {
   void refreshRunTabs(true);
 }
 
+/** The work the island is shown with, on the island from now on. */
+export function practiceWork() {
+  const work = current?.withWork() ?? null;
+  if (work) void refreshRunTabs(true);
+  return work;
+}
+
 /** Practice from now until the returned function is called, which leaves nothing of it behind. */
 export function startPractice() {
-  const world = new PracticeWorld();
+  const world = new PracticeWorld(() => {
+    if (current !== world) return;
+    spectraBus.emit("threads.changed", {});
+    void refreshRunTabs(true);
+  });
   current = world;
   setPractice(world.answer);
   forgetThreadRequests();
@@ -194,6 +243,7 @@ export function startPractice() {
   void refreshRunTabs(true);
   return () => {
     current = null;
+    setPracticeHelping("", []);
     setPractice(null);
     clearRunTabs();
     invalidateSpectraCache();

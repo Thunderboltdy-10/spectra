@@ -1,5 +1,5 @@
 import type { QuizQuestion } from "../artifact-content-model";
-import { plainTextFromStored } from "../../rich-content";
+import { nameFromStored, plainTextFromStored } from "../../rich-content";
 import { OPTION_TYPES, QUIZ_TYPE_LABELS, optionLetter } from "./question-types";
 
 /**
@@ -9,7 +9,7 @@ import { OPTION_TYPES, QUIZ_TYPE_LABELS, optionLetter } from "./question-types";
  * so a quiz reads down the rail the way slides do.
  */
 export function QuestionThumbnail({ question }: { question: QuizQuestion }) {
-  const prompt = plainTextFromStored(question.prompt);
+  const prompt = nameFromStored(question.prompt, "");
   const points = question.points ?? 1;
   return (
     <div className="spectra-item-rail-preview rail-thumb" data-thumb="question">

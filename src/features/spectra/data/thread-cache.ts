@@ -106,7 +106,8 @@ export function readThread(threadId: string): Promise<SpectraThreadDetail> {
 
 /** Warms a thread about to be shown (a hovered island tab). */
 export function prefetchThread(threadId: string) {
-  if (!threadId) return;
+  // A message just sent has a tab before the server has its thread.
+  if (!threadId || threadId.startsWith("pending:")) return;
   loadKept();
   const entry = memory.get(threadId);
   if (entry && Date.now() - entry.at < FRESH_MS) return;

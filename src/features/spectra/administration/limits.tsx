@@ -25,10 +25,11 @@ import {
 } from "./shared";
 
 /*
- * Limits (docs/workspace/09-admin.md, "Limits"). Two hard limits, AI each
- * month and storage, each with a default and overrides for everyone, a
- * school or a person: now, or until a day, after which it ends by itself.
- * The superadmin sets them; a school admin sees them and can ask for more.
+ * Limits (docs/workspace/09-admin.md, "Limits"): AI each month, storage, and
+ * how many helpers work at once, each with a default and overrides for
+ * everyone, a school or a person: now, or until a day, after which it ends by
+ * itself. The superadmin sets them; a school admin sees AI and storage and can
+ * ask for more.
  */
 
 const LIMIT_IDS = Object.keys(LIMITS) as LimitId[];
@@ -65,11 +66,16 @@ function untilChoices() {
 
 type UntilChoice = ReturnType<typeof untilChoices>[number]["value"];
 
-/** "+$1" for AI, "+1 GB" for storage. */
-const BUMPS: Record<LimitId, number[]> = { ai_month: [1, 3, 5], storage: [1, 5, 10] };
-const bumpWords = (limit: LimitId, amount: number) => (limit === "ai_month" ? `+$${amount}` : `+${amount} GB`);
-const bumpValue = (limit: LimitId, amount: number) => amount * (limit === "ai_month" ? MICROS_PER_DOLLAR : GB);
-const inputWords = (limit: LimitId, value: number) => (limit === "ai_month" ? String(Math.round((value / MICROS_PER_DOLLAR) * 100) / 100) : String(Math.round((value / GB) * 10) / 10));
+/** What each kind of limit is typed in, and what is quickly added to it: "+$1", "+1 GB", "+1". */
+const UNITS = {
+  micros: { label: "Dollars a month", one: MICROS_PER_DOLLAR, before: "$", after: "", round: 100, bumps: [1, 3, 5] },
+  bytes: { label: "Gigabytes", one: GB, before: "", after: "GB", round: 10, bumps: [1, 5, 10] },
+  count: { label: "At once, up to 20", one: 1, before: "", after: "", round: 1, bumps: [1, 2, 5] },
+} as const;
+const unitOf = (limit: LimitId) => UNITS[LIMITS[limit].unit];
+const bumpWords = (limit: LimitId, amount: number) => `+${unitOf(limit).before}${amount}${unitOf(limit).after ? ` ${unitOf(limit).after}` : ""}`;
+const bumpValue = (limit: LimitId, amount: number) => amount * unitOf(limit).one;
+const inputWords = (limit: LimitId, value: number) => String(Math.round((value / unitOf(limit).one) * unitOf(limit).round) / unitOf(limit).round);
 
 export type GiveMoreTarget = {
   scope: LimitScope;
@@ -253,31 +259,27 @@ export function GiveMoreDialog({ target, onClose }: { target: GiveMoreTarget | n
           )
         ) : null}
 
-        <div className="limit-form-row">
-          <span>Limit</span>
-          <Segmented
-            label="Which limit"
-            size="compact"
-            value={limit}
-            onChange={(next) => {
-              setLimit(next);
-              setAmount("");
-            }}
-            options={LIMIT_IDS.map((id) => ({ value: id, label: LIMITS[id].name }))}
-          />
-        </div>
+        <SelectField
+          label="Limit"
+          value={limit}
+          onChange={(next) => {
+            setLimit(next as LimitId);
+            setAmount("");
+          }}
+          options={LIMIT_IDS.map((id) => ({ value: id, label: LIMITS[id].name }))}
+        />
 
         <div className="limit-amount">
           <label>
-            <span>{limit === "ai_month" ? "Dollars a month" : "Gigabytes"}</span>
+            <span>{unitOf(limit).label}</span>
             <span className="limit-amount-field">
-              {limit === "ai_month" ? <b aria-hidden>$</b> : null}
+              {unitOf(limit).before ? <b aria-hidden>{unitOf(limit).before}</b> : null}
               <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={now ? inputWords(limit, now.value) : ""} />
-              {limit === "storage" ? <b aria-hidden>GB</b> : null}
+              {unitOf(limit).after ? <b aria-hidden>{unitOf(limit).after}</b> : null}
             </span>
           </label>
           <div className="limit-bumps" role="group" aria-label="Add to what applies now">
-            {BUMPS[limit].map((bump) => (
+            {unitOf(limit).bumps.map((bump) => (
               <button key={bump} type="button" disabled={!now} onClick={() => now && setAmount(inputWords(limit, now.value + bumpValue(limit, bump)))}>
                 {bumpWords(limit, bump)}
               </button>
@@ -410,7 +412,8 @@ export function PlatformLimitsSurface({ giveMore }: { giveMore: (target: GiveMor
               <div key={row.limit} className="limit-default">
                 <span>{row.name}</span>
                 <strong>{override ? override.words : row.words}</strong>
-                <small>{override ? `For everyone ${untilWords(override.until)}; the default is ${row.words}` : "The default, per person"}</small>
+                <small>{override ? `For everyone ${untilWords(override.until)}; the default is ${row.words}` : LIMITS[row.limit].unit === "count" ? "The default. One more waits its turn" : "The default, per person"}</small>
+                <InlineLink onClick={() => giveMore({ scope: "everyone", limit: row.limit })}>Change for everyone</InlineLink>
               </div>
             );
           })}
@@ -510,7 +513,7 @@ export function SchoolLimits({ operatorSessionId, people }: { operatorSessionId?
   const args = operatorSessionId ? { operatorSessionId: operatorSessionId as Id<"operatorSchoolSessions"> } : {};
   const data = useQuery(api.limits.school, args);
   const ask = useMutation(api.limits.askForMore);
-  const [asking, setAsking] = useState<LimitId | null>(null);
+  const [asking, setAsking] = useState<"ai_month" | "storage" | null>(null);
   const [forWho, setForWho] = useState("school");
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);

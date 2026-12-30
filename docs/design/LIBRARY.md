@@ -33,12 +33,30 @@ device (`spectra.library.view`).
   phone the bar holds the place's name, search, one + for both New and Add, and the menu.
 - **The side** has its own section below.
 - **The menu** (`SurfaceMoreMenu`) holds the rest: card size, what to show, where it is from, Pick several, and the
-  order in the list. It wears the active tone while something narrows the view.
+  order in the list. An order of the reader's own puts a dot on it.
+- **A filter that is on stands in the bar** (`SurfaceFilter`): which kinds are shown or which source, its choices behind its
+  name, and a cross that takes it off in one press. It stays however narrow the bar is, as its sign and its cross
+  under 600px. Without a filter there is no button.
+  Tasks start out of sight, which is no filter. Code projects and Visuals are two kinds here, though both are kept as code.
 - **The sections** (`list-sections.ts` for the list, `library-shelf.tsx` for Cards) at the top are In progress,
   Spaces, Folders, then artifacts under headings a person would say out loud (Today, Yesterday, Earlier this week,
   then month names). Inside a place: its works, its folders, its artifacts. More arrives as the reader scrolls.
 - Recent, Favorites, Shared and search results follow the chosen view. New from one of them starts at the top of
   where the reader is; in Works it starts a work, and in Spaces a space.
+
+**Search** understands what is typed (`library-index/understand.ts`), the same way in the Library's box and in Ctrl+K:
+
+- **Kinds** ("slides", "pdf", "quiz"), **days** ("yesterday", "last week", "May", "12 May", "3 days ago"), **spaces and works by name**,
+  and all of it together: "physics slides last week". Several kinds, or several days, are any of them; a kind, days and a
+  place are all of them at once. A month or weekday is the latest that has begun. Days go by when a thing was last edited.
+- **What it understood turns into small labels in the box** once the phrase is finished: a space after it, or a pause. A press takes
+  a label out. Backspace in front of the words gives the last one back as words, and then it stays words. The rest is
+  searched as words. Ctrl+K, which also takes requests, leaves the text alone and says it over the results.
+- **A thing simply called what was typed is always found**, whatever the words were taken to mean: "quiz prep" finds that document, and "May"
+  shows "May exams" before what was edited in May. A kind that is hidden shows once it is asked for by name.
+- A work that is named stands above the artifacts in it, with Open the work.
+- It reads every language Spectra checks writing in, all at once, with no accents needed (`search-words.ts`). It runs on the device over the Library
+  index as someone types; a device without the whole index asks for names and recent things and keeps those that fit.
 
 **Cards** show things as they look, and no two kinds look alike. Small, Medium and Large set their size.
 
@@ -95,7 +113,9 @@ tray, **Pick all** in the finder and the assistant all add to it.
 - It stays through folders, search, Home and a reload. Only taking things out or clearing it empties it.
 - It offers Open side by side, Make a work, Move and Share, then **More**. Each covers everything picked. One that a
   picked item can't take is dimmed and says which item and why (`tray-model.ts`).
-- While something is dragged, the tray lights up as a place to drop. Holding it over a folder opens the folder.
+- While something is dragged, the tray lights up as a place to drop. Holding it over a folder opens the folder. An
+  artifact let go on the page open beside the Library is shown in it ([EDITORS.md](EDITORS.md#embeds)), and near that
+  page's edge opens beside it, from the list and from the cards alike.
 - A right click shows a handful of likely actions, then **More** (`more` in the App Map).
 
 ## A class

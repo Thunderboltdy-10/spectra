@@ -12,7 +12,8 @@ import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { sendPayload } from "@/lib/payload-upload-server";
 import { loadSchoolSecretForConnector } from "@/lib/server-secrets";
 import {
-  assertPublicApiHost,
+  connectorFetch,
+  readBounded,
   capabilityUrl,
   connectorContext,
   identifier,
@@ -70,20 +71,17 @@ async function providerFetchResourceBytes(
   routeParameters: Record<string, string>,
 ) {
   const url = capabilityUrl(context, capability, { routeParameters });
-  await assertPublicApiHost(url.origin);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20_000);
   try {
     const tokenValue =
       context.integration.authScheme === "bearer" ? `Bearer ${token}` : token;
-    const response = await fetch(url, {
-      method: "GET",
+    const response = await connectorFetch(url, {
       headers: {
         Accept: "application/pdf, application/zip, application/octet-stream, text/plain, image/*",
         [context.integration.authHeaderName]: tokenValue,
       },
       redirect: "error",
-      cache: "no-store",
       signal: controller.signal,
     });
     if (response.status === 401)
@@ -94,12 +92,7 @@ async function providerFetchResourceBytes(
       throw new Error("INTEGRATION_RESOURCE_UNAVAILABLE: The provider no longer exposes this resource.");
     if (!response.ok)
       throw new Error(`INTEGRATION_RESOURCE_DOWNLOAD_FAILED: Provider returned ${response.status}.`);
-    const length = Number(response.headers.get("content-length") ?? 0);
-    if (length > MAX_RESOURCE_BYTES)
-      throw new Error("INTEGRATION_RESOURCE_TOO_LARGE: Resource exceeds the 80 MB import limit.");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > MAX_RESOURCE_BYTES)
-      throw new Error("INTEGRATION_RESOURCE_TOO_LARGE: Resource exceeds the 80 MB import limit.");
+    const bytes = await readBounded(response, MAX_RESOURCE_BYTES, "INTEGRATION_RESOURCE_TOO_LARGE: Resource exceeds the 80 MB import limit.");
     const mimeType = (response.headers.get("content-type") || "application/octet-stream").slice(0, 160);
     assertResourceBytes(bytes, mimeType);
     return { bytes, mimeType };

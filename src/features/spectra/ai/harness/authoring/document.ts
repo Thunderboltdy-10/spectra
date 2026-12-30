@@ -412,7 +412,7 @@ function insertionPoint(
 }
 
 function spliceBlock(markdown: string, at: number, block: string) {
-  const head = markdown.slice(0, at).replace(/\s+$/, "");
+  const head = markdown.slice(0, at).trimEnd();
   const tail = markdown.slice(at).trim();
   return [head, block.trim(), tail].filter(Boolean).join("\n\n");
 }

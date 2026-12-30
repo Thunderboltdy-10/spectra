@@ -1,3 +1,4 @@
+import { piecesBetween } from "../../../../shared/markup";
 import { inputToIso, localDateInput, type TimetableEvent } from "./model";
 
 export type TimetableImportReport = {
@@ -95,7 +96,7 @@ function icsDates(lines: IcsLine[], fallbackTimezone?: string) {
 
 function readIcs(source: string, fileName: string, layerId: string, calendarTimezone?: string): TimetableImportReport {
   const unfolded = source.replace(/\r?\n[ \t]/g, "");
-  const blocks = unfolded.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) ?? [];
+  const blocks = piecesBetween(unfolded, "BEGIN:VEVENT", "END:VEVENT");
   const warnings: string[] = [];
   const events: TimetableEvent[] = [];
   /* A moved or cancelled occurrence of a repeating event comes as its own

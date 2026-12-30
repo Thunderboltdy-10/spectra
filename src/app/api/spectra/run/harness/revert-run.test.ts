@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const io = vi.hoisted(() => ({ query: vi.fn(), mutate: vi.fn(), apply: vi.fn(), device: vi.fn(), restore: vi.fn() }));
+const io = vi.hoisted(() => ({ query: vi.fn(), mutate: vi.fn(), apply: vi.fn(), device: vi.fn(), restore: vi.fn(), computer: vi.fn() }));
+vi.mock("@/features/spectra/code/github-server", () => ({ askComputer: io.computer }));
 vi.mock("./io", () => ({ query: io.query, mutate: io.mutate }));
 vi.mock("@/features/spectra/ai/yjs-artifact-operation", () => ({ applyAiArtifactMutation: io.apply }));
 vi.mock("@/lib/device-restore-server", () => ({ deviceUndoPlan: io.device, restoreDeviceVersion: io.restore }));
@@ -63,6 +64,48 @@ describe("the shared run reversal", () => {
     state = { run: { status: "completed", executionId: "exec-1" }, cards: [], operations: [{ type: "artifact.update", status: "executed", affected }] };
     await revertRun("actor", "run-1", "exec-1");
     expect(io.device.mock.calls[0]![0]).toEqual(expect.arrayContaining(affected.map(item => item.id)));
+  });
+
+  describe("a reply that changed a project's files", () => {
+    beforeEach(() => {
+      planned({ restored: [], blocked: [] });
+      state = { run: { status: "completed", executionId: "exec-1" }, cards: [{ _id: "card-1", actions: [{ key: "revert", targetType: "thread", targetId: "thread-1" }] }], operations: [] };
+      const others = io.query.getMockImplementation()!;
+      io.query.mockImplementation(async (name: string) => (name === "identity:me" ? { accountId: "account" } : name === "agentSessions:computerOf" ? "laptop" : others(name)));
+    });
+
+    it("puts them back and names the ones the person changed since", async () => {
+      io.computer.mockResolvedValue({ back: ["game.js", "new.css"], left: ["index.html"], known: true });
+      const said = await (await revertRun("actor", "run-1", "exec-1")).json();
+      expect(io.computer).toHaveBeenCalledWith({ accountId: "account" }, { do: "undo", threadId: "thread-1", messageId: "run-1" }, expect.any(Number), "laptop", true);
+      expect(said).toMatchObject({ changed: true, summary: "Undone: put 2 files back.", notes: ["Changed since, so left as it is: index.html."] });
+    });
+
+    it("says so when that computer has nothing from before it", async () => {
+      io.computer.mockResolvedValue({ back: [], left: [], known: false });
+      planned({ restored: [{ artifactId: "quiz", snapshot: before }], blocked: [] });
+      expect((await (await revertRun("actor", "run-1", "exec-1")).json()).notes).toEqual([expect.stringContaining("files stay as they are")]);
+    });
+
+    it("says whose undo it is, for a computer that takes one only from a device it let in", async () => {
+      io.computer.mockResolvedValue({ back: ["game.js"], left: [], known: true });
+      await revertRun("actor", "run-1", "exec-1", undefined, undefined, "word");
+      expect(io.computer.mock.calls[0]?.[0]).toEqual({ accountId: "account", goAhead: "word" });
+    });
+
+    it("undoes nothing while their computer is away", async () => {
+      io.computer.mockRejectedValue(new Error("CODE_COMPUTER_UNAVAILABLE: Spectra for desktop isn’t answering on the computer this project is on."));
+      const response = await revertRun("actor", "run-1", "exec-1");
+      expect([response.status, await response.text()]).toEqual([409, "Spectra for desktop isn’t answering on the computer this project is on."]);
+      expect(io.mutate).not.toHaveBeenCalled();
+    });
+
+    it("asks first when the undo comes from Spectra", async () => {
+      const authorize = vi.fn(async () => new Response("no", { status: 403 }));
+      await revertRun("actor", "run-1", "exec-1", authorize);
+      expect(authorize).toHaveBeenCalledWith(expect.anything(), [], true);
+      expect(io.computer).not.toHaveBeenCalled();
+    });
   });
 
   it("rejects a stale attempt before any reversal writes", async () => {

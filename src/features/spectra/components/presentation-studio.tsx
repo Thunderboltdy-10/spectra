@@ -1,11 +1,21 @@
 "use client";
 
 import { exportFileNames } from "../files/export-plan";
-import { offerPrinting } from "../files/printers";
+import { exportNow } from "../files/export-now";
 import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
 import { SheetRangeInput } from "./sheet-range-input";
 import { IslandMark } from "@/components/ui/island-marks";
-import { pasteAtCaret, useStudioContextItems } from "./studio-context-menu";
+import { pasteAtCaret, useLatest, useStudioContextItems } from "./studio-context-menu";
+import { useMutation } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
+import type { ReferenceNode } from "../references";
+import { linkedWorkId, slideEmbedId } from "../files/slide-embeds";
+import { placedSize, slideEmbedObject } from "../presentation/embed-object";
+import { useCopiedEmbeds, withOwnEmbeds } from "./use-copied-embeds";
+import { describeFailure } from "@/components/ui/truthful-state";
+import { SlideEmbedOptions } from "./slide-embed-options";
+import { embedOfRegion } from "../references/embed-region";
 import { generateJSON, type ChainedCommands } from "@tiptap/core";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { boxAlignment, boxList, boxSays, holdsWords, listBox, restyleBox } from "../presentation/text-look";
@@ -75,6 +85,7 @@ import {
   createPresentationTextBox,
   nativePresentationParagraphs,
   newSlideFor,
+  placeAtEnd,
   placeOnSlide,
   normalizePresentationContent,
   presentationObjectText,
@@ -129,7 +140,6 @@ import {
 } from "../data/api";
 import {
   buildPresentationOdp,
-  buildPresentationPptx,
   importPresentationFile,
   pictureBytes,
 } from "../presentation/io";
@@ -138,6 +148,7 @@ import { spectraBus } from "../events";
 import { itemForRegion, SLIDE_NOUNS, type WorkRegion } from "../anchors/locate";
 import { regionElement, useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
 import { targetAttrs } from "../collaboration/target-attributes";
+import { useLocalOnlyCollaboration } from "../collaboration/local-only";
 import { ArtifactWorkbar, WorkbarItemSelector } from "./artifact-workbar";
 import { useStudioContract } from "./studio-contract";
 import {
@@ -565,7 +576,10 @@ function PresentationObjectInspector({
           />
         </label>
       ) : null}
-      {object.type === "chart" || (object.type === "embed" && !(object.content as { diagram?: unknown } | null)?.diagram) ? (
+      {object.type === "embed" && slideEmbedId(object) ? (
+        <SlideEmbedOptions object={object} artifactId={artifactId} artifacts={artifacts} readOnly={readOnly} onUpdate={onUpdate} />
+      ) : null}
+      {object.type === "chart" ? (
         <div className="presentation-source-binding">
           <SelectField
             label="Source artifact"
@@ -579,8 +593,7 @@ function PresentationObjectInspector({
                   (artifact) =>
                     artifact._id !== artifactId &&
                     (artifact.status === "active" || artifact._id === object.sourceBinding?.artifactId) &&
-                    (object.type !== "chart" ||
-                      artifact.blueprintKey === "sheets"),
+                    artifact.blueprintKey === "sheets",
                 )
                 .map((artifact) => ({
                   value: artifact._id,
@@ -595,11 +608,8 @@ function PresentationObjectInspector({
                 }
                 candidate.sourceBinding = {
                   artifactId: artifactValue,
-                  kind:
-                    candidate.type === "chart" ? "sheets_range" : "artifact",
-                  ...(candidate.type === "chart"
-                    ? { range: candidate.sourceBinding?.range ?? "A1:B8" }
-                    : {}),
+                  kind: "sheets_range",
+                  range: candidate.sourceBinding?.range ?? "A1:B8",
                   live: true,
                 };
               })
@@ -1061,6 +1071,17 @@ export function PresentationStudio({
   // Opened at a slide (a search hit, a citation): show it, then land on it.
   const landOnSlide = useCallback(
     (region: WorkRegion): AnchorLanding | null => {
+      const embedId = embedOfRegion(region);
+      if (embedId) {
+        for (const holder of deck.slides) {
+          const object = holder.objects.find((candidate) => slideEmbedId(candidate) === embedId);
+          if (object) return {
+            select: () => { setActiveSlideId(holder.id); setSelectedObjectId(object.id); setLayerSelection([object.id]); },
+            find: (root) => root.querySelector(`[data-object-id="${CSS.escape(object.id)}"]`),
+          };
+        }
+        return null;
+      }
       const slide = itemForRegion(deck.slides, region, SLIDE_NOUNS);
       if (!slide) return null;
       return {
@@ -1075,6 +1096,67 @@ export function PresentationStudio({
     [deck.slides],
   );
   useOpenAnchor(artifactId, landOnSlide);
+
+  // An artifact chosen to stand on the slide on show, and one taken off again.
+  const updateReference = useMutation(api.artifactEmbeds.update);
+  const removeReferences = useMutation(api.artifactEmbeds.removeMany);
+  const copyEmbeds = useCopiedEmbeds(artifactId);
+  /** Copied objects, each embed among them with a record of its own under the object's new id. */
+  const ownEmbeds = (objects: readonly PresentationObject[], idOf: (object: PresentationObject) => string) =>
+    withOwnEmbeds(objects, (object) => {
+      const embedId = slideEmbedId(object);
+      return embedId && !linkedWorkId(embedId) ? embedId : null;
+    }, idOf, (object, embedId) => ({ ...object, content: { ...(object.content as Record<string, unknown>), embedId, containerId: artifactId, containerRegionId: idOf(object), placementOperationId: undefined } }), copyEmbeds);
+  const embedPlaces = useLatest({
+    insert: async (reference: ReferenceNode, source?: { type: string; title: string }, place?: "end" | { x: number; y: number }) => {
+      if (readOnly) throw new Error("This presentation is read-only, so nothing was embedded.");
+      const id = localId("object");
+      await updateReference({ embedId: reference.embedId as Id<"artifactEmbeds">, containerRegionId: id });
+      const size = placedSize(source?.type, reference.displayPreferences);
+      const canvas = place && place !== "end" ? studioRef.current?.querySelector(".presentation-stage .presentation-canvas")?.getBoundingClientRect() : undefined;
+      const within = (at: number, room: number) => Math.min(Math.max(0, room), Math.max(0, at));
+      // Dropped on the slide it goes there; otherwise into what room the slide has.
+      const at = canvas?.width && place && place !== "end"
+        ? { x: within(((place.x - canvas.left) / canvas.width) * 1_000 - size.width / 2, 1_000 - size.width), y: within(((place.y - canvas.top) / canvas.width) * 1_000 - size.height / 2, slideHeight - size.height) }
+        : null;
+      const object = slideEmbedObject({ ...reference, containerRegionId: id }, undefined, { ...(at ?? { x: (1_000 - size.width) / 2, y: (slideHeight - size.height) / 2 }), ...size }, activeSlide.objects.length);
+      let on: string | undefined;
+      mutate((draft) => {
+        if (place === "end") return void (on = placeAtEnd(draft, object, `Slide ${draft.slides.length + 1}`, slideHeight));
+        const slide = draft.slides[activeSlideIndex]!;
+        if (at) slide.objects.push(object);
+        else placeOnSlide(slide, object, slideHeight);
+      });
+      if (on) setActiveSlideId(on);
+      setSelectedObjectId(id);
+      setLayerSelection([id]);
+      onActiveRegionChange?.(id);
+    },
+    remove: (embedId: string) => {
+      if (readOnly) throw new Error("This presentation is read-only, so the embed was not removed.");
+      const holds = (object: PresentationObject) => slideEmbedId(object) === embedId;
+      if (!deck.slides.some((slide) => slide.objects.some(holds))) throw new Error("The embed is no longer in this presentation.");
+      mutate((draft) => {
+        for (const slide of draft.slides) slide.objects = slide.objects.filter((object) => !holds(object));
+      });
+    },
+  });
+  useEffect(() => {
+    const stopInsert = spectraBus.handle("reference.insert", async ({ hostWorkId, reference, source, place }) => {
+      if (hostWorkId !== artifactId) return;
+      if (!reference) throw new Error("Choose the artifact to embed first.");
+      await embedPlaces.current.insert(reference, source, place);
+      return { status: "completed", message: "Embedded." };
+    });
+    const stopRemove = spectraBus.handle("reference.remove", ({ hostWorkId, embedId }) => {
+      if (hostWorkId !== artifactId) return;
+      embedPlaces.current.remove(embedId);
+      return { status: "completed", message: "Embed removed." };
+    });
+    return () => { stopInsert(); stopRemove(); };
+  }, [artifactId, embedPlaces]);
+  // While it is being written the server has nothing of it yet: that is no error.
+  const localOnly = useLocalOnlyCollaboration();
   useEffect(() => {
     let active = true;
     void getArtifactAssets(artifactId)
@@ -1082,12 +1164,12 @@ export function PresentationStudio({
         if (active) setAssets(result.assets);
       })
       .catch(() => {
-        if (active) setAssetError("Presentation media could not be loaded.");
+        if (active && !localOnly) setAssetError("Presentation media could not be loaded.");
       });
     return () => {
       active = false;
     };
-  }, [artifactId]);
+  }, [artifactId, localOnly]);
   const refreshImportHistory = useCallback(() => {
     void getArtifactImports(artifactId)
       .then((result) => setImportHistory(result.imports))
@@ -1464,13 +1546,20 @@ export function PresentationStudio({
     setSelectedObjectId(undefined);
     setLayerSelection([]);
   }
-  function duplicateSlide() {
+  async function duplicateSlide() {
     const copy = cloneDeck(activeSlide);
+    const from = copy.id;
     copy.id = localId("slide");
     copy.title = `${copy.title} copy`;
     // What a group holds is named by id, so its members' new ids go with it.
     const ids = new Map(copy.objects.map((object) => [object.id, localId("object")]));
     const renamed = (id: unknown) => ids.get(String(id)) ?? id;
+    try {
+      copy.objects = await ownEmbeds(copy.objects, (object) => ids.get(object.id)!);
+    } catch (error) {
+      setAssetError(describeFailure(error, { fallback: "The slide's embedded artifact could not be copied." }).message);
+      return;
+    }
     copy.objects = copy.objects.map((object) => {
       const content = object.content as { childIds?: unknown } | null;
       return {
@@ -1481,13 +1570,18 @@ export function PresentationStudio({
       };
     });
     if (copy.accessibility?.readingOrder) copy.accessibility = { ...copy.accessibility, readingOrder: copy.accessibility.readingOrder.map((id) => renamed(id) as string) };
-    mutate((draft) => draft.slides.splice(activeSlideIndex + 1, 0, copy));
+    // After its original, wherever that stands by now.
+    mutate((draft) => {
+      const at = draft.slides.findIndex((slide) => slide.id === from);
+      draft.slides.splice(at < 0 ? draft.slides.length : at + 1, 0, copy);
+    });
     setActiveSlideId(copy.id);
     setSelectedObjectId(undefined);
     setLayerSelection([]);
   }
   function deleteSlide() {
     if (deck.slides.length === 1) return;
+    forgetEmbeds(activeSlide.objects);
     const nextIndex = Math.max(0, activeSlideIndex - 1);
     const nextId = deck.slides[nextIndex]!.id;
     mutate((draft) => {
@@ -1610,9 +1704,23 @@ export function PresentationStudio({
     setLayerSelection(freed);
     onActiveRegionChange?.(freed.at(-1) ?? activeSlide.id);
   }
+  /** Finds the artifact to show here, in the picker every page uses. */
+  function pickEmbed(from?: Element) {
+    const at = from?.getBoundingClientRect();
+    void spectraBus.command("reference.add", { hostWorkId: artifactId, ...(at ? { at: { x: at.left, y: at.bottom } } : {}) });
+  }
+  /** What leaves the slide leaves the record of what goes with this deck too; put back by undo, it returns there by itself (embed-in-box). */
+  function forgetEmbeds(objects: readonly PresentationObject[]) {
+    const embedIds = objects.flatMap((object) => {
+      const id = slideEmbedId(object);
+      return id && !linkedWorkId(id) ? [id as Id<"artifactEmbeds">] : [];
+    });
+    if (embedIds.length) void removeReferences({ embedIds }).catch(() => undefined);
+  }
   function deleteSelectedObject() {
     const gone = new Set(chosenObjects().map((object) => object.id));
     if (!gone.size) return;
+    forgetEmbeds(activeSlide.objects.filter((object) => gone.has(object.id)));
     mutate((draft) => {
       const slide = draft.slides[activeSlideIndex]!;
       const left = slide.objects.filter((object) => !gone.has(object.id));
@@ -1646,12 +1754,22 @@ export function PresentationStudio({
     if (chosenIds().length) arrange((slide) => { dragObjects(slide, slide, chosenIds(), { x: across, y: down }, slideHeight, false); });
   }
   /** Puts copies on a slide, and leaves them chosen. */
-  function putCopies(objects: readonly PresentationObject[], slideId = activeSlide.id) {
+  async function putCopies(copied: readonly PresentationObject[], slideId = activeSlide.id) {
     let made: PresentationObject[] = [];
+    const ids = new Map(copied.map((object) => [object.id, localId("object")]));
+    let objects: PresentationObject[];
+    try {
+      objects = await ownEmbeds(copied, (object) => ids.get(object.id)!);
+    } catch (error) {
+      setAssetError(describeFailure(error, { fallback: "The embedded artifact could not be copied." }).message);
+      return;
+    }
+    if (!objects.length) return;
+    const fresh = objects.map((object) => ids.get(object.id)!);
     mutate((draft) => {
       const slide = draft.slides.find((candidate) => candidate.id === slideId);
       if (!slide) return;
-      made = copiesFor(slide, objects, () => localId("object"), slideHeight);
+      made = copiesFor(slide, objects, () => fresh.shift()!, slideHeight);
       slide.objects.push(...made);
     });
     const lead = made.filter((object) => !object.parentId).map((object) => object.id);
@@ -1662,7 +1780,7 @@ export function PresentationStudio({
     focusStage();
   }
   function duplicateChosen() {
-    putCopies(chosenObjects());
+    void putCopies(chosenObjects());
   }
   function copyChosen(cut = false) {
     const objects = chosenObjects();
@@ -1727,7 +1845,7 @@ export function PresentationStudio({
         }
         brought.push(object);
       }
-      putCopies(brought, slideId);
+      await putCopies(brought, slideId);
     } catch (error) {
       setAssetError(error instanceof Error ? error.message : "What was copied could not be brought over.");
     } finally {
@@ -2346,42 +2464,19 @@ export function PresentationStudio({
   }
 
   const deckTitle = artifacts.find((artifact) => artifact._id === artifactId)?.title.trim() || deck.slides[0]?.title || "Presentation";
-  const printSlides = async () => {
-    const { printDeck } = await import("../files/deck-pages");
-    await printDeck(refreshPresentationLinkedCharts(deckRef.current, artifacts).deck, assets, exportFileNames([deckTitle], "pdf")[0]!.replace(/\.pdf$/, ""), artifacts);
-  };
-  const printSlidesRef = useRef(printSlides);
-  printSlidesRef.current = printSlides;
-  useEffect(() => offerPrinting(artifactId, () => printSlidesRef.current()), [artifactId]);
-
   async function exportPresentation(format: "pptx" | "odp" | "pdf" | "png") {
+    if (format !== "odp") return exportNow({ artifactId, title: deckTitle, kind: "presentation" }, format === "pptx" ? "powerpoint" : format);
     setIoError(undefined);
     setIoMessage(undefined);
     setIoBusy(`Building ${format.toUpperCase()} export`);
     try {
-      if (format === "pdf") return await printSlides();
       const linked = refreshPresentationLinkedCharts(deck, artifacts);
       const linkedWarning = linked.unavailable.length
         ? " One or more linked Sheets sources were unavailable; their last saved chart values were exported."
         : "";
-      const exportDeck = linked.deck;
-      const [name] = exportFileNames([deckTitle], format === "png" ? "slides.zip" : format);
-      const blob =
-        format === "pptx"
-          ? deck.nativeBinding
-            // The deck is a PowerPoint file already: a copy of it, with all that only the file holds.
-            ? (await (await import("../files/export-works")).exportWorks([{ artifactId, title: deckTitle, kind: "presentation" }], { format: "office", packing: "one", name: deckTitle })).blob
-            : await buildPresentationPptx(exportDeck, assets)
-          : format === "odp"
-            ? buildPresentationOdp(exportDeck)
-            : await (await import("../files/deck-pages")).deckPngArchive(exportDeck, assets, artifacts);
-      downloadBlob(blob, name!);
+      downloadBlob(buildPresentationOdp(linked.deck), exportFileNames([deckTitle], format)[0]!);
       setIoMessage(
-        `${format === "pptx"
-          ? deck.nativeBinding ? "Exported a copy of the PowerPoint file." : "Exported to PowerPoint. Text, shapes, charts, tables and notes stay editable there, and diagrams come across as pictures."
-          : format === "odp"
-            ? "OpenDocument export contains editable slide text frames; media, live embeds, and advanced motion require the Spectra source for full fidelity."
-            : "Each slide is a picture in the zip."}${linkedWarning}`,
+        `OpenDocument export contains editable slide text frames; media, live embeds, and advanced motion require the Spectra source for full fidelity.${linkedWarning}`,
       );
     } catch (error) {
       setIoError(
@@ -2770,8 +2865,7 @@ export function PresentationStudio({
         animationDurationMs: selectedObject?.animation?.durationMs ?? 450,
         animationDelayMs: selectedObject?.animation?.delayMs ?? 0,
         textPreset: selectedTextPreset,
-        bindable:
-          selectedObject?.type === "chart" || selectedObject?.type === "embed",
+        bindable: selectedObject?.type === "chart",
         table: chosenTable
           ? {
               rows: chosenTable.length,
@@ -2817,7 +2911,7 @@ export function PresentationStudio({
       busy: Boolean(ioBusy),
       open: () => importInputRef.current?.click(),
     },
-    print: () => void printSlides(),
+    print: () => void exportNow({ artifactId, title: deckTitle, kind: "presentation" }, "print"),
     zoom: {
       zoom: stageZoom,
       setZoom: setStageZoom,
@@ -2870,7 +2964,7 @@ export function PresentationStudio({
       video: () => chooseMedia("video"),
       chart: () => addObject("chart"),
       table: () => addObject("table"),
-      embed: () => addObject("embed"),
+      embed: () => pickEmbed(),
       component: insertComponent,
     },
     design: {
@@ -3966,14 +4060,14 @@ export function PresentationStudio({
                             type="button"
                             className={INSPECTOR_BUTTON}
                             disabled={readOnly}
-                            onClick={() => addObject("embed")}
+                            onClick={(event) => pickEmbed(event.currentTarget)}
                           >
-                            <Link2 className="h-3.5 w-3.5" /> Link artifact
+                            <Link2 className="h-3.5 w-3.5" /> Artifact
                           </button>
                         </div>
                         <p className="presentation-empty-copy">
-                          A linked chart or embed asks for its source in Slide
-                          and objects, under the selected object.
+                          A linked chart asks for its source in Slide and
+                          objects, under the selected object.
                         </p>
                       </section>
                       <section

@@ -2,18 +2,13 @@
 
 import { Icon } from "@/components/icons/icon";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
 import { VISUAL } from "../../../../shared/saved-visual";
-import { ChevronDown } from "@/components/icons/glyph-icons";
 import { sourceTint, type ConnectedSource } from "./connected-section";
-import { controlActiveClass, controlClass } from "./surface-chrome";
+import { SurfaceFilter } from "./surface-chrome";
 import type { TreeNode } from "./tree-client";
 
 /*
@@ -61,30 +56,19 @@ export function FromCell({ node, sources }: { node: TreeNode; sources: ReadonlyM
 
 type FromChoice = { value: FromFilter; onChange: (next: FromFilter) => void; sources: readonly ConnectedSource[] };
 
-/** The From chip in the bar, there while the Library is narrowed to one source. */
+/** Where things are from, in the bar while the Library is narrowed to one source. */
 export function SurfaceFromFilter({ value, onChange, sources }: FromChoice) {
+  if (value === FROM_ANYWHERE) return null;
   const picked = sources.find((source) => source.key === value);
-  const label = value === FROM_SPECTRA ? "Spectra" : picked?.name ?? "anywhere";
-  const narrowed = value !== FROM_ANYWHERE;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={`From: ${label}`} className={cn(controlClass, "gap-1.5", narrowed && controlActiveClass)}>
-          {picked ? (
-            <span aria-hidden className="connected-tile connected-tile--small" style={{ "--tile-tint": sourceTint(picked) } as React.CSSProperties}>
-              <Icon name={picked.glyph} size={11} />
-            </span>
-          ) : null}
-          <span className="surface-bar-label">
-            <span className="text-[var(--text-tertiary)]">From:</span> {label}
-          </span>
-          <ChevronDown aria-hidden className="!size-3.5 text-[var(--text-tertiary)]" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <FromChoices value={value} onChange={onChange} sources={sources} />
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <SurfaceFilter
+      label={`From ${value === FROM_SPECTRA ? "Spectra" : (picked?.name ?? "somewhere disconnected")}`}
+      glyph={<Icon name={picked?.glyph ?? "upload"} size={14} />}
+      choices={<FromChoices value={value} onChange={onChange} sources={sources} />}
+      clearLabel="Take this filter off"
+      onClear={() => onChange(FROM_ANYWHERE)}
+      width="w-60"
+    />
   );
 }
 

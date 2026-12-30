@@ -9,6 +9,9 @@ import { toast } from "@/components/ui/toast";
 import { DayField, TimeField } from "@/components/ui/when-fields";
 import { addDays, todayKey, type DayKey } from "@/components/ui/when";
 import { beginCreation } from "../../life/use-life";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { dayThere, type CalendarLayer } from "../data/use-calendar-layers";
+import { calendarPost } from "../data/calendar-post";
 
 /*
  * Adding something to the Calendar (CALENDAR.md, "Tasks"). Whatever it is,
@@ -27,6 +30,29 @@ export type CalendarDraft = {
   startAt: number;
   endAt?: number;
   allDay?: boolean;
+  /** One of their own Google or Outlook calendars. None: Spectra. */
+  layerId?: string;
+};
+
+/** Writes a draft where it was asked for: Spectra, or a calendar of theirs outside it. */
+export async function createIn(layerId: string | undefined, draft: Omit<CalendarDraft, "layerId">, timezone: string) {
+  if (!layerId) return calendarPost({ action: "createPersonalItem", ...draft, timezone });
+  const whole = dayThere(draft.startAt);
+  return calendarPost({
+    action: "addOutside", layerId, title: draft.title, timezone, requestId: crypto.randomUUID(),
+    ...(draft.allDay ? { allDay: true, startAt: whole, endAt: whole + 86_400_000 } : { startAt: draft.startAt, endAt: draft.endAt ?? draft.startAt }),
+  });
+}
+
+const SPECTRA = "spectra";
+/** Where the last one went is where the next one goes, on this device. */
+const PLACE_KEY = "spectra-calendar-new-in";
+const lastPlace = () => {
+  try {
+    return window.localStorage.getItem(PLACE_KEY) ?? SPECTRA;
+  } catch {
+    return SPECTRA;
+  }
 };
 
 /** A day and time on this device's clock. */
@@ -58,10 +84,13 @@ export type ComposerPlace = { day: DayKey; time?: string };
 export function CalendarComposer({
   open,
   at,
+  places,
   onClose,
   onCreate,
   onDraft,
 }: {
+  /** Their calendars: the ones they can write to are offered beside Spectra. */
+  places?: readonly CalendarLayer[];
   open: boolean;
   at?: ComposerPlace | null;
   onClose: () => void;
@@ -77,6 +106,9 @@ export function CalendarComposer({
   const [end, setEnd] = useState("10:00");
   const [dueAt, setDueAt] = useState("17:00");
   const [busy, setBusy] = useState(false);
+  const writable = (places ?? []).filter((layer) => layer.kind === "calendar" && layer.writable && layer.shown && layer.connection);
+  const [picked, setPicked] = useState<string | null>(null);
+  const place = writable.some((layer) => layer.id === (picked ?? lastPlace())) ? (picked ?? lastPlace()) : SPECTRA;
 
   useEffect(() => {
     if (!open) return;
@@ -127,7 +159,7 @@ export function CalendarComposer({
   }, [draftKey]);
 
   const submit = () => {
-    const draft = draftOf();
+    const draft = { ...draftOf(), ...(place === SPECTRA ? {} : { layerId: place }) };
     setBusy(true);
     const creation = beginCreation({ into: "item" });
     void onCreate(draft)
@@ -197,6 +229,34 @@ export function CalendarComposer({
                 ? "A deadline: it is due at that time."
                 : "It sits at the top of the day, above the hours."}
           </p>
+          {writable.length ? (
+            <label className="calendar-composer-place">
+              In
+              <Select
+                value={place}
+                onValueChange={(next) => {
+                  setPicked(next);
+                  try {
+                    window.localStorage.setItem(PLACE_KEY, next);
+                  } catch {
+                    // Kept for this time only.
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="Which calendar it goes in">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={SPECTRA}>Spectra</SelectItem>
+                  {writable.map((layer) => (
+                    <SelectItem key={layer.id} value={layer.id}>
+                      {layer.connection?.nickname} · {layer.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          ) : null}
           <DialogFooter className="mt-5">
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>
               Cancel

@@ -1,16 +1,16 @@
 "use client";
 
-import { buttonVariants } from "@/components/ui/button";
 import { useState, type CSSProperties } from "react";
 import { Icon as Glyph } from "@/components/icons";
-import { ChevronRight, Loader2, ShieldCheck } from "@/components/icons/glyph-icons";
+import { ChevronRight, ShieldCheck } from "@/components/icons/glyph-icons";
 import Link from "next/link";
 import { presentById, type PresentedWorkType, workTypeMeta } from "../artifacts/presentation";
 import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import type { HarnessAnswerValue } from "../ai/harness-exchange";
 import { mergeTouch } from "../ai/harness-exchange";
 import { InlineEmphasis } from "./inline-emphasis";
-import { answersLine, partsOf, SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
+import { answersLine, asksPermission, partsOf, SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
+import { approvalAnswer, approvalPart } from "../questions/approval";
 import { QuestionForm } from "../questions/question-form";
 import type { HarnessArtifactTouchView, HarnessInputView } from "../ai/stream-events";
 
@@ -34,7 +34,8 @@ export function AnsweredInputs({ answers, onChange }: { answers: readonly Answer
   return (
     <ul className="spectra-answered" data-conversation-action="input-answered">
       {answers.map((answer) => {
-        const parts = onChange && answer.parts?.length ? answer.parts : null;
+        // A yes or no to a command was acted on at once: another answer now would change nothing.
+        const parts = onChange && answer.parts?.length && !answer.parts.some(asksPermission) ? answer.parts : null;
         const changing = Boolean(parts) && open === answer.key;
         return (
           <li key={answer.key} aria-label="Answered">
@@ -115,31 +116,17 @@ export function HarnessInputPanel({
         </p>
       </div>
       {approval ? (
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <>
-            <AnswerButton
-              primary
-              busy={busy === "allow"}
-              disabled={Boolean(busy)}
-              title="Spectra will not ask again for this kind of change in this thread"
-              onClick={() => void send("allow", { kind: "approval", allowed: true })}
-            >
-              Allow
-            </AnswerButton>
-            {input.alwaysAllowLabel ? (
-              <AnswerButton
-                busy={busy === "always"}
-                disabled={Boolean(busy)}
-                onClick={() => void send("always", { kind: "approval", allowed: true, alwaysAllow: true })}
-              >
-                {input.alwaysAllowLabel}
-              </AnswerButton>
-            ) : null}
-            <AnswerButton busy={busy === "deny"} disabled={Boolean(busy)} onClick={() => void send("deny", { kind: "approval", allowed: false })}>
-              Don&apos;t allow
-            </AnswerButton>
-          </>
-      </div>
+        <QuestionForm
+          className="mt-2.5"
+          questionKey={input.toolCallId}
+          parts={[approvalPart(input.question, input.alwaysAllowLabel, input.options)]}
+          allowText={false}
+          busy={Boolean(busy)}
+          onSubmit={({ answers }) => {
+            const said = approvalAnswer(answers[0]);
+            void send(said.kind, { kind: "approval", allowed: said.kind === "allow", ...(said.kind === "allow" && said.always ? { alwaysAllow: true } : {}) });
+          }}
+        />
       ) : (
         <>
           <QuestionForm
@@ -150,41 +137,14 @@ export function HarnessInputPanel({
             busy={Boolean(busy)}
             onSubmit={({ answers }) => void send("answer", { kind: "question", parts: answers })}
           />
-          <button type="button" disabled={Boolean(busy)} className="spectra-answer-skip" onClick={() => void send("skip", { kind: "question", text: SKIP_QUESTION })}>
-            Skip, use your judgement
-          </button>
+          {asksPermission(input) ? null : (
+            <button type="button" disabled={Boolean(busy)} className="spectra-answer-skip" onClick={() => void send("skip", { kind: "question", text: SKIP_QUESTION })}>
+              Skip, use your judgement
+            </button>
+          )}
         </>
       )}
     </section>
-  );
-}
-
-function AnswerButton({
-  children,
-  primary = false,
-  busy = false,
-  disabled,
-  title,
-  onClick,
-}: {
-  children: React.ReactNode;
-  primary?: boolean;
-  busy?: boolean;
-  disabled?: boolean;
-  title?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      disabled={disabled}
-      onClick={onClick}
-      className={buttonVariants({ variant: primary ? "primary" : "ghost" })}
-    >
-      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-      {children}
-    </button>
   );
 }
 

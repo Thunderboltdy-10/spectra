@@ -9,6 +9,7 @@ import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { convexAction, convexMutation, convexQuery, storeArtifactContent } from "@/lib/convex-server";
 import { importResource, mediaTypeFromName } from "@/lib/import-resource-server";
 import { signTrustedIntakeAttestation } from "@/lib/server-secrets";
+import { isSvg } from "../compute/files/image-kind";
 import { classifyLibraryImport } from "../organization/import-kinds";
 import { sha256 } from "./tokens";
 
@@ -17,6 +18,9 @@ import { sha256 } from "./tokens";
  * the file is read from it once, and only from where the assistant keeps such
  * files, then comes into the Library as a file added there would.
  */
+
+/** Before the address of a file in the chat, where a picture's place is asked for (harness/pictures.ts). */
+export const CHAT_FILE = "chat:";
 
 export type ChatFile = { download_url: string; file_id: string; mime_type?: string; file_name?: string };
 type Read = { name: string; mediaType: string; bytes: Buffer };
@@ -167,12 +171,21 @@ export async function addChatFile({ file, title, grantId, assistantName, signal,
 const MOST_PIXELS = 3_000;
 const MOST_HEIGHT_EMU = 6_400_000;
 
+async function drawnPicture(svg: Buffer) {
+  const { drawSvg } = await import("../widgets/draw-svg-server");
+  return drawSvg(svg, { side: 1_600 }).catch((error: unknown) => {
+    throw new Error(`ASSISTANT_FILE_NOT_PICTURE: ${error instanceof Error ? error.message : "The drawing can't be read."}`);
+  });
+}
+
 /** A picture as every reader of a document can show it: PNG or JPEG, upright, no larger than a page needs. */
-export async function readyPicture(bytes: Buffer) {
+export async function readyPicture(sent: Buffer) {
+  // A drawing (SVG) becomes a picture in a process of its own: drawing one follows whatever is written in it.
+  const bytes = isSvg(sent) ? await drawnPicture(sent) : sent;
   const { default: sharp } = await import("sharp");
   const picture = sharp(bytes);
   const seen = await picture.metadata().catch(() => null);
-  if (!seen?.width || !seen.height) throw new Error("ASSISTANT_FILE_NOT_PICTURE: That isn't a picture Spectra can put in a document. Use a PNG, JPEG, WebP or GIF.");
+  if (!seen?.width || !seen.height || !["png", "jpeg", "webp", "gif", "heif", "avif", "tiff"].includes(seen.format ?? "")) throw new Error("ASSISTANT_FILE_NOT_PICTURE: That isn't a picture Spectra can put in a document. Use a PNG, JPEG, WebP, GIF or SVG.");
   const mediaType = seen.format === "jpeg" ? ("image/jpeg" as const) : ("image/png" as const);
   const asIs = (seen.format === "jpeg" || seen.format === "png") && (seen.orientation ?? 1) === 1 && Math.max(seen.width, seen.height) <= MOST_PIXELS;
   if (asIs) return { bytes, mediaType, width: seen.width, height: seen.height };

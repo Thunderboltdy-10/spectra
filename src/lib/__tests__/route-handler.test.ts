@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 import {
+  errorWords,
   PUBLIC_SERVER_FAILURE,
   withRouteErrorHandling,
 } from "@/lib/route-handler";
@@ -22,6 +23,22 @@ describe("withRouteErrorHandling", () => {
     };
     expect(response.status).toBe(status);
     expect(payload.error?.message).toBe(message.split(": ")[1]);
+  });
+
+  it("never reads out what a fault of the program quotes", async () => {
+    const response = await withRouteErrorHandling(async () => {
+      new Headers().set("authorization", "Bearer made-up-key-\u2013-91");
+      return new Response();
+    });
+    const second = await withRouteErrorHandling(async () => {
+      throw Object.assign(new Error("connect: host made-up-key-91 not found"), { code: "ENOTFOUND" });
+    });
+    for (const answer of [response, second]) {
+      expect(answer.status).toBe(500);
+      expect(await answer.text()).not.toContain("made-up-key");
+    }
+    expect(errorWords(new TypeError('"Bearer made-up-key-91" is an invalid header value.'), "It didn't work.")).toBe("It didn't work.");
+    expect(errorWords(new Error("An agent is required."), "It didn't work.")).toBe("An agent is required.");
   });
 
   it("keeps a bare code without a sentence on the generic server failure", async () => {

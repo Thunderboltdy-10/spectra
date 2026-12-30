@@ -7,6 +7,8 @@ import { Check, ChevronDown } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import { clearOfIsland, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { useFloatingLayer } from "./layer-context";
+import { useHandOpen } from "./hand-open";
+import { createPortal } from "react-dom";
 
 /**
  * Spectra's one Select. Replaces every native `<select>`: an OS dropdown cannot
@@ -17,7 +19,25 @@ import { useFloatingLayer } from "./layer-context";
  * rare case that needs groups, separators or custom item rendering.
  */
 
-const Select = SelectPrimitive.Root;
+/** Opened by Spectra's cursor: the primitive's own list would hold the page, so the same list is drawn without it. */
+type HandList = { value: string; trigger: HTMLElement | null };
+const HandListContext = React.createContext<HandList | null>(null);
+const HandTriggerContext = React.createContext<((element: HTMLElement | null) => void) | null>(null);
+const InHandList = React.createContext<string | null>(null);
+
+function Select({ children, open, defaultOpen, onOpenChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  const { byHand, ...state } = useHandOpen({ open, defaultOpen, onOpenChange });
+  const [trigger, setTrigger] = React.useState<HTMLElement | null>(null);
+  const value = String(props.value ?? props.defaultValue ?? "");
+  const list = React.useMemo(() => (byHand && state.open ? { value, trigger } : null), [byHand, state.open, trigger, value]);
+  return (
+    <SelectPrimitive.Root {...props} open={byHand ? false : state.open} onOpenChange={state.onOpenChange}>
+      <HandTriggerContext.Provider value={setTrigger}>
+        <HandListContext.Provider value={list}>{children}</HandListContext.Provider>
+      </HandTriggerContext.Provider>
+    </SelectPrimitive.Root>
+  );
+}
 const SelectGroup = SelectPrimitive.Group;
 const SelectValue = SelectPrimitive.Value;
 
@@ -35,9 +55,20 @@ const SelectTrigger = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & {
     size?: SelectSize;
   }
->(({ className, children, size = "md", ...props }, ref) => (
+>(({ className, children, size = "md", ...props }, ref) => {
+  const note = React.useContext(HandTriggerContext);
+  const byHand = React.useContext(HandListContext) !== null;
+  const setRefs = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      note?.(node);
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
+    },
+    [note, ref],
+  );
+  return (
   <SelectPrimitive.Trigger
-    ref={ref}
+    ref={setRefs}
     className={cn(
       // No box: the same words-and-glyph treatment as the buttons around it.
       "flex min-w-0 items-center justify-between gap-2 rounded-control bg-transparent font-medium text-[var(--text-primary)] outline-none transition-colors",
@@ -55,6 +86,7 @@ const SelectTrigger = React.forwardRef<
       className,
     )}
     {...props}
+    {...(byHand ? { "data-state": "open" } : {})}
   >
     {children}
     <SelectPrimitive.Icon asChild>
@@ -64,8 +96,40 @@ const SelectTrigger = React.forwardRef<
       />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
-));
+  );
+});
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName;
+
+const LIST =
+  "relative max-h-72 overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-[var(--shadow-lg)] spectra-float";
+
+/** The list as Spectra's cursor opens it: under its control, or over it when there is no room below. */
+function DrawnList({ list, layer, className, children }: { list: HandList; layer: SpectraLayer; className?: string; children: React.ReactNode }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [at, setAt] = React.useState<React.CSSProperties>({ left: 0, top: 0, visibility: "hidden" });
+  React.useLayoutEffect(() => {
+    const from = list.trigger?.getBoundingClientRect();
+    const own = ref.current;
+    if (!from || !own) return;
+    const edge = clearOfIsland(layer, 8);
+    const foot = window.innerHeight - (typeof edge === "number" ? edge : (edge.bottom ?? 8));
+    const height = own.offsetHeight;
+    const below = from.bottom + 4 + height <= foot;
+    setAt({
+      minWidth: from.width,
+      left: Math.max(8, Math.min(from.left, window.innerWidth - Math.max(from.width, own.offsetWidth) - 8)),
+      top: below ? from.bottom + 4 : Math.max(8, from.top - 4 - height),
+    });
+  }, [layer, list.trigger]);
+  return createPortal(
+    <div ref={ref} role="listbox" inert data-hand-open="" data-state="open" className={cn(LIST, LAYER_CLASS[layer], className, "fixed")} style={at}>
+      <div className="max-h-72 overflow-y-auto p-1.5">
+        <InHandList.Provider value={list.value}>{children}</InHandList.Provider>
+      </div>
+    </div>,
+    layerContainer()!,
+  );
+}
 
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
@@ -86,7 +150,10 @@ const SelectContent = React.forwardRef<
     ref,
   ) => {
     const layer = useFloatingLayer(explicitLayer);
+    const list = React.useContext(HandListContext);
     return (
+      <>
+      {list ? <DrawnList list={list} layer={layer} className={className}>{children}</DrawnList> : null}
       <SelectPrimitive.Portal container={layerContainer()}>
         <SelectPrimitive.Content
           ref={ref}
@@ -112,6 +179,7 @@ const SelectContent = React.forwardRef<
           </SelectPrimitive.Viewport>
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>
+      </>
     );
   },
 );
@@ -120,15 +188,23 @@ SelectContent.displayName = SelectPrimitive.Content.displayName;
 const SelectItem = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Item
-    ref={ref}
-    className={cn(
-      "relative flex w-full cursor-pointer select-none items-center rounded-chip py-2 pl-8 pr-3 text-ui outline-none data-[disabled]:pointer-events-none data-[highlighted]:bg-[var(--bg-hover)] data-[highlighted]:text-[var(--text-primary)] data-[disabled]:opacity-40",
-      className,
-    )}
-    {...props}
-  >
+>(({ className, children, ...props }, ref) => {
+  const chosen = React.useContext(InHandList);
+  const look = cn(
+    "relative flex w-full cursor-pointer select-none items-center rounded-chip py-2 pl-8 pr-3 text-ui outline-none data-[disabled]:pointer-events-none data-[highlighted]:bg-[var(--bg-hover)] data-[highlighted]:text-[var(--text-primary)] data-[disabled]:opacity-40",
+    className,
+  );
+  if (chosen !== null)
+    return (
+      <div role="option" aria-selected={chosen === props.value} data-disabled={props.disabled ? "" : undefined} className={look}>
+        <span className="absolute left-2.5 flex size-3.5 items-center justify-center">
+          {chosen === props.value ? <Check className="size-3.5 text-[var(--text-primary)]" /> : null}
+        </span>
+        <span>{children}</span>
+      </div>
+    );
+  return (
+  <SelectPrimitive.Item ref={ref} className={look} {...props}>
     {/* Selection is text-primary, matching the product's one active-state
         treatment. A green check would read as a health signal. */}
     <span className="absolute left-2.5 flex size-3.5 items-center justify-center">
@@ -138,7 +214,8 @@ const SelectItem = React.forwardRef<
     </span>
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
   </SelectPrimitive.Item>
-));
+  );
+});
 SelectItem.displayName = SelectPrimitive.Item.displayName;
 
 const SelectLabel = React.forwardRef<

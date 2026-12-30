@@ -20,6 +20,11 @@ export function setKeptQueryClient(next: ConvexReactClient | null) {
   client = next;
 }
 
+/** Asked once, from outside a component. Null while nobody is signed in or nothing answers. */
+export async function askOnce<Query extends FunctionReference<"query">>(query: Query, args: FunctionArgs<Query>): Promise<FunctionReturnType<Query> | null> {
+  return client ? await client.query(query, args).catch(() => null) : null;
+}
+
 function hold(key: string, query: FunctionReference<"query">, args: Record<string, unknown>) {
   let entry = kept.get(key);
   if (!entry) {

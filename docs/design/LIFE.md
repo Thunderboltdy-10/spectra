@@ -230,8 +230,28 @@ surface with a background covers it.
 (`html[data-life="on"]`), `LifeField` holds a ghost of each one in the field, at most 16 at a time, and the CSS pulse
 stops. When the content replaces it, the ghost is released and the dots hand over to the real lines.
 
-**Spectra's cursor.** When Spectra works, on a page or in an artifact, its cursor is a small arrow in Spectra's ink, and
-a caret where it writes ([07](../workspace/07-ai.md#spectras-cursor)). Its presses are causes (`markCause`), so what they make forms from there.
+**Spectra's cursor.** When Spectra works, on a page or in an artifact, its cursor is a full, round-cornered arrow, and
+a caret where it writes ([07](../workspace/07-ai.md#spectras-cursor)). Both carry a small tab with whose AI it is, "Pablo's AI".
+
+**The colour someone goes by** (`collaboration/signature.ts`). Every account has one of eight, for the person and their AI: the
+cursor, the caret, the tab with the name, the words as they are written, what an edit touches, what they have selected and their
+place in the artifact's header are all in it. It is given by the account and can be changed in Settings > Appearance > Your colour.
+Two people in one artifact never wear the same while there are colours left: whoever chose theirs keeps it, the other wears the next
+free one until one of them leaves, and everyone sees it the same way. On a page `--ai-ink` is this person's own; where someone else's
+AI writes, `--hand-ink` is theirs. The spectrum stays Spectra's own: the prism, the island's light and the life of the page.
+
+**In a shared place** (`features/spectra/places`). People in the same shared folder, work or space (never a class space, never
+somebody's own Library) see each other and each other's AI there with the same cursor, name and colour, and can Watch them, as in an artifact.
+
+- A cursor is always on a *thing* (a card, a row, a part of a work's page), by its id and where on it. So it is on that same thing
+  for everyone, however each of them sorts, sizes or scrolls the page. Give a part without an id of its own `data-place-part`.
+- What someone keeps private carries `data-shared-with="nobody"`. Over it, their cursor stays where the others last saw it, and
+  nothing about it is sent. No names are ever sent, only ids: whoever may not open a thing has nothing to draw the cursor on.
+- Watching goes along: into an artifact or folder they open, and back when they are back on the page. Doing anything ends it.
+- Rooms live beside the gateway (`scripts/place-rooms.mjs`) and keep nothing. `convex/placeRooms.ts` decides who may be in one. When
+  that changes, everybody in it hears nothing until they are let in again.
+
+The cursor's presses are causes (`markCause`), so what they make forms from there.
 
 **The favicon** is `prismSvg` of the resting prism with its status dot. It reads the `prism.status` query that the
 island publishes. Until the island publishes one, the favicon shows working while a run is live, and yellow while

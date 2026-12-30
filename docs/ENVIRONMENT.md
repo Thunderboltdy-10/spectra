@@ -34,7 +34,8 @@ generated internally by launchers, are listed separately at the end.
 | `CLERK_JWT_ISSUER_DOMAIN` | Clerk JWT issuer URL for that application; configure in Convex as well. |
 | `CLERK_WEBHOOK_SECRET` | Signing secret for the Clerk webhook endpoint `/api/webhooks/clerk`. Needed when account-sync webhooks are delivered. |
 | `CLERK_PUBLISHABLE_KEY` | Legacy server-side alias. Leave unset when the public key is configured. |
-| `SPECTRA_MASTER_ENCRYPTION_KEY` | Exactly 32 random bytes encoded as base64. Preserve an existing value: changing it affects decryption of stored secrets. |
+| `SPECTRA_MASTER_ENCRYPTION_KEY` | Exactly 32 random bytes encoded as base64. Locks people's connector tokens and the schools' keys: never just swap it, follow `RUNBOOK.md`, "Replacing keys". |
+| `SPECTRA_MASTER_ENCRYPTION_KEY_BEFORE` | The master key before this one, only while it is being replaced. Values open with either and are locked with the current one. |
 | `SPECTRA_SECRET_BRIDGE_KEY` | Independent random string of at least 32 characters; same value in Next.js and Convex. |
 | `SPECTRA_CONNECTOR_BRIDGE_KEY` | Another independent random string of at least 32 characters; same value in Next.js and Convex for ManageBac. |
 | `SPECTRA_COLLAB_BRIDGE_KEY` | Another independent random string of at least 32 characters; same value in Next.js, gateway, and Convex. Also signs scheduled callbacks. |
@@ -42,6 +43,7 @@ generated internally by launchers, are listed separately at the end.
 | `SPECTRA_AGENT_EVAL_BRIDGE_KEY` | Optional independent secret of at least 32 characters, matching Next.js and Convex. **Leave unset/commented**, rather than assigning an empty value, to fall back to `SPECTRA_SECRET_BRIDGE_KEY`. The current code uses `??`, so an empty string blocks the fallback. |
 | `SPECTRA_AGENT_MANIFEST_SIGNING_KEY` | Optional independent secret of at least 32 characters; unset uses `SPECTRA_SECRET_BRIDGE_KEY`. |
 | `SPECTRA_MANAGEBAC_WORKER_HTTP_KEY` | Optional independent secret of at least 32 characters; unset derives a key from `SPECTRA_CONNECTOR_BRIDGE_KEY`. |
+| `SPECTRA_GITHUB_CLIENT_ID` | Public client id of the GitHub App for code projects ([12-code.md](workspace/12-code.md#github)), in Next.js. Without it GitHub isn't offered. There is no client secret. |
 | `SUPER_ADMIN_EMAILS` | Comma-separated platform operator emails; same list in Next.js and Convex. Only the first nonempty address receives contact-form notifications. |
 | `ADMIN_EMAILS` | Optional comma-separated legacy admin list. The helper is still present; leave blank if unused. |
 
@@ -54,7 +56,9 @@ preserved during consolidation.
 
 | Key | Value |
 | --- | --- |
-| `OPENROUTER_API_KEY` | OpenRouter API key for the app and Convex AI actions. |
+| `ANTHROPIC_API_KEY` | Optional, the app's server only (never Convex, never `NEXT_PUBLIC_`). Spectra AI's own answers come from Anthropic's Messages API with it; blank, OpenRouter answers everything. Use a key of a workspace made for Spectra, with a monthly spending limit and auto-reload off. See [HARNESS.md](ai/HARNESS.md), "Which model answers". |
+| `SPECTRA_ANSWERS_TEST` | Local tests only: `openrouter` sends the same requests to OpenRouter's Messages endpoint with `OPENROUTER_API_KEY`. Ignored in a production build, and `check:deploy-env` refuses it. |
+| `OPENROUTER_API_KEY` | OpenRouter API key for the app and Convex AI actions: small jobs, search, embeddings, and Spectra AI's answers when the first model can't give them. |
 | `SPECTRA_MODEL_ID` | Required OpenRouter model ID in `vendor/model` form. Keep your chosen available model. |
 | `SPECTRA_REASONING_PROFILE` | Required: `none`, `minimal`, `low`, `medium`, `high`, or `xhigh`, supported by the selected model. |
 | `SPECTRA_MODEL_PROVIDER` | Required OpenRouter provider name that actually serves the primary model. |
@@ -65,7 +69,6 @@ preserved during consolidation.
 | `SPECTRA_MCP_ENABLED`, `SPECTRA_MCP_ADDRESS`, `SPECTRA_MCP_PEOPLE` | `1` turns on Spectra in ChatGPT and Claude. The address is the public `/mcp` URL Connections and Setup show; production needs it and answers on no other. People are the emails, comma-separated, that may connect in production besides `SUPER_ADMIN_EMAILS`; `*` is everyone. |
 | `SPECTRA_DAILY_MODEL_ID` | Optional daily-brief model ID; blank uses the primary model. |
 | `SPECTRA_SEARCH_MODEL_ID` | Optional web-search model ID; blank uses the primary model. |
-| `SPECTRA_MODEL_CONTEXT_TOKENS` | Optional numeric context-window override, greater than `8000`; blank queries model metadata and falls back to `128000` tokens. |
 | `SPECTRA_EMBEDDING_MODEL` | Optional Convex embedding model supporting 256-dimensional output; the previous template used `openai/text-embedding-3-small`. Blank disables vectors and keeps full-text retrieval. |
 | `SPECTRA_EMBEDDING_PROVIDER` | Optional pinned OpenRouter embedding provider; the previous template paired the model above with `OpenAI`. Blank permits normal routing. |
 | `OPENROUTER_APP_NAME` | Legacy metadata setting accepted by the env schema and evaluation loader. No current request path uses it to choose the request title. Safe to omit; existing value preserved. |
@@ -82,7 +85,10 @@ of provider availability. If you change embedding configuration, reindex with
 | --- | --- |
 | `NEXT_PUBLIC_SPECTRA_COLLAB_URL` | Browser-reachable gateway WebSocket URL: current root setup `ws://localhost:1234`; local-instance harness uses `ws://localhost:<web-port>/_spectra/realtime`; production uses `wss://...`. |
 | `SPECTRA_COLLAB_HOST` | Gateway bind address: `127.0.0.1` for local-only access, `0.0.0.0` for external access. Existing local value preserved. |
+| `SPECTRA_HUB_BROWSER_ORIGINS` | More https origins whose pages may open the hub's line to a person's computer, comma-separated. `SPECTRA_APP_ORIGIN` and `SPECTRA_APP_URL` always may. Usually unset. |
+| `SPECTRA_AGENT_SESSIONS` | `0` on the web app turns off lasting sessions with Codex and Claude; every thread then takes the older relay. Usually unset. |
 | `SPECTRA_COLLAB_PORT` | Gateway port, `1234` for the root setup; instance harness assigns web port plus one. |
+| `SPECTRA_APPS_ORIGIN` | Where a project's running app gets an address for its person's other devices, as `https://apps.example`: a domain of its own, not under Spectra's, with DNS and a certificate for `*.` pointing at the gateway. The same value in the gateway and in Vercel. Without it an app shows only on its computer. Locally the gateway uses `http://<name>.localhost:<its port>` by itself. |
 | `MANAGEBAC_BASE_URL` | `https://api.managebac.com` unless testing another approved API endpoint. |
 | `MANAGEBAC_API_KEY` | Optional development-only fallback when an administrator leaves the connection token blank. Production administrators enter their own token in `/managebac`; remove this env value from production. |
 | `RESEND_API_KEY` | Resend API key for invitation and contact-form emails. |
@@ -110,7 +116,7 @@ and ports. Its managed values override the corresponding template values.
 | Key | Value |
 | --- | --- |
 | `SPECTRA_LOCAL_INSTANCE` | Generated instance identifier; normally leave unset in the root file. |
-| `SPECTRA_APP_ORIGIN` | Generated app-origin metadata in the local harness; no direct runtime consumer currently. |
+| `SPECTRA_APP_ORIGIN` | The web app's origin. The gateway takes a browser's line to a computer only from a page there, and only such a page may frame a running app. |
 | `SPECTRA_LOCAL_ROOT` | Runtime directory, `.spectra-local` by default. If setting explicitly, use a real path rather than an empty value. |
 | `SPECTRA_LOCAL_CONVEX_TEAM` | Optional Convex team slug for first-time noninteractive selection; set together with project. |
 | `SPECTRA_LOCAL_CONVEX_PROJECT` | Matching Convex project slug; otherwise leave both unset for the CLI prompt. |

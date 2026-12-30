@@ -20,6 +20,7 @@ import { dateToSerial } from "../sheets/excel-serial";
 import * as z from "zod";
 import {
   PPTX_READING,
+  XLSX_READING,
   pptxProjectionSchema,
   pptxTransitionSchema,
   pptxImageAssetSchema,
@@ -58,7 +59,7 @@ function normalizedNumberFormat(value: unknown) {
         : "General";
   if (/[%]/.test(code)) return "percent" as const;
   if (/[$€£¥]|\[\$/.test(code)) return "currency" as const;
-  if (/[dmyhs]/i.test(code.replace(/\[[^\]]*]/g, ""))) return "date" as const;
+  if (/[dmyhs]/i.test(code.replace(/\[[^[\]]*]/g, ""))) return "date" as const;
   if (code.toLowerCase() === "general") return "general" as const;
   return "number" as const;
 }
@@ -1052,6 +1053,7 @@ export function xlsxProjectionFromContent(
     decodeSheetsContentFromStorage(content),
   );
   const byId = new Map(raw.sheets.map((sheet) => [sheet.id, sheet]));
+  const older = hasOlderXlsxReading(content);
   const projection = xlsxProjectionSchema.parse({
     ...base,
     sheets: base.sheets.map((sheet) => {
@@ -1150,6 +1152,8 @@ export function xlsxProjectionFromContent(
       });
       const nextCharts = Array.isArray(nextRecord.charts) ? nextRecord.charts : [];
       const heldCharts = new Set(nextCharts.map((candidate) => record(candidate).id));
+      // A range that names no sheet is this one's, by the name it has now.
+      const ownName = typeof nextRecord.name === "string" ? nextRecord.name : sheet.name;
       const charts = Array.isArray(nextRecord.charts)
         ? nextCharts.flatMap((candidate, chartIndex) => {
             const chart = record(candidate);
@@ -1160,7 +1164,7 @@ export function xlsxProjectionFromContent(
             const previous = (sheet.charts ?? []).find((item) => item.id === chart.id)
               ?? (placed && !heldCharts.has(placed.id) ? placed : undefined);
             const position = record(chart.position);
-            const sourceRange = canonicalChartRange(chart.sourceRange, sheet.name);
+            const sourceRange = canonicalChartRange(chart.sourceRange, ownName);
             const { xTitle: _xTitle, yTitle: _yTitle, trendline: _trendline, errorBars: _errorBars, series: heldSeries, ...kept } = previous ?? {
               id: typeof chart.id === "string" ? chart.id : `xlsx:chart:${sheet.id}:new`, type: "line" as const, sourceRange, title: "Chart", position: { x: 0, y: 0, width: 760, height: 320 },
             } as NonNullable<typeof previous>;
@@ -1175,12 +1179,12 @@ export function xlsxProjectionFromContent(
               type,
               sourceRange,
               ...(typeof chart.title === "string" ? { title: chart.title } : {}),
-              ...chartDetailsFromContent(chart, sheet.name),
+              ...chartDetailsFromContent(chart, ownName),
               ...(typeof chart.showLegend === "boolean" ? { showLegend: chart.showLegend } : {}),
               ...(Object.keys(position).length ? { position: { x: Number(position.x) || 0, y: Number(position.y) || 0, width: Number(position.width) || 760, height: Number(position.height) || 320 } } : {}),
               ...(series?.length ? { series } : {}),
             }];
-          })
+          }).concat(older ? (sheet.charts ?? []).filter((chart) => !heldCharts.has(chart.id)) : []) // Never seen on the page, so nobody took them away.
         : sheet.charts ?? [];
       const validations = nativeValidationsForContent(nextRecord, base, sheet);
       const conditionalFormats = Object.prototype.hasOwnProperty.call(nextRecord, "conditionalFormats")
@@ -1863,6 +1867,28 @@ export function pptxProjectionFromContent(
     }),
   });
   return options?.objectLists === "complete" ? normalizePptxProjectionForReadback(projection, base) : projection;
+}
+
+/** Whether a spreadsheet's page was made when its file's graphs were left out. */
+export function hasOlderXlsxReading(content: unknown) {
+  const binding = record(record(content).nativeBinding);
+  return binding.version === 1 && Number(binding.reading ?? 1) < XLSX_READING;
+}
+
+/** The same page with the graphs its file has and an older reading left out. */
+export function xlsxContentReadAgain(content: unknown, base: XlsxProjection) {
+  const book = record(content);
+  const read = new Map(xlsxArtifactContent(base).sheets.map((sheet) => [sheet.id, sheet.charts ?? []]));
+  return {
+    ...book,
+    nativeBinding: { ...record(book.nativeBinding), reading: XLSX_READING },
+    sheets: (Array.isArray(book.sheets) ? book.sheets : []).map((candidate) => {
+      const sheet = record(candidate);
+      const charts = (Array.isArray(sheet.charts) ? sheet.charts : []) as Array<{ id?: unknown }>;
+      const held = new Set(charts.map((chart) => chart.id));
+      return { ...sheet, charts: [...charts, ...(read.get(String(sheet.id)) ?? []).filter((chart) => !held.has(chart.id))] };
+    }),
+  };
 }
 
 /** Whether a page was made from its file by a reader that said less than today's. */

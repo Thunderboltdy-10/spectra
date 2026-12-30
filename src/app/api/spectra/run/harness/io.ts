@@ -79,6 +79,24 @@ export async function act<TArgs extends object, TResult>(
   }
 }
 
+/** The server said why, in one of its own codes: that is an answer. Anything else is no answer at all. */
+const ANSWERED = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/;
+const ASK_AGAIN_AFTER = [300, 1_200];
+
+/** Asks the server again, twice, when no answer comes. What it did answer, a no too, comes back as it is. */
+export async function askedAgain<T>(ask: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await ask();
+    } catch (error) {
+      const wait = ASK_AGAIN_AFTER[attempt];
+      if (wait === undefined || ANSWERED.test(error instanceof Error ? error.message : String(error))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+export const wasAnswered = (error: unknown) => ANSWERED.test(error instanceof Error ? error.message : String(error));
+
 export function safeJson(value: unknown) {
   return JSON.stringify(value, (_key, item) => {
     if (typeof item === "string" && item.length > 4_000)

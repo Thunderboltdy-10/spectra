@@ -1,5 +1,6 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { wordsWithoutEmbeds } from "../shared/text-embeds";
 
 export const CALENDAR_READ_MODEL_VERSION = 1;
 export const CALENDAR_RANGE_BUCKET_MS = 24 * 60 * 60 * 1_000;
@@ -368,6 +369,9 @@ export async function calendarItemReadModelFor(
   return row;
 }
 
+/** A calendar says a task's words; what is embedded among them stands in the task itself. */
+const withoutEmbeds = (value: unknown) => (typeof value === "string" ? wordsWithoutEmbeds(value).trim() : value);
+
 export function plannerTaskCandidates(artifact: Doc<"spectraArtifacts">) {
   const content = object(artifact.content);
   const rows = Array.isArray(content.tasks)
@@ -381,7 +385,7 @@ export function plannerTaskCandidates(artifact: Doc<"spectraArtifacts">) {
             `Task ${index + 1}`,
           notes:
             text(
-              task.description ?? task.notes ?? task.personalIntent,
+              withoutEmbeds(task.description ?? task.notes ?? task.personalIntent),
               CALENDAR_NOTES_CHARS,
             ) || undefined,
           dueAt: timestamp(task.dueAt),
@@ -397,7 +401,7 @@ export function plannerTaskCandidates(artifact: Doc<"spectraArtifacts">) {
       title: text(content.taskTitle) || artifact.title,
       notes:
         text(
-          content.description ?? content.notes ?? content.personalIntent,
+          withoutEmbeds(content.description ?? content.notes ?? content.personalIntent),
           CALENDAR_NOTES_CHARS,
         ) || undefined,
       dueAt: timestamp(content.dueAt),

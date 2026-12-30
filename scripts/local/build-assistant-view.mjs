@@ -33,8 +33,11 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0
 await mkdir(assets, { recursive: true });
 
 /** Workers are files of their own: each is packed first, and the line that starts it names what came out. */
-const STARTS_WORKER = /new URL\("\.\/([\w.-]+\.worker)\.ts", import\.meta\.url\)/;
+const STARTS_WORKER = /new URL\("\.\/([\w.-]+\.worker)\.ts", import\.meta\.url\)/g;
+/** A program a page loads from a package, such as the bundler for code: it goes beside the view's own files. */
+const NAMES_PROGRAM = /new URL\("([\w-]+\/[\w.-]+\.wasm)", import\.meta\.url\)/g;
 const packedWorkers = new Map();
+const programs = new Set();
 const packWorker = (file) => {
   if (!packedWorkers.has(file))
     packedWorkers.set(
@@ -48,10 +51,16 @@ const workers = {
   setup(pack) {
     pack.onLoad({ filter: /src[\\/].*\.tsx?$/ }, async ({ path }) => {
       const source = await readFile(path, "utf8");
-      const [line, name] = STARTS_WORKER.exec(source) ?? [];
-      if (!line) return undefined;
-      const packed = await packWorker(resolve(path, "..", `${name}.ts`));
-      return { contents: source.replace(line, `(__spectraEnv.assets + ${JSON.stringify(packed)})`), loader: path.endsWith("x") ? "tsx" : "ts" };
+      let contents = source;
+      for (const [line, name] of source.matchAll(STARTS_WORKER)) contents = contents.replace(line, `(__spectraEnv.assets + ${JSON.stringify(await packWorker(resolve(path, "..", `${name}.ts`)))})`);
+      for (const [line, file] of source.matchAll(NAMES_PROGRAM)) {
+        const bytes = await readFile(resolve(root, "node_modules", file));
+        const name = `${basename(file, ".wasm")}-${hash(bytes)}.wasm`;
+        await writeFile(resolve(assets, name), bytes);
+        programs.add(name);
+        contents = contents.replace(line, `new URL(__spectraEnv.assets + ${JSON.stringify(name)})`);
+      }
+      return contents === source ? undefined : { contents, loader: path.endsWith("x") ? "tsx" : "ts" };
     });
   },
 };
@@ -116,11 +125,12 @@ async function fonts() {
 }
 
 const globals = resolve(root, "src/app/globals.css");
-/** The app loads these with the pages that use them; here every page shares one sheet. */
+/** The sheets of Spectra's own that a page imports for itself. The app loads each with its page; here every page shares one. */
+const brought = new Set(Object.keys(result.metafile.inputs).flatMap((input) => /(?:^|\/)src\/styles\/([\w-]+\.css)$/.exec(input)?.[1] ?? []));
 const everyStyle = (css) => {
   const last = '@import "../styles/spectra-proposals.css";';
   if (!css.includes(last)) throw new Error("globals.css no longer imports spectra-proposals.css.");
-  return css.replace(last, `${last}\n@import "../styles/spectra-admin.css";`);
+  return css.replace(last, `${last}\n${[...brought].map((name) => `@import "../styles/${name}";`).join("\n")}`);
 };
 const compiled = await postcss([tailwind({ base: root })]).process(everyStyle(await readFile(globals, "utf8")), { from: globals });
 const own = await readFile(resolve(view, "view.css"), "utf8");
@@ -140,11 +150,11 @@ for (const file of css.outputFiles) {
   const name = file.path.endsWith(".css") ? (style = `view-${hash(file.contents)}.css`) : basename(file.path);
   await writeFile(resolve(assets, name), file.contents);
 }
-// The editor's own imported styles, when a part brings some along.
-const brought = Object.entries(result.metafile.outputs)
-  .filter(([name, output]) => name.endsWith(".css") && Object.keys(output.inputs).some((input) => !input.endsWith("styles/spectra-admin.css")))
+// Anything else a part brings along would be missing from the page.
+const missing = Object.entries(result.metafile.outputs)
+  .filter(([name, output]) => name.endsWith(".css") && Object.keys(output.inputs).some((input) => !brought.has(basename(input))))
   .map(([name]) => name);
-if (brought.length) console.warn("Styles imported by components, not in the page's sheet:", brought);
+if (missing.length) console.warn("Styles imported by components, not in the page's sheet:", missing);
 
 for (const file of ["icon.svg", "favicon.png", "icon-192.png", "vendor/pdf.worker-6.2.108.min.mjs", "vendor/sql-wasm.wasm"])
   await writeFile(resolve(assets, basename(file)), await readFile(resolve(root, "public", file)));
@@ -186,7 +196,7 @@ const squeeze = async (name) => {
   if (await access(`${file}.br`).then(() => true, () => false)) return;
   await writeFile(`${file}.br`, await packed(await readFile(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }));
 };
-await Promise.all(python.filter((name) => !name.endsWith(".zip")).map(squeeze));
+await Promise.all([...python.filter((name) => !name.endsWith(".zip")), ...programs].map(squeeze));
 const written = [...outputs.keys()].map((path) => basename(path)).concat([...packedWorkers.values()].length ? await Promise.all(packedWorkers.values()) : [], style).filter((name) => /\.(?:js|css)$/.test(name));
 for (let at = 0; at < written.length; at += 8) await Promise.all(written.slice(at, at + 8).map(squeeze));
 

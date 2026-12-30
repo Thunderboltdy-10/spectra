@@ -73,11 +73,14 @@ it("keeps showcase time fixed without a live timer and follows its explicit chan
 });
 
 it("clears an earlier calendar failure when the next day's bounded refresh succeeds", async () => {
-  io.calendar.mockRejectedValueOnce(new Error("Temporary calendar outage"));
+  io.calendar.mockRejectedValueOnce(new Error("Temporary calendar outage")).mockRejectedValueOnce(new Error("Temporary calendar outage"));
   const { result } = renderHook(useToday);await flush();
+  // Asked once more before it says so.
+  expect(result.current.agendaFailed).toBe(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
   expect(result.current.agendaFailed).toBe(true);expect(result.current.agenda).toBeNull();
   vi.setSystemTime(new Date(2026, 10, 11, 8));
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(result.current.agenda?.today.map(t => t.id)).toEqual(["task-1"]);
-  expect(result.current.agendaFailed).toBe(false);expect(io.calendar).toHaveBeenCalledTimes(2);
+  expect(result.current.agendaFailed).toBe(false);expect(io.calendar).toHaveBeenCalledTimes(3);
 });

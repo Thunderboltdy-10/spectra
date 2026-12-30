@@ -155,10 +155,3 @@ export function assertPrimarySpectraRouting(
       `Spectra primary requests must use the configured OpenRouter model through ${primary} without provider substitution.`,
     );
 }
-
-
-/** A dated Claude id the list no longer offers becomes its family's alias. */
-export function claudeModelAlias(model: string, offered: ReadonlyArray<{ id: string }> = []) {
-  if (offered.some((item) => item.id === model)) return model;
-  return model.replace(/^claude-(fable|opus|sonnet|haiku)-\d[\d-]*$/, "$1");
-}

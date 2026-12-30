@@ -24,7 +24,6 @@ import {
   verifyCitation,
 } from "@/features/spectra/sources/records";
 import { getSpectraModelProfile } from "@/features/spectra/ai/model-config";
-import { nativeOpenRouterAttachmentContent } from "@/features/spectra/compute/files/model-attachment-bundle";
 import { adaptLegacyRunEvent } from "@/features/spectra/migrations/compatibility";
 
 describe("AI Action Protocol V2", () => {
@@ -379,27 +378,6 @@ describe("AI Action Protocol V2", () => {
       reasoningProfile: process.env.SPECTRA_REASONING_PROFILE,
       input: { image: true, pdf: true },
     });
-    const content = nativeOpenRouterAttachmentContent("Inspect", [
-      {
-        name: "image.png",
-        mimeType: "image/png",
-        size: 10,
-        handling: "image",
-        data: "data:image/png;base64,AA==",
-      },
-      {
-        name: "paper.pdf",
-        mimeType: "application/pdf",
-        size: 10,
-        handling: "pdf",
-        data: "data:application/pdf;base64,AA==",
-      },
-    ]);
-    expect(content.map((entry) => entry.type)).toEqual([
-      "text",
-      "image_url",
-      "file",
-    ]);
   });
 
   it("keeps internal durable jobs out of normal Live Dock tabs and preserves run history compatibility", () => {

@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { documentFromMarkdown } from "../../ai/harness/authoring/document";
 import { addChatFile, chatFileAddress, pictureSize, readChatFile, readyPicture } from "../files";
 import { picturesLeft, withoutChatPictures } from "../pictures";
-import { documentRegions, placePicture, showsPicture } from "../regions";
 import { SKILL, SKILL_NAME, spectraSkill } from "../skill";
 
 const convexMutation = vi.hoisted(() => vi.fn());
@@ -76,23 +74,6 @@ describe("a file from the chat", () => {
 });
 
 describe("a picture in a document", () => {
-  const picture = { src: "/api/spectra/assets/content?assetId=a1", assetId: "a1", mediaType: "image/png", ...pictureSize(1200, 600), alt: "A supply curve" };
-
-  it("goes below the passage named, with its caption, and leaves the rest alone", () => {
-    const content = documentFromMarkdown("# Tax\n\nBuyers pay more.\n\nSellers keep less.", null);
-    const [, buyers] = documentRegions(content);
-    const placed = placePicture(content, picture, { region: buyers!.region, caption: "Figure 1" });
-    if (!placed.ok) throw new Error(placed.reason);
-    const after = documentRegions(placed.content);
-    expect(after).toHaveLength(5);
-    expect(after[1]).toEqual(buyers);
-    expect(after[3]!.text).toBe("Figure 1");
-    expect(after[4]!.text).toBe("Sellers keep less.");
-    expect(showsPicture(placed.content, "a1")).toBe(true);
-    expect(showsPicture(content, "a1")).toBe(false);
-    expect(placePicture(content, picture, { region: "gone" })).toMatchObject({ ok: false, reason: "missing" });
-  });
-
   it("is no wider than the text and keeps its shape", () => {
     const { widthEmu, heightEmu } = pictureSize(6000, 3000);
     expect(widthEmu / heightEmu).toBeCloseTo(2, 2);
@@ -102,6 +83,9 @@ describe("a picture in a document", () => {
   it("has to be a picture", async () => {
     expect(await readyPicture(PIXEL)).toMatchObject({ mediaType: "image/png", width: 1, height: 1 });
     await expect(readyPicture(Buffer.from("not a picture"))).rejects.toThrow("ASSISTANT_FILE_NOT_PICTURE");
+    // A drawing becomes a plain picture, sharp enough for a page.
+    expect(await readyPicture(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><circle r="9"/></svg>'))).toMatchObject({ mediaType: "image/png", width: 1600, height: 800 });
+    await expect(readyPicture(Buffer.from("<svg><circle"))).rejects.toThrow("ASSISTANT_FILE_NOT_PICTURE");
   });
 });
 

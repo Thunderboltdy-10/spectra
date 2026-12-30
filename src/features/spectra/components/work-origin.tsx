@@ -2,11 +2,14 @@
 
 import { useConvex } from "convex/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Icon } from "@/components/icons";
 import { Folder } from "@/components/icons/glyph-icons";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { api } from "../../../../convex/_generated/api";
 import type { SpectraArtifact } from "../data/api";
 import { spectraShellHref } from "../pages/shell-location";
+import { useListedWorks } from "../threads/work-list";
+import { continueWork, useOpenWork } from "../work-units/open-work";
 import { artifactPlacements } from "./spectra-view-model";
 
 /*
@@ -137,8 +140,31 @@ export function WorkPlaceLink({ place, className, bare = false }: { place: WorkP
   );
 }
 
-/** The line under a work's description. */
+/**
+ * The line under an artifact's title: the work in progress it belongs to, or
+ * where it is kept (About always says that). In several works it is the one it
+ * was opened from, or the one worked on last.
+ */
 export function WorkOrigin({ work }: { work: SpectraArtifact }) {
+  const id = String(work._id);
+  const going = useListedWorks()?.filter((unit) => !unit.done && unit.artifactIds.includes(id)) ?? [];
+  const from = useOpenWork((state) => state.from[id]);
+  const front = useOpenWork((state) => state.front?.id);
+  const unit = going.find((each) => each.id === front) ?? going.find((each) => each.id === from) ?? going[0];
+  if (!unit) return <KeptIn work={work} />;
+  const others = going.filter((each) => each !== unit);
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <button type="button" className="work-origin" title={`Open ${unit.title}`} onClick={() => continueWork(unit.id, { beside: id })}>
+        <Icon name="work" size={14} className="shrink-0" />
+        <span className="work-origin-path">{unit.title}</span>
+      </button>
+      {others.length ? <span className="shrink-0 text-micro text-[var(--text-tertiary)]" title={others.map((each) => each.title).join(", ")}>and {others.length} more</span> : null}
+    </div>
+  );
+}
+
+function KeptIn({ work }: { work: SpectraArtifact }) {
   const router = useRouter();
   const places = useWorkPlaces(work);
   const first = places[0];

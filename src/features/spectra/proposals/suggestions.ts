@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import type { ProposalRead } from "../../../../convex/proposals";
+import { placeWord } from "./proposal-words";
 import { useProposals } from "./use-proposals";
 
 /**
@@ -35,7 +36,7 @@ export function suggestedFor(proposal: Pick<ProposalRead, "setUp" | "places" | "
   // A first setup is answered on Home, whole.
   if (proposal.setUp) return null;
   const place = proposal.places.find((each) => each.items.some((item) => item.artifactId === artifactId));
-  if (place) return place.isNew ? `Put it in a new ${place.kind}, ${place.name}` : `Move it to ${place.kind === "library" ? "the top of your Library" : place.name}`;
+  if (place) return place.isNew ? `Put it in a new ${placeWord(place.kind)}, ${place.name}` : `Move it to ${place.kind === "library" ? "the top of your Library" : place.name}`;
   const rename = proposal.renames.find((each) => each.artifactId === artifactId);
   if (rename) return `Rename it to ${rename.name}`;
   const work = proposal.works.find((each) => each.artifacts.some((artifact) => String(artifact.artifactId) === artifactId));

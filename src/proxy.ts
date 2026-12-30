@@ -21,6 +21,8 @@ const isPublicRoute = createRouteMatcher([
   "/desktop/sign-in",
   // The desktop app's Ctrl+Space island: signed out, it only says to sign in.
   "/overlay",
+  // The page it opens out of sight for a run's jobs: signed out, it does nothing.
+  "/at-work",
   "/api/spectra/public(.*)",
   // The scheduled connector worker authenticates with a short-lived HMAC in
   // the route itself. Interactive actions still call requireActor(), so
@@ -30,15 +32,19 @@ const isPublicRoute = createRouteMatcher([
   // internal_work action is HMAC-authenticated before the route asks for a
   // user session; every interactive action still requires requireActor().
   "/api/spectra/run",
-  // The morning brief's scheduled call is HMAC-signed and acts as its owner;
-  // Home's own call still needs the student's session in the route.
-  "/api/spectra/brief",
+  // What Spectra does by itself is HMAC-signed by Convex's queue and acts as
+  // its owner; it has no unsigned entry.
+  "/api/spectra/background",
+  "/api/spectra/schedules",
   // The native outbox is HMAC-signed by Convex and only ever acts as the
   // work's owner; it has no unsigned entry.
   "/api/spectra/native/outbox",
   // Cloud connector jobs are HMAC-signed by Convex and reach Notion and
   // Google only through the signed connector gateway; no unsigned entry.
   "/api/spectra/connectors/sync",
+  // A provider's answer to Connect may reach a browser signed out of Spectra;
+  // the route sends it to sign in, and keeps nothing for another account.
+  "/api/spectra/connectors/(google|microsoft|notion)/callback",
   "/api/contact(.*)",
   "/api/health(.*)",
   "/api/webhooks(.*)",
@@ -89,7 +95,7 @@ export const config = {
     // Pages opened by address. Left out: files, the public pages, and the ones below.
     {
       source:
-        "/((?!$|.+\\.[\\w]+$|_next|(?:api|trpc|landing|legal|public|request-access|overlay|desktop|bridge|admin|superadmin|managebac|join|connect-assistant)(?:/|$)).*)",
+        "/((?!$|.+\\.[\\w]+$|_next|(?:api|trpc|landing|legal|public|request-access|overlay|at-work|desktop|bridge|admin|superadmin|managebac|join|connect-assistant)(?:/|$)).*)",
       missing: [{ type: "header", key: "rsc" }],
     },
     // Pages the server itself decides about, however they are reached.
@@ -97,6 +103,6 @@ export const config = {
     // The front page, only for someone who may be signed in.
     { source: "/", has: [{ type: "cookie", key: "__session" }] },
     // Every API route but those that check a signature or a token of their own, or serve public files.
-    "/(api|trpc)((?!/assistants/|/health|/contact|/webhooks/|/spectra/native/outbox|/spectra/connectors/sync|/spectra/public/calendar/|/spectra/runtime/build/|/spectra/runtime/python/).*)",
+    "/(api|trpc)((?!/assistants/|/health|/contact|/webhooks/|/spectra/native/outbox|/spectra/connectors/sync|/spectra/public/calendar/|/spectra/runtime/python/).*)",
   ],
 };

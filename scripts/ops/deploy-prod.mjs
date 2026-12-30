@@ -8,12 +8,14 @@ import { missing, prodEnv, ROOT, shellCommand } from "./prod-env.mjs";
  * the others (docs/RUNBOOK.md, "Deploying"). Each part only calls the ones
  * before it:
  *   1. Convex, so the new functions exist before anything calls them
- *   2. the Cloudflare workers whose folder changed (they call Convex), and the
+ *   2. push main, which Vercel builds. The app now live and the new Convex may
+ *      not fit together, so its build begins at once and the rest goes out
+ *      while it runs
+ *   3. the Cloudflare workers whose folder changed (they call Convex), and the
  *      assistants worker with any change to the app, whose view it serves
- *   3. the Fly editing gateway, only when a file its image copies changed
+ *   4. the Fly editing gateway, only when a file its image copies changed
  *      (it calls Convex and the blob worker)
- *   4. push main, which Vercel builds; waits for it when VERCEL_TOKEN is set
- *   5. tags the commit prod-<date>-<time> and lists the one-off jobs still open
+ *   5. waits for Vercel when VERCEL_TOKEN is set, tags the commit prod-<date>-<time> and lists the one-off jobs still open
  * Only what changed since the last prod-* tag is deployed. Workers and the
  * gateway use CLOUDFLARE_API_TOKEN and FLY_API_TOKEN when set, otherwise the
  * wrangler and fly logins of this computer; both are checked before anything runs.
@@ -134,7 +136,8 @@ function openJobs() {
 
 async function main() {
   if (git("rev-parse", "--abbrev-ref", "HEAD") !== "main") fail("Deploy from main.");
-  if (git("status", "--porcelain", "--untracked-files=no")) fail("Commit first: production gets exactly what main holds.");
+  // New files count too: Convex and the gateway take them from this folder, Vercel only from the commit.
+  if (git("status", "--porcelain")) fail("Commit first: production gets exactly what main holds.");
   git("fetch", "--quiet", "origin", "main", "--tags");
   if (Number(git("rev-list", "--count", "HEAD..origin/main"))) fail("origin/main has commits this checkout doesn't. Pull first.");
 
@@ -168,13 +171,11 @@ async function main() {
     fail("Fly: set FLY_API_TOKEN in .env.deploy.tools, or run `fly auth login`.");
 
   if (plan.convex && wanted("convex")) step("Convex", "npx", ["convex", "deploy", "--yes"]);
+  if (wanted("web")) step("Push main", "git", ["push", "origin", "main"]);
   for (const item of deployable) step(`Worker ${item.worker}`, item.command, item.args, { cwd: resolve(ROOT, "workers", item.worker) });
   if (plan.gateway && wanted("gateway"))
     step("Gateway", "fly", ["deploy", ".", "-c", "deploy/collaboration-gateway/fly.toml", "--ha=false"]);
-  if (wanted("web")) {
-    step("Push main", "git", ["push", "origin", "main"]);
-    if (plan.web) await waitForVercel(sha);
-  }
+  if (wanted("web") && plan.web) await waitForVercel(sha);
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
   const tag = `prod-${stamp}`;

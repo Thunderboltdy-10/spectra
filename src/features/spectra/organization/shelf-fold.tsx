@@ -11,8 +11,12 @@ import { ChevronRight } from "@/components/icons/glyph-icons";
  */
 
 const FOLDED_KEY = "spectra.library.folded";
+/** These are folded whenever the page is come to; opening one lasts until it is left. */
+const FOLDED_FIRST: readonly string[] = ["works:completed"];
+const opened = new Set<string>();
 const listeners = new Set<() => void>();
-let cache: { raw: string | null; keys: ReadonlySet<string> } = { raw: null, keys: new Set() };
+const withFirst = (keys: readonly string[]) => new Set([...keys, ...FOLDED_FIRST.filter((key) => !opened.has(key))]);
+let cache: { raw: string | null; keys: ReadonlySet<string> } = { raw: null, keys: withFirst([]) };
 
 function read(): ReadonlySet<string> {
   let raw: string | null = null;
@@ -29,7 +33,7 @@ function read(): ReadonlySet<string> {
   } catch {
     keys = [];
   }
-  cache = { raw, keys: new Set(keys) };
+  cache = { raw, keys: withFirst(keys) };
   return cache.keys;
 }
 
@@ -42,10 +46,13 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener);
     window.removeEventListener("storage", onStorage);
+    if (listeners.size || !opened.size) return;
+    opened.clear();
+    cache = { raw: cache.raw, keys: withFirst([...cache.keys]) };
   };
 }
 
-const NOTHING: ReadonlySet<string> = new Set();
+const NOTHING: ReadonlySet<string> = new Set(FOLDED_FIRST);
 
 /** Every folded section's key. */
 export const useFoldedSections = () => useSyncExternalStore(subscribe, read, () => NOTHING);
@@ -57,8 +64,15 @@ export function useShelfFold(key: string) {
     const next = new Set(read());
     if (next.has(key)) next.delete(key);
     else next.add(key);
+    if (FOLDED_FIRST.includes(key)) {
+      if (next.has(key)) opened.delete(key);
+      else opened.add(key);
+      cache = { raw: cache.raw, keys: next };
+      listeners.forEach((listener) => listener());
+      return;
+    }
     try {
-      window.localStorage.setItem(FOLDED_KEY, JSON.stringify([...next]));
+      window.localStorage.setItem(FOLDED_KEY, JSON.stringify([...next].filter((each) => !FOLDED_FIRST.includes(each))));
     } catch {
       // Without storage the fold lasts as long as the page.
       cache = { raw: cache.raw, keys: next };

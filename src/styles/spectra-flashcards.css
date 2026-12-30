@@ -117,6 +117,10 @@
   flex-direction: column;
   justify-content: center;
 }
+/* Beside an embed the other side is tall: its words start at the top, where the eye is. */
+.index-card-pair:has(.work-embed) :is(.index-card-body, .spectra-rich-text-editor) {
+  justify-content: flex-start;
+}
 .index-card .ProseMirror,
 .index-card-cloze-text {
   color: var(--text-primary);
@@ -673,6 +677,15 @@ button.occlusion-empty:hover {
   --prose-font: var(--font-display);
   max-width: 560px;
 }
+.spectra-deck-study-face:has([data-spectra-reference]),
+.spectra-deck-study-why:has([data-spectra-reference]) {
+  width: 100%;
+}
+.spectra-deck-study-why {
+  --prose-size: var(--text-ui);
+  max-width: 540px;
+  color: var(--text-secondary);
+}
 .spectra-deck-study > main > section > small {
   max-width: 540px;
   color: var(--text-secondary);
@@ -818,6 +831,8 @@ button.occlusion-empty:hover {
   margin: 0 auto;
   padding: 12px 0;
   background: var(--bg-primary);
+  /* A long answer runs under the grades, never out again below them. */
+  box-shadow: 0 24px 0 var(--bg-primary);
 }
 .spectra-deck-study > footer button {
   --rating-ink: var(--text-primary);

@@ -1,3 +1,4 @@
+import { errorWords } from "@/lib/route-handler";
 import { withStagedBody } from "@/lib/staged-body";
 import { auth } from "@clerk/nextjs/server";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -62,7 +63,7 @@ function signatureFor(manifest: JsonRecord) {
 
 function errorResponse(error: unknown) {
   const message =
-    error instanceof Error ? error.message : "AGENT_MANIFEST_FAILED";
+    errorWords(error, "AGENT_MANIFEST_FAILED");
   const status = message === "AUTH_NOT_SIGNED_IN" ? 401 : 400;
   return NextResponse.json({ ok: false, error: message }, { status });
 }

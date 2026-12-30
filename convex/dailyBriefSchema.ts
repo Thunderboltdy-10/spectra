@@ -11,6 +11,7 @@ export const briefSuggestionValidator = v.object({
   prompt: v.optional(v.string()),
   workType: v.optional(v.string()),
   targetId: v.optional(v.string()),
+  workUnitId: v.optional(v.string()),
   task: v.optional(
     v.object({
       title: v.string(),

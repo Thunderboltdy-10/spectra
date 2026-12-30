@@ -14,6 +14,7 @@ import { openShare } from "../components/share/share-anywhere";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import type { SetWork } from "../panes/library-sets";
 import { artifactSeed, tabDrag } from "../panes/pane-drop";
+import { usePlaceActions } from "../places/use-places";
 import { ArtifactFinder, useArtifactFinder, type FoundArtifact } from "../semantic/artifact-finder";
 import { useRelated } from "../semantic/use-semantic";
 import { dueWords } from "../work/continue-card";
@@ -23,7 +24,8 @@ import { useWorkUnit, useWorkUnitActions } from "./use-work-units";
 import { Ways } from "./ways";
 import { goesOn } from "./removed-works";
 import { useWorkChat } from "./use-work-chat";
-import { HelpingNow, OpenChat, SaidBefore } from "./work-chat";
+import { WorkChat } from "./work-chat";
+import { OnlyYou, OthersDid, useKeepPrivate, WorkPeople } from "./work-shared";
 import { facesOf, groupsOf, paperOf, ROLES, type WorkRole, type WorkUnitRead } from "./work-unit-model";
 
 /*
@@ -112,6 +114,7 @@ function useLinkEdits(unit: WorkUnitRead) {
 
 function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway }: Actions & { unit: WorkUnitRead; open: readonly string[]; tabs: readonly string[]; overview: boolean; lead: ReactNode }) {
   const actions = useWorkUnitActions();
+  const { leave } = usePlaceActions();
   const links = useLinkEdits(unit);
   const id = String(unit.workUnitId);
   const it = { id, title: unit.title };
@@ -161,22 +164,29 @@ function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway
           );
         })}
       </div>
-      <AddToWork unit={unit} />
+      {unit.shared?.level === "read" ? null : <AddToWork unit={unit} />}
       <OverflowMenu
         label={`${unit.title}: more`}
         align="end"
         size={30}
         items={[
-          { key: "rename", label: "Rename", icon: "edit" },
+          ...(unit.shared && !unit.shared.mine ? [] : [{ key: "share", label: "Share…", icon: "share" as const }]),
+          ...(unit.shared?.level === "read" ? [] : [{ key: "rename", label: "Rename", icon: "edit" as const }]),
           ...(unit.mainThreadId ? [{ key: "renew", label: "Start its chat afresh", icon: "retry" as const }] : []),
-          { key: "done", label: done ? "Reopen" : "Mark complete", icon: done ? "undo" : "check" },
-          { key: "remove", label: "Remove this work", icon: "trash", divided: true },
+          ...(unit.shared && !unit.shared.mine
+            ? [{ key: "leave", label: "Leave this work", icon: "close" as const, divided: true }]
+            : [
+                { key: "done", label: done ? "Reopen" : "Mark complete", icon: done ? ("undo" as const) : ("check" as const) },
+                { key: "remove", label: "Remove this work", icon: "trash" as const, divided: true },
+              ]),
         ]}
         onSelect={(key) => {
           if (key === "rename") {
             showOverview(id, true);
             nameWork(id);
-          } else if (key === "renew") void chat.renew(id);
+          } else if (key === "share") openShare({ resourceType: "work", resourceId: id, title: unit.title });
+          else if (key === "leave") void leave("work", { id, name: unit.title });
+          else if (key === "renew") void chat.renew(id);
           else if (key === "done") void actions.setStatus(it, done ? "active" : "completed");
           else void actions.remove(it);
         }}
@@ -196,7 +206,10 @@ function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway
 }
 
 function LinkMenu({ unit, work, isOpen, onPanel, onShow, onBeside, onPutAway, links }: { unit: WorkUnitRead; work: SetWork; isOpen: boolean; /** On the work's page, a press opens beside it, so opening it whole is its own choice. */ onPanel?: () => void; onShow: (work: SetWork) => void; onBeside: (work: SetWork) => void; /** Open in the work, it goes from the screen with leaving the work. */ onPutAway?: (artifactId: string) => void; links: ReturnType<typeof useLinkEdits> }) {
-  const role = unit.links.find((link) => String(link.artifactId) === work.id)?.role;
+  const link = unit.links.find((each) => String(each.artifactId) === work.id);
+  const role = link?.role;
+  const keepPrivate = useKeepPrivate(unit);
+  const fixed = unit.shared?.level === "read";
   return (
     <>
       {onPanel ? (
@@ -213,22 +226,34 @@ function LinkMenu({ unit, work, isOpen, onPanel, onShow, onBeside, onPutAway, li
         <Icon name="board" size={14} className="text-[var(--text-tertiary)]" />
         Open side by side
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => openShare({ resourceType: "artifact", resourceId: work.id, title: work.title, storageHome: unit.links.find((link) => String(link.artifactId) === work.id)?.storageHome })}>
-        <Icon name="share" size={14} className="text-[var(--text-tertiary)]" />
-        Share…
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      {ROLES.map((each) => (
+      {unit.shared && !link?.mine ? null : (
+        <DropdownMenuItem onSelect={() => openShare({ resourceType: "artifact", resourceId: work.id, title: work.title, storageHome: link?.storageHome })}>
+          <Icon name="share" size={14} className="text-[var(--text-tertiary)]" />
+          Share…
+        </DropdownMenuItem>
+      )}
+      {unit.shared && link?.mine && !fixed ? (
+        <DropdownMenuItem onSelect={() => void keepPrivate(link, !link.private)}>
+          <Icon name={link.private ? "people" : "locked"} size={14} className="text-[var(--text-tertiary)]" />
+          {link.private ? "Share it here" : "Keep private"}
+        </DropdownMenuItem>
+      ) : null}
+      {fixed ? null : <DropdownMenuSeparator />}
+      {(fixed ? [] : ROLES).map((each) => (
         <DropdownMenuItem key={each.role} role="menuitemradio" aria-checked={role === each.role} onSelect={() => void links.use(work.id, each.role)}>
           <span className="grid w-[14px] place-items-center">{role === each.role ? <Icon name="check" size={13} /> : null}</span>
           {each.one}
         </DropdownMenuItem>
       ))}
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => void links.takeOut(work).then((out) => out && isOpen && onPutAway?.(work.id))}>
-        <Icon name="close" size={14} className="text-[var(--text-tertiary)]" />
-        Take out of this work
-      </DropdownMenuItem>
+      {fixed ? null : (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => void links.takeOut(work).then((out) => out && isOpen && onPutAway?.(work.id))}>
+            <Icon name="close" size={14} className="text-[var(--text-tertiary)]" />
+            Take out of this work
+          </DropdownMenuItem>
+        </>
+      )}
     </>
   );
 }
@@ -271,7 +296,7 @@ function AddToWork({ unit }: { unit: WorkUnitRead }) {
 }
 
 /** Words read as words, typed over in place: Enter or leaving keeps them, Escape puts them back. */
-function Words({ value, label, placeholder, max, className, naming = false, onSave, onDone }: { value: string; label: string; placeholder?: string; max: number; className?: string; naming?: boolean; onSave: (text: string) => void; onDone?: () => void }) {
+function Words({ value, label, placeholder, max, className, naming = false, fixed = false, onSave, onDone }: { value: string; label: string; placeholder?: string; max: number; className?: string; naming?: boolean; /** Read, not changed: somebody shared this to look at. */ fixed?: boolean; onSave: (text: string) => void; onDone?: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -285,9 +310,11 @@ function Words({ value, label, placeholder, max, className, naming = false, onSa
     setText(null);
     onDone?.();
   };
+  if (fixed && !value) return null;
   return (
     <textarea
       ref={field}
+      readOnly={fixed}
       rows={1}
       value={text ?? value}
       maxLength={max}
@@ -327,9 +354,13 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
   const [menu, setMenu] = useState<{ x: number; y: number; work: SetWork } | null>(null);
   const known = unit.told || unit.decisions.length || unit.openQuestions.length || unit.criteria.length || unit.why;
 
+  // Somebody shared it to look at: nothing here changes under this person's hands.
+  const fixed = unit.shared?.level === "read";
+  const mine = unit.shared?.mine !== false;
   const step = (
     <Words
       key="step"
+      fixed={fixed}
       value={unit.next?.text ?? ""}
       label="Next step"
       placeholder="Or write the next step yourself"
@@ -341,10 +372,11 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
 
   return (
     <div className="work-page">
-      <header className="work-page-head">
+      <header className="work-page-head" data-place-part="head">
         <Words
           value={unit.title}
           label="Name"
+          fixed={fixed}
           max={120}
           className="work-page-title"
           naming={naming}
@@ -354,22 +386,23 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
         <Words
           value={unit.goal === unit.title ? "" : unit.goal}
           label="What finished looks like"
+          fixed={fixed}
           placeholder="What does finished look like?"
           max={400}
           className="work-page-goal"
           onSave={(text) => void edit(id, [{ kind: "set_goal", text }])}
         />
         <div className="work-page-due">
-          <DayField label="Due" value={unit.dueDay ?? ""} placeholder="Add a due day" onChange={(day) => void edit(id, [{ kind: "set_due", day }])} />
-          {unit.dueDay ? <TimeField className="work-page-time" label="Due at" value={unit.dueTime ?? ""} placeholder="Add a time" onChange={(time) => void edit(id, [{ kind: "set_due", time: time || "none" }])} /> : null}
+          {fixed ? (due ? <span>{due.words}</span> : null) : <DayField label="Due" value={unit.dueDay ?? ""} placeholder="Add a due day" onChange={(day) => void edit(id, [{ kind: "set_due", day }])} />}
+          {unit.dueDay && !fixed ? <TimeField className="work-page-time" label="Due at" value={unit.dueTime ?? ""} placeholder="Add a time" onChange={(time) => void edit(id, [{ kind: "set_due", time: time || "none" }])} /> : null}
           {/* The day is in the field already: only being near, or past, is worth more words. */}
-          {due?.soon && !done ? <span data-soon="">{due.words}</span> : null}
-          {unit.dueDay ? (
+          {due?.soon && !done && !fixed ? <span data-soon="">{due.words}</span> : null}
+          {unit.dueDay && !fixed ? (
             <button type="button" className="today-link" style={{ marginLeft: 0 }} onClick={() => void edit(id, [{ kind: "set_due" }])}>
               Clear
             </button>
           ) : null}
-          <OpenChat unit={unit} />
+          <WorkPeople unit={unit} />
         </div>
       </header>
 
@@ -380,18 +413,23 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
             Completed. Its chat and artifacts stay.
             {unit.threadsEndAt ? ` Any earlier chats and its helpers' are deleted on ${goesOn(unit.threadsEndAt)}, unless you reopen it.` : null}
           </span>
-          <button type="button" className="today-link" style={{ marginLeft: 0 }} onClick={() => void setStatus({ id, title: unit.title }, "active")}>
-            Reopen
-          </button>
+          {mine ? (
+            <button type="button" className="today-link" style={{ marginLeft: 0 }} onClick={() => void setStatus({ id, title: unit.title }, "active")}>
+              Reopen
+            </button>
+          ) : null}
         </p>
       ) : (
-        <section className="work-page-group" aria-labelledby={`next-${id}`}>
+        <section className="work-page-group" aria-labelledby={`next-${id}`} data-place-part="next">
           <h2 id={`next-${id}`}>What next</h2>
           <Ways unit={unit} next={step} />
           {unit.next ? null : step}
-          <HelpingNow unit={unit} />
         </section>
       )}
+
+      <WorkChat unit={unit} />
+
+      <OthersDid unit={unit} />
 
       {groups.length ? (
       <div className="work-page-groups">
@@ -403,7 +441,7 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
               const work = asWork(link);
               const paper = paperById.get(work.id)!;
               return (
-                <div key={work.id} className="work-page-slot">
+                <div key={work.id} className="work-page-slot" data-shared-with={link.private ? "nobody" : undefined}>
                 <button
                   type="button"
                   className="work-card group"
@@ -418,9 +456,12 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
                 >
                   <WorkCardBody type={paper.blueprintKey} title={link.title} nativeFormat={link.nativeFormat} preview={previewOf(paper)} />
                 </button>
-                <button type="button" className="work-page-out" aria-label={`Take ${link.title} out of this work`} title="Take out of this work" onClick={() => void links.takeOut(work)}>
-                  <Icon name="close" size={13} />
-                </button>
+                {fixed ? null : (
+                  <button type="button" className="work-page-out" aria-label={`Take ${link.title} out of this work`} title="Take out of this work" onClick={() => void links.takeOut(work)}>
+                    <Icon name="close" size={13} />
+                  </button>
+                )}
+                <OnlyYou unit={unit} link={link} />
                 </div>
               );
             })}
@@ -430,10 +471,10 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
       </div>
       ) : null}
 
-      {done ? null : <Belongs unit={unit} />}
+      {done || fixed ? null : <Belongs unit={unit} />}
 
       {known ? (
-        <section className="work-page-known" aria-labelledby={`known-${id}`}>
+        <section className="work-page-known" aria-labelledby={`known-${id}`} data-place-part="known">
           <h2 id={`known-${id}`}>What AI knows about this work</h2>
           <dl>
             {unit.told ? (
@@ -453,24 +494,29 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
                 {unit.openQuestions.map((question) => (
                   <dd key={question}>
                     <span className="min-w-0 flex-1">{question}</span>
-                    <button type="button" className="work-page-forget" onClick={() => void edit(id, [{ kind: "resolve_question", text: question }])}>
-                      Settled
-                    </button>
+                    {fixed ? null : (
+                      <button type="button" className="work-page-forget" onClick={() => void edit(id, [{ kind: "resolve_question", text: question }])}>
+                        Settled
+                      </button>
+                    )}
                   </dd>
                 ))}
               </Known>
             ) : null}
             {unit.decisions.length ? (
-              <Known name="You decided">
-                {unit.decisions.map(({ choice, reason }) => (
+              <Known name={unit.shared ? "Decided" : "You decided"}>
+                {unit.decisions.map(({ choice, reason, by }) => (
                   <dd key={choice}>
                     <span className="min-w-0 flex-1">
                       {choice}
                       {reason ? <small>{reason}</small> : null}
+                      {by ? <small className="work-page-by">{by}</small> : null}
                     </span>
-                    <button type="button" className="work-page-forget" onClick={() => void edit(id, [{ kind: "forget_decision", text: choice }])}>
-                      Forget
-                    </button>
+                    {fixed ? null : (
+                      <button type="button" className="work-page-forget" onClick={() => void edit(id, [{ kind: "forget_decision", text: choice }])}>
+                        Forget
+                      </button>
+                    )}
                   </dd>
                 ))}
               </Known>
@@ -485,8 +531,6 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
           </dl>
         </section>
       ) : null}
-
-      <SaidBefore unit={unit} />
 
       {menu ? (
         <DropdownMenu open onOpenChange={(next) => (next ? undefined : setMenu(null))}>

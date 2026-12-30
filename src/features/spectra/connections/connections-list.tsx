@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/icons";
@@ -10,7 +10,10 @@ import { SchoolSettings } from "./school-connection";
 import { PROVIDER_NAME, type Ability, type CloudProvider } from "../connectors/cloud-links";
 import { bringFrom, openConnectSheet } from "./connect-sheet-store";
 import { accountNode, computerNode, connectionHref, schoolNode, abilityWord, type AccountOverview, type ComputerSource, type LineState, type SchoolCard } from "./model";
+import { GitHubRow } from "./github-row";
+import { Acts, State } from "./list-parts";
 import { GlyphTile } from "./parts";
+import { CODE_AVAILABLE } from "../code/projects/available";
 import { RuntimeLogo } from "../ai/runtime-logo";
 import { AssistantSettings, HOSTS, useAssistantAddress, useAssistantGrants } from "./assistant-connection";
 
@@ -158,6 +161,7 @@ export function YourConnections({
               );
             })
           : null}
+        {CODE_AVAILABLE ? <GitHubRow index={index++} open={open === "github"} onToggle={() => setOpen((current) => (current === "github" ? null : "github"))} /> : null}
         {missing.map((provider) => (
           <Row
             key={provider}
@@ -228,32 +232,6 @@ function Row({
       {/* Where an account's row has its chevron, so every state lines up at the edge. */}
       <span className="cx-list-chevron-room" aria-hidden />
     </li>
-  );
-}
-
-function State({ line, word, title }: { line: LineState; word: string; title?: string }) {
-  return (
-    <span className="cx-list-state" data-line={line} title={title}>
-      <span className="cx-list-dot" aria-hidden />
-      {word}
-    </span>
-  );
-}
-
-/**
- * The right of a row, in columns every row keeps whether it has them or not:
- * Add, then Open or Connect, so each sits under the one above it.
- */
-function Acts({ add, act }: { add?: ReactNode; act?: ReactNode }) {
-  return (
-    <span className="cx-list-acts">
-      <span className="cx-list-slot" data-slot="add">
-        {add}
-      </span>
-      <span className="cx-list-slot" data-slot="act">
-        {act}
-      </span>
-    </span>
   );
 }
 

@@ -41,9 +41,9 @@
   place-items: center;
   margin-left: calc(var(--seal-size, 38px) / -2);
   color: #fffdf8;
-  opacity: min(1, calc(var(--seal, 0) * 5));
-  scale: calc(3.4 - 2.4 * var(--seal, 0));
-  rotate: calc(-24deg + 24deg * var(--seal, 0));
+  opacity: min(1, calc(var(--seal, 0) * 2.4));
+  scale: calc(1.7 - 0.7 * var(--seal, 0));
+  rotate: calc(-12deg + 12deg * var(--seal, 0));
 }
 .work-seal > svg:first-child {
   position: absolute;
@@ -69,8 +69,43 @@
 .unit-card[data-done]:not([data-waiting]) > .work-flap { z-index: 3; }
 .unit-card[data-done] .unit-card-paper { translate: 0 calc(var(--tuck) * 104px); pointer-events: none; }
 .unit-card[data-done]:is(:hover, :focus-within) .unit-card-paper { translate: 0 calc(var(--tuck) * 104px); }
-.unit-card[data-done] .unit-card-words { padding-top: calc(12px + var(--tuck) * 16px); }
-.unit-card[data-done] .unit-card-line { -webkit-line-clamp: 2; }
+/* Closed, it reads like a sealed letter: everything stands on the middle, under the seal, and nothing on the flap. */
+.unit-card[data-done] .unit-card-papers { height: 112px; }
+.unit-card[data-done] .unit-card-sleeve { inset: 98px 0 0; }
+.unit-done-words {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  padding: 26px 26px 6px;
+  text-align: center;
+}
+.unit-done-words .unit-card-title { text-wrap: balance; }
+.unit-done-words .unit-card-line { text-wrap: pretty; }
+.unit-done-foot {
+  min-height: 34px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 18px 10px 12px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.unit-done-foot > time { margin-inline: auto; pointer-events: none; }
+.unit-done-marks + time { margin-inline: 0; }
+.unit-done-marks { display: flex; min-width: 0; align-items: center; }
+.unit-done-marks > button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--sheet-hue);
+  outline: none;
+}
+.unit-done-marks > button:hover { background: color-mix(in oklab, currentColor 12%, transparent); }
+.unit-done-marks > button:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.unit-done-marks > .unit-done-more { width: auto; padding: 0 6px; color: var(--text-tertiary); white-space: nowrap; }
+/* It has just been finished: its words change place while nothing else moves. */
+.unit-card[data-waiting] :is(.unit-done-words, .unit-done-foot) { animation: unit-done-in 0.5s var(--ease-standard) both; }
+@keyframes unit-done-in { from { opacity: 0; } }
 .unit-card[data-sealing] :is(.unit-card-paper, .unit-card-words) { transition: none; }
 .unit-card[data-sealing] { pointer-events: none; will-change: transform; }
 .unit-card-sleeve::after {

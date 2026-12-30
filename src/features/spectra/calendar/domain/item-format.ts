@@ -48,6 +48,7 @@ export function layerFor(item: CalendarItem): CalendarLayerKey {
     (the server enforces the same rule). */
 export function isReschedulable(item: CalendarItem) {
   return (
+    Boolean(item.outside?.event) ||
     item.kind === "scheduled_work_block" ||
     ((item.kind === "personal_event" ||
       item.kind === "task" ||

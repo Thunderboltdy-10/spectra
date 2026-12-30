@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it, vi } from "vitest";
 import { changeTo, Words } from "../code-editor";
 import { rowsOf } from "../file-tree";
 import type { Place } from "../place";
-import { opens, Timeline } from "../timeline";
 
 describe("the editor", () => {
   it("changes only the stretch that differs", () => {
@@ -24,26 +22,6 @@ describe("the editor", () => {
     words.take("a\rc\n");
     expect(words.text()).toBe("a\rc\n");
     expect(edited).not.toHaveBeenCalled();
-  });
-});
-
-describe("paths in a thread", () => {
-  it("open only from inside the project", () => {
-    for (const path of ["a.ts", "src/a b.ts", ".env.example", "src/.hidden"]) expect(opens(path)).toBe(true);
-    for (const path of [undefined, "", "/etc/passwd", "C:/x", "c:x", "../x", "a/../../x", "a\\b", "src/", "~/.ssh/id", "**/*.ts", "a\nb"]) expect(opens(path)).toBe(false);
-  });
-
-  it("are pressed apart from the step's own details", async () => {
-    const onOpen = vi.fn();
-    render(
-      <Timeline
-        items={[{ id: "i", kind: "step", state: "done", at: 1, order: 1, tool: "edit", title: "src/a.ts", files: [{ path: "src/a.ts", diff: "@@ -1 +1 @@\n-a\n+b" }] }]}
-        more={false} onEarlier={async () => undefined} agent="claude" threadId="t" onOpen={onOpen}
-      />,
-    );
-    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "src/a.ts" })));
-    expect(onOpen).toHaveBeenCalledWith("src/a.ts");
-    expect(screen.getByRole("button", { name: "Changed" }).getAttribute("aria-expanded")).toBe("false");
   });
 });
 

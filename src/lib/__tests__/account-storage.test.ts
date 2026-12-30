@@ -31,6 +31,13 @@ function saveOldWorkbench() {
   localStorage.setItem("theme", "dark");
 }
 describe("persisted workbench ownership", () => {
+  it("keeps the app's request to be signed in, which the person signs in here for", () => {
+    sessionStorage.setItem("spectra:desktop-sign-in", "the-app");
+    sessionStorage.setItem("spectra:something", "old");
+    bindAccountStorageScope("deployment:new-person");
+    expect(sessionStorage.getItem("spectra:desktop-sign-in")).toBe("the-app");
+    expect(sessionStorage.getItem("spectra:something")).toBeNull();
+  });
   it("drops kept threads, calendar and lists when another account signs in", async () => {
     const { cachedThread, rememberThread } = await import("@/features/spectra/data/thread-cache");
     bindAccountStorageScope("deployment/account-A");

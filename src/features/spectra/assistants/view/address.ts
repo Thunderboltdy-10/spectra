@@ -12,12 +12,11 @@ type Entry = { href: string; route: string; state: unknown };
 const root = document.getElementById("root");
 export const SPECTRA_ADDRESS = new URL(root?.dataset.spectra || "https://www.spectra.ink").origin;
 
-/** Pages drawn in here. Anything else of Spectra's opens in the browser. */
-const HELD = /^\/(?:home|library|workspace|calendar|mail|school|connections|devices|settings|profile|analytics|managebac|assignments|shared|agents)(?:\/|$)/;
-
 let entries: Entry[] = [{ href: "/home", route: "/home", state: null }];
 let at = 0;
 let outside: (url: string) => void = () => undefined;
+/** Which pages the view draws, said by pages.tsx: this file runs before anything of Spectra's may be read. */
+let holds: (pathname: string) => boolean = () => false;
 const listeners = new Set<() => void>();
 
 const now = () => entries[at]!;
@@ -37,10 +36,14 @@ export const setOutside = (open: (url: string) => void) => {
   outside = open;
 };
 
+export const setHeld = (held: (pathname: string) => boolean) => {
+  holds = held;
+};
+
 /** Where an address leads: a page held here, or somewhere for the browser. */
 export function destination(href: string | URL) {
   const url = new URL(href, parsed());
-  return { url, held: url.origin === SPECTRA_ADDRESS && (url.pathname === "/" || HELD.test(url.pathname)) };
+  return { url, held: url.origin === SPECTRA_ADDRESS && holds(url.pathname) };
 }
 
 export function go(href: string | URL, { replace = false }: { replace?: boolean } = {}) {

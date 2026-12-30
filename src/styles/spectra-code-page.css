@@ -1,171 +1,972 @@
 /*
- * The Code page (features/spectra/code/projects): projects and threads at the
- * left, the thread, and what it changed at the right. Long threads and large
+ * The Code page (features/spectra/code/projects): its home, with what was used
+ * and the projects, and one project with its chat and a panel beside it. Long
  * diffs are drawn a screen at a time (content-visibility), and nothing moves
  * while nothing happens.
  */
 
+:root {
+  /* Who made the words. Told apart by anyone, on paper and in the dark. */
+  --maker-claude: #c2560c;
+  --maker-codex: #167fa6;
+  --maker-spectra: #7a4fe0;
+}
+.dark {
+  --maker-claude: #dd7d38;
+  --maker-codex: #1e9bb5;
+  --maker-spectra: #8f78f2;
+}
+[data-provider="claude"] {
+  --maker: var(--maker-claude);
+}
+[data-provider="codex"] {
+  --maker: var(--maker-codex);
+}
+[data-provider="spectra"] {
+  --maker: var(--maker-spectra);
+}
+
+/* The island always stands open here, so everything ends above it. On a phone it is part of the bar at the foot. */
 .code-page {
+  --code-island: 112px;
   position: relative;
-  display: grid;
+  display: flex;
   height: 100%;
   min-height: 0;
-  grid-template-columns: var(--code-list-width, 272px) minmax(0, 1fr);
-  container: code-page / inline-size;
+  flex-direction: column;
 }
-.code-page--empty {
-  grid-template-columns: minmax(0, 1fr);
-  align-content: center;
+html[data-spectra-phone] .code-page {
+  --code-island: 0px;
+}
+html[data-spectra-phone][data-spectra-scene="thread"] .code-page {
+  --code-island: var(--spectra-composer-safe-area, 72px);
+}
+.code-page-rest {
+  margin: auto;
+  width: min(100%, 460px);
 }
 
-/* ------------------------------------------------------- projects, threads */
+/* ------------------------------------------------ the projects, at the side */
 
-.code-list-shell {
+.code-frame {
   position: relative;
   display: flex;
-  min-width: 0;
-  min-height: 0;
-  border-right: 1px solid var(--border-subtle);
-}
-.code-list-shell > .panel-resizer {
-  right: 0;
-}
-.code-list {
-  display: flex;
-  min-width: 0;
   min-height: 0;
   flex: 1;
-  flex-direction: column;
-  padding: 16px 10px 0 14px;
-}
-.code-list-head {
-  display: flex;
-  min-height: 40px;
-  align-items: center;
-  justify-content: space-between;
-  padding-left: 8px;
-}
-.code-list-body {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: 10px 0 24px;
-  scrollbar-width: thin;
-}
-.code-project {
-  margin-bottom: 16px;
-}
-.code-project-head,
-.code-thread {
-  display: flex;
-  min-height: 36px;
-  align-items: center;
-  border-radius: var(--radius-control);
-}
-.code-project-head {
-  gap: 8px;
-  padding: 0 4px 0 8px;
-}
-.code-project-head h2 {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  font-size: var(--text-ui);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-thread {
-  padding-right: 4px;
-  color: var(--text-secondary);
-  font-size: var(--text-ui);
-}
-.code-thread > a {
-  display: flex;
-  min-width: 0;
-  min-height: 36px;
-  flex: 1;
-  align-items: center;
-  gap: 9px;
-  padding-left: 9px;
-  border-radius: var(--radius-control);
-  outline: none;
-}
-.code-thread > a:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
-}
-.code-thread:hover,
-.code-thread[data-current],
-.code-project-head[data-current] {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.code-thread-meta {
-  flex: none;
-  padding-right: 4px;
-  color: var(--text-tertiary);
-  font-size: var(--text-micro);
-  font-variant-numeric: tabular-nums;
-}
-.code-thread-meta[data-status="working"] {
-  color: color-mix(in oklab, var(--accent-cyan) 65%, var(--text-primary));
-}
-.code-thread-meta[data-status="waiting"] {
-  color: var(--ink-orange);
-  font-weight: 600;
-}
-.code-row-actions {
-  flex: none;
-  opacity: 0;
-}
-.code-project-head:hover .code-row-actions,
-.code-thread:hover .code-row-actions,
-.code-row-actions:focus-within,
-.code-row-actions:has([data-state="open"]) {
-  opacity: 1;
-}
-@media (hover: none) {
-  .code-row-actions {
-    opacity: 1;
-  }
-}
-
-/* -------------------------------------------------------------- the thread */
-
-.code-thread-frame {
-  display: grid;
-  min-width: 0;
-  min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-.code-thread-frame[data-side] {
-  grid-template-columns: minmax(0, 1fr) min(var(--code-side-width, 480px), 70%);
-}
-.code-thread-frame[data-terminal] {
-  grid-template-rows: minmax(120px, 1fr) minmax(0, var(--code-terminal-height, 280px));
 }
 .code-main {
   display: flex;
   min-width: 0;
   min-height: 0;
+  flex: 1;
   flex-direction: column;
+  container: code-page / inline-size;
 }
-.code-main--rest {
-  justify-content: center;
+.code-rail {
+  position: relative;
+  width: var(--code-rail-width, 240px);
+  flex: none;
+  overflow-y: auto;
+  padding: 10px 8px calc(var(--code-island) + 12px);
+  border-right: 1px solid var(--border-subtle);
+}
+.code-rail[data-over] {
+  position: absolute;
+  z-index: var(--z-chrome);
+  inset: 0 auto 0 0;
+  width: min(var(--code-rail-width, 264px), 86%);
+  background: var(--bg-primary);
+  box-shadow: var(--shadow-lg);
+}
+.code-rail-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding-right: 4px;
+}
+.code-rail-home {
+  display: flex;
+  height: 34px;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  outline: none;
+  text-align: left;
+}
+.code-rail-home:is(:hover, [aria-current]) {
+  color: var(--text-primary);
+}
+.code-rail-home:hover {
+  background: var(--bg-hover);
+}
+.code-rail-home[aria-current] {
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 1px var(--card-border);
+}
+.code-rail-home:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.code-home > .code-home-side {
+  position: absolute;
+  width: auto;
+  top: 10px;
+  left: 10px;
+}
+
+/* ---------------------------------------------------------------- the home */
+
+.code-home {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 40px;
+  overflow-y: auto;
+  padding-bottom: calc(var(--code-island) + 20px);
+}
+.code-home > * {
+  width: 100%;
+  max-width: 1120px;
+  flex: none;
+  margin-inline: auto;
+}
+.code-heading {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.code-more {
+  margin-top: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.code-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.code-computer-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-block: -20px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+
+.code-away-line {
+  flex: none;
+  flex-wrap: nowrap;
+  margin-block: 0;
+  padding: 4px 16px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.code-away-line > svg {
+  flex: none;
+}
+html[data-spectra-phone] .code-away-line {
+  gap: 8px;
+  padding-inline: 16px 8px;
+  text-wrap: pretty;
+}
+
+.code-first h2 {
+  font-family: var(--font-display);
+  font-size: clamp(26px, 4cqi, 38px);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+.code-first p {
+  max-width: 54ch;
+  margin-top: 10px;
+  color: var(--text-secondary);
+}
+.code-first ul {
+  display: grid;
+  max-width: 640px;
+  margin-top: 26px;
+}
+.code-first li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.code-first li button {
+  width: 100%;
+  padding: 13px 10px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-title);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.code-first li button:hover {
+  background: var(--bg-hover);
+}
+
+/* What was used: the figure, who used it, and the line of the days beside it. */
+.code-home-ways {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.code-home-blocks,
+.code-block:has(> .code-usage-table) {
+  display: grid;
+  min-width: 0;
+  gap: 40px;
+}
+.code-block {
+  min-width: 0;
+}
+.code-home[data-editing] .code-block {
+  position: relative;
+  border-radius: var(--card-radius);
+  cursor: grab;
+  outline: 1.5px dashed transparent;
+  outline-offset: 10px;
+  touch-action: none;
+  transition: outline-color var(--motion-fast) var(--ease-standard);
+}
+.code-home[data-editing] .code-block:is(:hover, :focus-visible) {
+  outline-color: color-mix(in oklab, var(--brand-primary) 38%, transparent);
+}
+.code-home[data-editing] .code-block[data-dragging] {
+  cursor: grabbing;
+  outline-color: color-mix(in oklab, var(--brand-primary) 55%, transparent);
+  background: color-mix(in oklab, var(--bg-primary) 88%, transparent);
+}
+/* Nothing inside is pressed while the sections are being arranged. */
+.code-home[data-editing] .code-block > * {
+  pointer-events: none;
+  user-select: none;
+}
+
+.code-usage header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 24px;
+  margin-bottom: 30px;
+}
+.code-usage-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.code-usage-total {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.code-usage-total b {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-variant-numeric: lining-nums;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.code-usage-none {
+  margin-top: 10px;
+  color: var(--text-tertiary);
+}
+.code-usage-none:first-child {
+  margin: 0 0 12px;
+}
+.code-usage-totals dl {
+  display: grid;
+  margin-top: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 12px 24px;
+}
+.code-usage-totals dt {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.code-usage-totals dd {
+  margin-top: 1px;
+  font-size: var(--text-title);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.code-usage-computer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.code-usage-table > .code-usage-computer {
+  margin-top: 16px;
+}
+.code-usage-computer > [role="status"] {
+  color: var(--text-tertiary);
+}
+
+.code-usage-table header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.code-usage-table header > h2 {
+  margin-right: auto;
+}
+.code-usage-table table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.code-usage-table thead th {
+  padding: 8px 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  text-align: right;
+}
+.code-usage-table tbody tr {
+  border-top: 1px solid var(--border-subtle);
+}
+.code-usage-table td {
+  width: 17%;
+  padding: 11px 0;
+  text-align: right;
+}
+.code-usage-table td.code-usage-share {
+  color: var(--text-tertiary);
+}
+.code-usage-table tbody th {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 0;
+  font-weight: 400;
+  text-align: left;
+}
+.code-usage-table thead th:first-child {
+  text-align: left;
+}
+.code-usage-table tbody th span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-usage-table tbody th i {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--maker);
+}
+
+/*
+ * The projects. Each is its own code as an engraving, in the colour it has in
+ * the bars above, and in front of it what the code makes. Running, that comes
+ * up into the light; otherwise it stands low and still.
+ */
+.code-projects > ul {
+  display: grid;
+  margin-top: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(276px, 1fr));
+  gap: 30px 22px;
+}
+.code-card {
+  position: relative;
+  min-width: 0;
+}
+.code-picture {
+  --app-ground: color-mix(in oklab, var(--tone) 5%, var(--card-paper));
+  --app-words: var(--text-primary);
+  --app-1: var(--tone);
+  --app-2: color-mix(in oklab, var(--tone) 55%, var(--app-ground));
+  --app-3: color-mix(in oklab, var(--tone) 30%, var(--app-ground));
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  aspect-ratio: 16 / 10;
+  background:
+    radial-gradient(90% 120% at 100% 100%, color-mix(in oklab, var(--tone) 24%, transparent), transparent 70%),
+    color-mix(in oklab, var(--tone) 7%, var(--card-paper));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 18%, transparent);
+  transition: box-shadow var(--motion-base) var(--ease-standard);
+}
+.code-card:hover .code-picture {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone) 42%, transparent);
+}
+.code-picture-lines {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  width: 78%;
+  height: calc(100% - 16px);
+  fill: none;
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 96%);
+  stroke: var(--tone);
+  stroke-linecap: round;
+  stroke-width: 1.7;
+}
+.code-picture-lines path {
+  opacity: 0.3;
+}
+.code-picture-lines [data-first] {
+  opacity: 0.72;
+}
+.code-picture:not([data-known]) .code-picture-lines path {
+  opacity: 0.16;
+}
+/* Someone is at work in it: a light goes down its lines. */
+.code-picture-light {
+  position: absolute;
+  height: 46%;
+  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--tone) 26%, transparent) 60%, transparent);
+  inset: -46% 0 auto;
+  animation: code-picture-light 2.8s linear infinite;
+}
+@keyframes code-picture-light {
+  to {
+    transform: translateY(330%);
+  }
+}
+.code-picture-window {
+  position: absolute;
+  right: 16px;
+  bottom: -1px;
+  display: flex;
+  width: 62%;
+  height: 72%;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 9px 9px 0 0;
+  background: var(--app-ground);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--tone) 24%, rgb(0 0 0 / 0.08)),
+    0 10px 26px -10px rgb(20 16 10 / 0.34);
+  transform: translateY(16%);
+  transition:
+    box-shadow var(--motion-slow, 320ms) var(--ease-standard),
+    transform var(--motion-slow, 320ms) var(--ease-standard);
+}
+.code-card:hover .code-picture-window {
+  transform: translateY(9%);
+}
+.code-picture[data-live] .code-picture-window,
+.code-card:hover .code-picture[data-live] .code-picture-window {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--tone) 60%, transparent),
+    0 14px 46px -8px color-mix(in oklab, var(--tone) 62%, transparent);
+  transform: none;
+}
+.code-picture-bar {
+  display: flex;
+  height: 15px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  background: color-mix(in oklab, var(--app-words) 9%, var(--app-ground));
+  color: color-mix(in oklab, var(--app-words) 64%, var(--app-ground));
+}
+.code-picture-bar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--app-words) 30%, transparent);
+}
+.code-picture-bar b {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+}
+.code-picture-live {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.code-picture-live iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  background: #fff;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.code-picture-still {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 11px 13px;
+  color: var(--app-words);
+}
+.code-picture-still strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.15;
+}
+.code-picture-words {
+  display: grid;
+  margin-top: 9px;
+  gap: 5px;
+}
+.code-picture-words i {
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--app-words) 20%, transparent);
+}
+.code-picture-words b {
+  width: 34px;
+  height: 11px;
+  margin-top: 4px;
+  border-radius: 4px;
+  background: var(--app-1);
+}
+.code-picture-board {
+  width: 100%;
+  min-height: 0;
+  margin-top: 6px;
+  flex: 1;
+  fill: var(--app-1);
+}
+.code-picture-board [data-last] {
+  fill: var(--app-2);
+}
+.code-picture-window[data-kind="terminal"] {
+  --app-ground: #1b1a18;
+  --app-words: #ece8df;
+}
+.code-picture-still[data-kind="terminal"] {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.code-picture-still code::before {
+  color: var(--tone);
+  content: "> ";
+}
+.code-picture-cursor {
+  display: inline-block;
+  width: 5px;
+  height: 11px;
+  margin-left: 4px;
+  background: var(--tone);
+  vertical-align: -2px;
+}
+.code-card[data-away] .code-picture {
+  opacity: 0.62;
+}
+.code-card-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.code-card-link {
+  min-width: 0;
+  flex: 1;
+  outline: none;
+}
+/* The picture and the words under it open it; its buttons lie above. */
+.code-card-link::after {
+  position: absolute;
+  border-radius: 14px;
+  content: "";
+  inset: 0;
+}
+.code-card-link:focus-visible::after {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.code-card h3 {
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-card-about {
+  display: flex;
+  min-width: 0;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.code-card-about > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-card-when {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.code-card-last {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 6px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.code-card-state,
+.code-card-repo {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-card-repo {
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.code-card-state {
+  color: var(--text-primary);
+}
+.code-card-state i,
+.code-running i,
+.code-app-state i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--success);
+}
+.code-card[data-working] .code-card-state i {
+  background: var(--accent);
+}
+.code-card-acts {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+}
+
+/* ------------------------------------------------------------- one project */
+
+.code-project {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.code-chat {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
 }
 .code-head {
   display: flex;
-  min-height: 56px;
+  min-height: 52px;
   flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 8px 20px;
+  gap: 6px;
+  padding: 6px 12px 6px 8px;
 }
-.code-back {
+.code-head h1 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-title);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* With nothing before it, the title stands over the first words of the chat (.code-column). */
+.code-head h1:first-child {
+  margin-left: max(24px, calc((100% - 740px) / 2 + 24px));
+}
+.code-head-note {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.code-head-ways {
+  display: flex;
+}
+.code-running {
+  display: inline-flex;
+  height: 32px;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.code-running:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.code-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+.code-column {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 8px 32px calc(var(--code-island) + 20px);
+}
+/* The column holds the margins, and the island's light shows through behind the words. */
+.code-column .spectra-conversation {
+  background: transparent;
+}
+.code-column .spectra-conversation > .spectra-page-scroll {
+  padding-inline: 0;
+}
+.code-to-end {
+  position: absolute;
+  bottom: calc(var(--code-island) + 12px);
+  left: 50%;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card);
+  transform: translateX(-50%);
+}
+
+.code-panel {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  padding-bottom: var(--code-island);
+  container: code-panel / inline-size;
+}
+.code-panel-top {
+  display: flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 6px 12px;
+}
+.code-small {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+/* In the panel a small project is only its app, or only its files: the page around it says the rest. */
+.code-small .spectra-artifact-header {
   display: none;
 }
-/* What the Library shows of a project that makes no page. */
+/* The panel has its own way out. */
+.code-small [data-studio-exit] {
+  display: none;
+}
+.code-small .spectra-artifact-main,
+.code-small .spectra-editor-layout {
+  padding: 0;
+}
+.code-small .spectra-artifact-studio[data-blueprint="code"] .code-studio > .spectra-editor-body {
+  padding: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.code-small :is(.code-preview-surface, .code-source-body, .code-sheet, .code-tray) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.code-files-bar {
+  display: flex;
+  min-height: 40px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 4px 16px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+/* In the Library: its app or its README, and the way to where it is worked on. */
+.code-library {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 2px var(--spectra-studio-inline-inset) calc(var(--spectra-composer-safe-area, 72px) + 4px);
+}
+.code-library-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0 10px;
+}
+.code-library-open {
+  background: var(--type-code);
+  color: #fff !important;
+}
+.code-library-open:hover {
+  background: color-mix(in oklab, var(--type-code) 88%, black) !important;
+}
+/* The kind's blue is pale in the dark: dark words read on it. */
+.dark .code-library-open {
+  color: #14161f !important;
+}
+/* Its own room is around it here, so the app inside takes all of it. */
+.code-library-body .spectra-editor-body,
+.code-library-body .code-preview-surface {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+.code-library-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  background: var(--bg-primary);
+}
+
+/* The app, running. */
+.code-app {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.code-app-bar {
+  display: flex;
+  min-height: 40px;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px 6px 18px;
+}
+.code-app-state {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.code-app[data-state="starting"] .code-app-state i {
+  background: var(--accent-gold);
+}
+.code-app-frame {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: #fff;
+  color-scheme: light;
+}
+.code-app-start {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 32px 24px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  text-align: center;
+}
+.code-app-start code {
+  padding: 2px 6px;
+  border-radius: var(--radius-chip);
+  background: var(--bg-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+/* The one filled button here: everything else on the page waits for it. */
+.code-app-button {
+  background: var(--text-primary);
+  color: var(--bg-primary) !important;
+  min-width: 132px;
+}
+.code-app-button:hover {
+  background: color-mix(in oklab, var(--text-primary) 86%, var(--bg-primary)) !important;
+}
+.code-app[data-large] .code-app-button {
+  min-width: 196px;
+  height: 58px;
+  gap: 12px;
+  border-radius: 16px;
+  font-size: 20px;
+}
+.code-app-tail {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 18px 24px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.code-app-tail pre {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+/* What the Library shows of a project: its README. */
 .code-face {
   width: 100%;
   overflow: auto;
@@ -189,120 +990,44 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.code-scroll {
+
+/* ------------------------------------------------------------- the changes */
+
+.code-changes {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.code-changes-list {
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable both-edges;
+  padding: 0 12px 20px 14px;
+  scrollbar-width: thin;
 }
-.code-column {
-  width: 100%;
-  max-width: 800px;
-  margin: 0 auto;
-  padding: 8px 20px 24px;
-}
-.code-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-/* Out of sight, an item is only its height. What is open, or being written, is always drawn. */
-.code-item {
-  min-width: 0;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 40px;
-}
-.code-item[data-open] {
-  content-visibility: visible;
-}
-.code-item[data-kind="user"] {
-  display: flex;
-  justify-content: flex-end;
-  padding: 10px 0 4px;
-}
-.code-said {
-  max-width: 85%;
-  padding: 10px 16px;
-  border-radius: 20px 20px 6px 20px;
-  background: color-mix(in oklab, var(--accent-cyan) 7%, var(--bg-secondary));
-  font-size: var(--text-ui);
-  line-height: 24px;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.code-step-line {
+.code-changed-line {
   display: flex;
   width: 100%;
-  min-width: 0;
-  min-height: 28px;
+  min-height: 34px;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  padding: 0 8px 0 4px;
   border-radius: var(--radius-chip);
-  color: var(--text-secondary);
   font-size: var(--text-caption);
-  text-align: left;
-  outline: none;
-}
-button.code-step-line:hover {
-  color: var(--text-primary);
-}
-button.code-step-line:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring-color);
-}
-.code-step-part {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  border-radius: var(--radius-chip);
-  outline: none;
-}
-button.code-step-part:hover {
-  color: var(--text-primary);
-}
-.code-path {
-  max-width: 100%;
-  border-radius: var(--radius-chip);
   outline: none;
   text-align: left;
 }
-.code-path:hover {
-  color: var(--text-primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.code-changed-line:hover {
+  background: var(--bg-hover);
 }
-.code-step-part:focus-visible,
-.code-path:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring-color);
-}
-.code-step-title {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.code-changed-line:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
 }
 .code-step-chevron {
   flex: none;
   color: var(--text-tertiary);
-}
-.code-step[data-state="running"] > .code-step-line {
-  color: var(--text-primary);
-}
-.code-step-body {
-  display: grid;
-  gap: 8px;
-  padding: 4px 0 6px 24px;
-}
-.code-step-body > * {
-  min-width: 0;
-}
-.code-thinking {
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
+  transition: transform var(--motion-fast) var(--ease-standard);
 }
 .code-count {
   display: inline-flex;
@@ -317,20 +1042,6 @@ button.code-step-part:hover {
 .code-count [data-kind="removed"] {
   color: var(--ink-red);
 }
-.code-output {
-  max-height: 320px;
-  overflow: auto;
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 18px;
-  overflow-wrap: anywhere;
-  scrollbar-width: thin;
-  white-space: pre-wrap;
-}
 .code-note {
   display: flex;
   gap: 8px;
@@ -342,105 +1053,70 @@ button.code-step-part:hover {
 .code-note[data-failed] {
   color: var(--text-primary);
 }
-.code-working {
-  min-height: 28px;
-  padding-top: 10px;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
-}
-
-/* ------------------------------------------------------------ what it asks */
-
-.code-ask {
+.code-onward {
   display: grid;
-  min-width: 0;
-  gap: 10px;
-  padding: 14px 16px 10px;
-  border-radius: var(--radius-card);
-  background: var(--card-paper);
-  box-shadow: var(--card-shadow);
+  flex: none;
+  gap: 8px;
+  padding: 12px 14px max(16px, calc(var(--spectra-composer-safe-area, 0px) + 4px));
+  border-top: 1px solid var(--border-subtle);
 }
-.code-ask > * {
-  min-width: 0;
+.code-onward form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
 }
-.code-ask-head {
+.code-onward textarea {
+  min-height: 36px;
+  max-height: 160px;
+  flex: 1;
+  field-sizing: content;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  font-size: var(--text-ui);
+  outline: none;
+  resize: none;
+}
+.code-onward textarea:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.code-onward textarea::placeholder {
+  color: var(--text-placeholder);
+}
+.code-onward-next {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--text-ui);
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
 }
-.code-ask .code-diff,
-.code-ask .code-output {
-  max-height: 340px;
+.code-onward-note {
+  flex: none;
+  padding: 14px 18px 18px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
 }
-.code-ask-actions {
+.code-pull {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: -12px;
-}
-.code-question {
-  display: grid;
-  gap: 4px;
-  margin-bottom: 12px;
-}
-.code-question legend {
-  margin-bottom: 6px;
-  font-size: var(--text-ui);
-}
-.code-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 7px 8px;
+  min-height: 36px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px 0 6px;
   border-radius: var(--radius-control);
   font-size: var(--text-ui);
 }
-.code-choice:hover,
-.code-choice[data-on] {
+.code-pull:hover {
   background: var(--bg-hover);
 }
-.code-choice input {
-  margin-top: 3px;
-  accent-color: var(--text-primary);
-}
-
-/* -------------------------------------------------------------- the changes */
-
-.code-side {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  border-left: 1px solid var(--border-subtle);
-}
-.code-side > .panel-resizer {
-  left: 0;
-}
-.code-panel {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-}
-.code-changes-list {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 12px 24px 14px;
-  scrollbar-width: thin;
-}
-.code-changed > .code-step-line {
-  min-height: 34px;
-}
-.code-file-name {
-  padding: 4px 0;
-  color: var(--text-secondary);
+.code-pull small {
+  flex: none;
+  color: var(--text-tertiary);
   font-size: var(--text-caption);
-  overflow-wrap: anywhere;
+}
+.code-pull small[data-failed] {
+  color: var(--danger);
 }
 
 .code-diff {
@@ -617,6 +1293,38 @@ button.code-step-part:hover {
   color: var(--text-tertiary);
   font-size: var(--text-caption);
 }
+.code-files-room {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.code-files-open {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+/* With room the tree stays beside the open file; without, the file takes its place. */
+.code-files-room[data-file] > .code-files {
+  max-width: 232px;
+  flex: 0 0 34%;
+  border-right: 1px solid var(--border-subtle);
+}
+@container code-panel (min-width: 641px) {
+  .code-files-back {
+    display: none;
+  }
+}
+@container code-panel (max-width: 640px) {
+  .code-files-room[data-file] > .code-files {
+    display: none;
+  }
+}
+.code-tree-row[data-on] {
+  background: var(--bg-hover);
+  font-weight: 500;
+}
 .code-file {
   display: flex;
   min-height: 0;
@@ -646,6 +1354,12 @@ button.code-step-part:hover {
   padding: 10px 20px 4px;
   background: color-mix(in oklab, var(--warning) 9%, var(--bg-primary));
   font-size: var(--text-caption);
+}
+.code-ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: -12px;
 }
 .code-editor {
   min-height: 0;
@@ -733,28 +1447,11 @@ button.code-step-part:hover {
 /* ------------------------------------------------------------- the terminal */
 
 .code-terminal {
-  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
+  flex: 1;
   flex-direction: column;
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--border-subtle);
-}
-.code-terminal-edge {
-  position: absolute;
-  z-index: 1;
-  top: -4px;
-  right: 0;
-  left: 0;
-  height: 8px;
-  cursor: ns-resize;
-  outline: none;
-  touch-action: none;
-}
-.code-terminal-edge:hover,
-.code-terminal-edge:focus-visible {
-  background: linear-gradient(var(--border-default), var(--border-default)) center / 100% 2px no-repeat;
 }
 .code-screen {
   min-height: 0;
@@ -772,126 +1469,197 @@ button.code-step-part:hover {
   font-size: var(--text-caption);
 }
 
-/* ------------------------------------------------------------- the composer */
-
-.code-dock {
-  position: relative;
-  width: 100%;
-  max-width: 800px;
-  flex: none;
-  margin: 0 auto;
-  padding: 0 20px 18px;
-}
-.code-to-end {
-  position: absolute;
-  right: 20px;
-  bottom: calc(100% + 6px);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-soft);
-}
-.code-composer {
-  display: grid;
-  gap: 4px;
-  padding: 10px 8px 8px 12px;
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-surface);
-  background: var(--card-paper);
-  box-shadow: var(--shadow-soft);
-}
-.code-composer-field {
-  width: 100%;
-  min-height: 34px;
-  resize: none;
-  padding: 6px 4px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--text-ui);
-  line-height: 22px;
-  outline: none;
-}
-.code-composer-field::placeholder {
-  color: var(--text-placeholder);
-}
-.code-composer-foot {
+.code-terminal-broken {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-}
-.code-composer-choices {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  margin-left: -6px;
-}
-.code-choice-button {
-  max-width: 220px;
-  padding: 0 8px;
-  font-size: var(--text-caption);
-}
-.code-problem {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  padding: 0 4px 8px;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
+  gap: 12px;
 }
-.code-new {
+/* A phone's keyboard has no Escape, Tab, Control or arrows. */
+.code-touch-keys {
+  display: none;
+  flex: none;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.code-touch-keys button {
+  min-width: 44px;
+  min-height: 40px;
+  flex: none;
+  padding-inline: 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+}
+.code-touch-keys button:active {
+  background: var(--border-subtle);
+}
+@media (pointer: coarse) {
+  .code-touch-keys {
+    display: flex;
+  }
+  .code-tree-row {
+    height: 42px;
+  }
+  .code-changed-line {
+    min-height: 44px;
+  }
+}
+
+/* ------------------------------------------- another computer, from this device */
+
+.code-let-in-number {
+  padding-block: 8px;
+  font-family: var(--font-mono);
+  font-size: 44px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-align: center;
+}
+.code-let-in-trouble {
+  color: var(--ink-red);
+  font-size: var(--text-ui);
+}
+.code-choose-at {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-ui);
+}
+.code-choose-at b {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-choose-list {
+  height: min(340px, 42vh);
+  overflow-y: auto;
+}
+.code-choose-list li button {
+  display: flex;
   width: 100%;
-  max-width: 760px;
-  margin: auto;
-  padding: 0 20px 12vh;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  text-align: left;
 }
-.code-new-path {
-  padding: 4px 0 20px;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
-  overflow-wrap: anywhere;
+.code-choose-list li button:hover {
+  background: var(--bg-hover);
 }
-.code-new-note {
-  padding: 12px 4px 0;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
+.code-choose-list li span {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* -------------------------------------------------------------- little room */
+/* ------------------------------------- GitHub's sheets */
 
-/* The panel takes the thread's place; closing it gives it back. */
-@container code-page (max-width: 1080px) {
-  .code-thread-frame[data-side] {
-    grid-template-columns: minmax(0, 1fr);
+.code-github-code {
+  display: grid;
+  width: 100%;
+  min-height: 104px;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  border-radius: var(--radius-card, 10px);
+  background: var(--bg-secondary);
+}
+.code-github-code span {
+  font-family: var(--font-mono);
+  font-size: 30px;
+  letter-spacing: 0.08em;
+}
+.code-github-code small {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.code-repositories {
+  max-height: min(420px, 50vh);
+  overflow-y: auto;
+}
+.code-repositories button {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  text-align: left;
+}
+.code-repositories button:hover {
+  background: var(--bg-hover);
+}
+.code-repositories b {
+  display: block;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-repositories small {
+  display: block;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ----------------------------------------------------------------- narrower */
+
+@container code-page (max-width: 760px) {
+  .code-home {
+    gap: 32px;
   }
-  .code-thread-frame[data-side] > .code-main,
-  .code-side > .panel-resizer {
-    display: none;
-  }
-  .code-side {
-    border-left: 0;
+  /* No corner of its own is left for it: it stands over the title. */
+  .code-home > .code-home-side {
+    position: static;
+    margin: 6px 0 -26px -6px;
+    align-self: flex-start;
   }
 }
-/* The list has the page, and a thread opened from it takes its place. */
-@container code-page (max-width: 720px) {
-  .code-list-shell,
-  .code-thread-frame,
-  .code-page > .code-main {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    border-right: 0;
-  }
-  .code-list-shell > .panel-resizer,
-  .code-page[data-open] > .code-list-shell,
-  .code-page:not([data-open]) > .code-main {
+@container code-page (max-width: 520px) {
+  /* The dot says it runs; the title needs the room. */
+  .code-running > span {
     display: none;
   }
-  .code-back {
-    display: grid;
+  .code-running {
+    flex: none;
   }
-  .code-head,
-  .code-column,
-  .code-dock {
-    padding-inline: 12px;
+  .code-usage-table .code-usage-share {
+    display: none;
+  }
+  .code-usage-table td {
+    width: 24%;
+  }
+  /* The title needs the room: Start is its sign, and changes and terminals are one tap away beside the files. */
+  .code-start > span,
+  .code-head-ways > :not(:first-child) {
+    display: none;
+  }
+  .code-start {
+    padding-inline: 9px;
+  }
+  .code-column {
+    padding-inline: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-picture-light {
+    animation: none;
+    opacity: 0;
+  }
+  .code-picture-window {
+    transition: none;
   }
 }

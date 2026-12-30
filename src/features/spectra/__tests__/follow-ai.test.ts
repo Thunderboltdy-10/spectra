@@ -14,13 +14,16 @@ import {
   noteAiLocation,
   noteAiSurface,
   setFollowingAi,
-  setHandIsBusy,
 } from "../collaboration/follow-ai";
 import { spectraBus } from "../events";
 import { clearLandings, pendingLanding } from "../anchors/open-anchor";
 import * as performanceStage from "../collaboration/performance-stage";
 import * as committed from "../collaboration/committed-performances";
+import { takeTurn } from "../hand/line";
 import type { AiPerformance } from "../collaboration/performance";
+
+/** Past the quiet moment an artifact is left up for once nothing more is written in it. */
+const SEEN_MS = 700;
 
 describe("follow AI", () => {
   beforeEach(() => {
@@ -28,38 +31,41 @@ describe("follow AI", () => {
     __resetFollowAi();
   });
 
-  it("keeps following a completed run until its visible performance ends", () => {
+  it("keeps following a completed run until its visible performance ends", async () => {
     vi.useFakeTimers();
     try {
       const playing = vi.spyOn(performanceStage, "isRunPerforming").mockReturnValue(true);
       followAiActor("run");
       endFollowedRun("run");
-      vi.advanceTimersByTime(2_000);
+      await vi.advanceTimersByTimeAsync(2_000);
       expect(isFollowingAi()).toBe(true);
       expect(playing).toHaveBeenCalledWith("run");
       playing.mockReturnValue(false);
-      vi.advanceTimersByTime(250);
+      // A moment to see all of it first.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(isFollowingAi()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
       expect(isFollowingAi()).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 
-  it("keeps watching while the cursor is still pressing its way through a page", () => {
+  it("keeps watching while the cursor is still pressing its way through a page", async () => {
     vi.useFakeTimers();
     try {
       vi.spyOn(performanceStage, "isRunPerforming").mockReturnValue(false);
-      let busy = true;
-      setHandIsBusy(() => busy);
+      let pressed = () => undefined as void;
       followAiActor("run");
+      takeTurn("run", { page: "library", run: () => new Promise<void>((resolve) => { pressed = resolve; }) });
       endFollowedRun("run");
-      vi.advanceTimersByTime(3_000);
+      await vi.advanceTimersByTimeAsync(3_000);
       expect(isFollowingAi()).toBe(true);
-      busy = false;
-      vi.advanceTimersByTime(300);
+      pressed();
+      await vi.advanceTimersByTimeAsync(2_000);
       expect(isFollowingAi()).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 
-  it("goes to a work it wrote out of sight even when it has come back to the one on screen", () => {
+  it("goes to a work it wrote out of sight even when it has come back to the one on screen", async () => {
     vi.useFakeTimers();
     try {
       const opened = openEvents();
@@ -71,7 +77,7 @@ describe("follow AI", () => {
       noteAiLocation({ actorId: "run", artifactId: "sheet" });
       noteAiLocation({ actorId: "run", artifactId: "deck", path: "/slides/2" });
       playing.mockReturnValue(false);
-      vi.advanceTimersByTime(200);
+      await vi.advanceTimersByTimeAsync(SEEN_MS);
       expect(opened).toEqual(["deck", "sheet"]);
       waiting.mockReturnValue([]);
     } finally { vi.useRealTimers(); }
@@ -100,11 +106,14 @@ describe("follow AI", () => {
     return opened;
   }
 
-  it("ignores a late studio frame after its run advances to the next artifact", () => {
+  it("ignores a late studio frame after its run advances to the next artifact", async () => {
+    vi.useFakeTimers();
     const opened = openEvents();
     followAiActor("run");
     noteAiLocation({ actorId: "run", artifactId: "first" });
     noteAiLocation({ actorId: "run", artifactId: "next" });
+    await vi.advanceTimersByTimeAsync(SEEN_MS);
+    vi.useRealTimers();
     noteAiLocation({ actorId: "run", artifactId: "first", path: "/blocks/old/text", refineOnly: true });
     expect(opened).toEqual(["first", "next"]);
     expect(getAiLocation()?.artifactId).toBe("next");
@@ -119,7 +128,7 @@ describe("follow AI", () => {
     expect(isFollowingAi()).toBe(false);
   });
 
-  it("finishes the hand on screen before it moves the view on, then plays the moves in order", () => {
+  it("finishes the hand on screen before it moves the view on, then plays the moves in order", async () => {
     vi.useFakeTimers();
     try {
       const opened = openEvents();
@@ -141,12 +150,10 @@ describe("follow AI", () => {
       expect(navigated).toEqual([]);
       expect(getAiLocation()?.path).toBe("/blocks/3/text");
       playing.mockReturnValue(false);
-      vi.advanceTimersByTime(200);
-      expect(navigated).toEqual(["calendar:mon"]);
-      // A replayed move is news on arrival, so what it placed is shown arriving.
-      expect(getAiSurfaceLocation()).toMatchObject({ target: "mon" });
-      expect(Date.now() - getAiSurfaceLocation()!.updatedAt).toBeLessThan(200);
-      vi.advanceTimersByTime(450);
+      await vi.advanceTimersByTimeAsync(SEEN_MS);
+      // A move shown later is news then, so what it placed is shown arriving.
+      expect(getAiSurfaceLocation()).toMatchObject({ target: "tue" });
+      expect(Date.now() - getAiSurfaceLocation()!.updatedAt).toBeLessThanOrEqual(SEEN_MS);
       expect(navigated).toEqual(["calendar:mon", "calendar:tue"]);
     } finally { vi.useRealTimers(); }
   });
@@ -228,7 +235,7 @@ describe("follow AI", () => {
     expect(getAiSurfaceLocation()).toBeNull();
   });
 
-  it("opens the artifact the AI moves to while following", () => {
+  it("opens the artifact the AI moves to while following", async () => {
     const opened = openEvents();
     setFollowingAi(true);
     noteAiLocation({ artifactId: "art-1", path: "/questions/2/prompt" });
@@ -323,15 +330,18 @@ describe("follow AI", () => {
     expect(opened).toEqual(["art-a"]);
   });
 
-  it("still follows a named actor through followAiActor after a later run appears", () => {
+  it("still follows a named actor through followAiActor after a later run appears", async () => {
     noteAiLocation({ actorId: "run-a", artifactId: "art-a" });
     noteAiLocation({ actorId: "run-b", artifactId: "art-b" });
+    vi.useFakeTimers();
     followAiActor("run-a");
     expect(getFollowedAiActorId()).toBe("run-a");
     const opened = openEvents();
     noteAiLocation({ actorId: "run-b", artifactId: "art-b2" });
     expect(opened).toEqual([]);
     noteAiLocation({ actorId: "run-a", artifactId: "art-a2" });
+    await vi.advanceTimersByTimeAsync(SEEN_MS);
+    vi.useRealTimers();
     expect(opened).toEqual(["art-a2"]);
   });
 

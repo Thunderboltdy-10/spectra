@@ -22,7 +22,7 @@ const EXPIRY_OPTIONS = [
 
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-export function ShareLink({ access }: { access: ShareAccess }) {
+export function ShareLink({ access, space = false }: { access: ShareAccess; space?: boolean }) {
   const [expiry, setExpiry] = useState<(typeof EXPIRY_OPTIONS)[number]["value"]>("never");
   const [madeLink, setMadeLink] = useState<{ url: string; linkId?: string } | null>(null);
   const made = madeLink?.url ?? null;
@@ -51,6 +51,7 @@ export function ShareLink({ access }: { access: ShareAccess }) {
         {links.length
           ? "Anyone with one of these links can view a read-only copy. They cannot edit, comment or see your private context."
           : "Off. Make a link to let anyone view a read-only copy, even outside your school."}
+        {space ? " It shows your own work in this space. What others put in shows only if they have a link for it too." : null}
       </p>
 
       {made ? (

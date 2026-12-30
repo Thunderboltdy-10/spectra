@@ -164,6 +164,19 @@ describe("kept email", () => {
     expect(await me.query(api.mailStore.status, {})).toMatchObject({ failed: [] });
   });
 
+  it("switching one inbox off leaves the others as they are", async () => {
+    const { t, me, outlookId } = await seed();
+    const box = await t.run(async (ctx) => (await ctx.db.query("mailboxes").withIndex("by_connection", (q) => q.eq("connectionId", outlookId)).first())!);
+    await t.mutation(internal.mailStore.keepBatch, { connectionId: outlookId, messages: [email("a", Date.now() - DAY)], removed: [] });
+    const other = await t.run(async (ctx) => {
+      const { _id, _creationTime, ...rest } = box;
+      return ctx.db.insert("mailboxes", { ...rest, address: "other@school.example" });
+    });
+    await me.mutation(api.mailStore.setKeep, { on: false, mailboxId: other });
+    expect(await t.run((ctx) => ctx.db.query("mailMessages").collect())).toHaveLength(1);
+    expect(await t.run(async (ctx) => [(await ctx.db.get(box._id))!.keep !== false, (await ctx.db.get(other))!.keep])).toEqual([true, false]);
+  });
+
   it("switching it off deletes every kept email and stops reading", async () => {
     const { t, me, outlookId } = await seed();
     await t.mutation(internal.mailStore.keepBatch, { connectionId: outlookId, messages: [email("a", Date.now() - DAY)], removed: [] });

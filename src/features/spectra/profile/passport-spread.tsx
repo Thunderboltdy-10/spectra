@@ -7,10 +7,11 @@ import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MEMORY_ALWAYS_GUIDE_CHARS, alwaysLoadedChars, topicLoad, type MemoryHead, type MemoryLoad, type MemoryTopicEntry } from "../../../../shared/memory-files";
+import { FINISHED_WORKS_SLUG, MEMORY_ALWAYS_GUIDE_CHARS, alwaysLoadedChars, topicLoad, withoutSourceTag, type MemoryHead, type MemoryLoad, type MemoryTopicEntry } from "../../../../shared/memory-files";
 import { tellSpectraMemory, type SpectraProfile } from "../data/api";
 import { meaningfulTexts } from "../settings/ui/settings-meaning";
-import { NoteBody, type MemoryChangeSaver } from "./memory-notes";
+import { PassportWorks, usePassportWorks } from "./passport-works";
+import { NoteBody, OwnFileBody, type MemoryChangeSaver } from "./memory-notes";
 import { ProfilePhoto } from "./profile-photo";
 
 /*
@@ -18,8 +19,8 @@ import { ProfilePhoto } from "./profile-photo";
  * booklet in its cover. The left page is who they are, as Spectra tells its
  * AI, with security lines that show in foil only around the pointer while
  * it is over the page, a foil seal and a ghost of the photo the way real
- * passports carry one. The right page lists every note as a bullet, grouped by when it
- * is read, with a search that finds notes by meaning as well as by word. A
+ * passports carry one. The right page has two leaves. Works (passport-works.tsx) are
+ * what was done; Notes lists every note as a bullet, grouped by when it is read, with a search that finds notes by meaning as well as by word. A
  * note opens in place to change; it is forgotten from its row, and the toast
  * that follows can undo it. Telling Spectra something files it as notes.
  */
@@ -138,6 +139,9 @@ const GROUPS: ReadonlyArray<{ load: MemoryLoad; label: string }> = [
   { load: "ask", label: "Read when it comes up" },
 ];
 
+/** The right page has two leaves: what Spectra knows, and what was done. */
+const LEAVES = [{ id: "notes", label: "Notes" }, { id: "works", label: "Works" }] as const;
+
 const fold = (text: string) =>
   text
     .normalize("NFD")
@@ -222,6 +226,30 @@ function NoteRow({
   );
 }
 
+/** The two that are always read and belong to no topic. */
+const OWN_FILES = [
+  { file: "about", label: "About you" },
+  { file: "preferences", label: "How you like help" },
+] as const;
+
+function OwnFileRow({ file, label, value, change }: { file: "about" | "preferences"; label: string; value: string; change: MemoryChangeSaver }) {
+  const [open, setOpen] = useState(false);
+  const lines = value.split("\n").map((line) => line.replace(/^[-*]\s+/, "").trim()).filter(Boolean);
+  return (
+    <li className="passport-note" data-load="always" data-ink="spectra" data-open={open || undefined}>
+      <button type="button" className="passport-note-open" aria-expanded={open} onClick={() => setOpen((now) => !now)}>
+        <span aria-hidden className="passport-bullet" />
+        <span className="passport-note-text">
+          <span className="passport-note-title">{label}</span>
+          <span className="passport-note-summary">{lines.join(" ")}</span>
+        </span>
+      </button>
+      {/* Read again when it was changed elsewhere. */}
+      {open ? <OwnFileBody key={value} file={file} label={label} value={value} change={change} /> : null}
+    </li>
+  );
+}
+
 export function PassportSpread({
   profile,
   head,
@@ -249,15 +277,19 @@ export function PassportSpread({
   const weight = head ? alwaysLoadedChars(head) : 0;
   const share = Math.min(1, weight / MEMORY_ALWAYS_GUIDE_CHARS);
   const heavy = weight > MEMORY_ALWAYS_GUIDE_CHARS;
-  const topics = useMemo(() => head?.topics ?? [], [head]);
-  const firstLine = head?.about.split("\n").find((line) => line.trim())?.trim();
+  // The finished works are remembered as a note of their own, and shown as works here.
+  const topics = useMemo(() => (head?.topics ?? []).filter((topic) => topic.slug !== FINISHED_WORKS_SLUG), [head]);
+  const own = OWN_FILES.map((entry) => ({ ...entry, value: withoutSourceTag(head?.[entry.file] ?? "") })).filter((entry) => entry.value.trim());
+  const firstLine = own.find((entry) => entry.file === "about")?.value.split("\n").find((line) => line.trim())?.trim();
   const guilloche = useGuilloche();
   const lines = machineLines(name, me?.school, topics.length);
   const counts = {
-    always: topics.filter((topic) => topicLoad(topic) === "always").length,
+    always: own.length + topics.filter((topic) => topicLoad(topic) === "always").length,
     passport: topics.filter((topic) => topic.source === "passport").length,
   };
 
+  const works = usePassportWorks();
+  const [leaf, setLeaf] = useState<"notes" | "works">("notes");
   const [query, setQuery] = useState("");
   const search = useNoteSearch(query, topics);
   const shown = search
@@ -266,7 +298,7 @@ export function PassportSpread({
         ...topics.filter((topic) => !search.words.has(topic.slug) && search.byMeaning?.has(topic.slug)),
       ]
     : topics;
-  const groups = GROUPS.map((group) => ({ ...group, topics: shown.filter((topic) => topicLoad(topic) === group.load) })).filter((group) => group.topics.length);
+  const groups = GROUPS.map((group) => ({ ...group, topics: shown.filter((topic) => topicLoad(topic) === group.load), own: group.load === "always" && !search ? own : [] })).filter((group) => group.topics.length + group.own.length);
 
   // The foil lines and the seal follow the pointer; written straight to the element, so moving draws nothing in React.
   const book = useRef<HTMLElement>(null);
@@ -310,7 +342,7 @@ export function PassportSpread({
           <dl>
             <div>
               <dt>Notes</dt>
-              <dd>{topics.length}</dd>
+              <dd>{own.length + topics.length}</dd>
             </div>
             <div>
               <dt>Every message</dt>
@@ -319,6 +351,10 @@ export function PassportSpread({
             <div>
               <dt>From another AI</dt>
               <dd>{counts.passport}</dd>
+            </div>
+            <div>
+              <dt>Works finished</dt>
+              <dd>{works?.finished ?? 0}</dd>
             </div>
           </dl>
           <span aria-hidden className="passport-ghost">
@@ -361,12 +397,28 @@ export function PassportSpread({
 
       <div className="passport-page passport-page--notes">
         <div className="passport-notes-head">
-          <h3>Notes</h3>
-          <Button size="sm" variant="ghost" command="memory.remember" onClick={() => document.getElementById("passport-tell")?.focus()}>
-            <Icon name="add" size={14} />
-            Add a note
-          </Button>
+          <div className="passport-leaves" role="tablist" aria-label="Your passport" onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const next = leaf === "notes" ? "works" : "notes";
+              setLeaf(next);
+              document.getElementById(`passport-leaf-${next}`)?.focus();
+            }}>
+            {LEAVES.map(({ id, label }) => (
+              <button key={id} type="button" role="tab" id={`passport-leaf-${id}`} aria-selected={leaf === id} aria-controls="passport-leaf" tabIndex={leaf === id ? 0 : -1} onClick={() => setLeaf(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {leaf === "notes" ? (
+            <Button size="sm" variant="ghost" command="memory.remember" onClick={() => document.getElementById("passport-tell")?.focus()}>
+              <Icon name="add" size={14} />
+              Add a note
+            </Button>
+          ) : null}
         </div>
+        <div className="passport-leaf" id="passport-leaf" role="tabpanel" aria-labelledby={`passport-leaf-${leaf}`} key={leaf}>
+        {leaf === "works" ? <PassportWorks works={works} /> : <>
         {head?.enabled === false ? (
           <p className="passport-notes-empty">Memory is turned off in Settings, so Spectra isn’t keeping notes about you.</p>
         ) : (
@@ -403,9 +455,12 @@ export function PassportSpread({
             <section key={group.load} className="passport-group" aria-label={group.label}>
               <h4>
                 {group.label}
-                <span>{group.topics.length}</span>
+                <span>{group.own.length + group.topics.length}</span>
               </h4>
               <ul>
+                {group.own.map((entry) => (
+                  <OwnFileRow key={entry.file} {...entry} change={change} />
+                ))}
                 {group.topics.map((topic) => (
                   <NoteRow
                     key={topic.slug}
@@ -421,7 +476,7 @@ export function PassportSpread({
               </ul>
             </section>
           ))}
-          {!topics.length ? (
+          {!topics.length && !own.length ? (
             <p className="passport-notes-empty">
               No notes yet. Spectra writes them as it learns about you, or add one yourself: a goal, how a class works, something to come back to.
             </p>
@@ -434,6 +489,8 @@ export function PassportSpread({
           <li data-ink="you">You</li>
           <li data-ink="passport">Another AI</li>
         </ul>
+        </>}
+        </div>
       </div>
     </section>
   );

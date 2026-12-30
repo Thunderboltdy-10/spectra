@@ -420,7 +420,8 @@ export function compose({ root, world, subject, others, head }: Stage) {
     write(editorPage, "translate", `${(x / grown).toFixed(2)}px ${(y / grown).toFixed(2)}px`);
   };
   const findPlate = () => {
-    const picture = live.querySelector<HTMLElement>(".ProseMirror img");
+    // A picture with a source: the editor puts empty ones of its own between things.
+    const picture = live.querySelector<HTMLElement>(".ProseMirror img[src]");
     const page = live.querySelector<HTMLElement>(".document-page");
     if (!picture || !page || !picture.offsetWidth) return;
     const window = live.getBoundingClientRect();
@@ -498,7 +499,7 @@ export function compose({ root, world, subject, others, head }: Stage) {
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, W, H);
       if (!burstAt || seconds > BURST_SECONDS) return void (canvas.style.visibility = "hidden");
-      drawBurst(ctx, { x: W / 2 + sealSpot.x * u, y: H / 2 + sealSpot.y * u, size: (narrow ? 0.72 : 1.5) * u, colours, slips: narrow ? 80 : 130 }, seconds);
+      drawBurst(ctx, { x: W / 2 + sealSpot.x * u, y: H / 2 + sealSpot.y * u, size: (narrow ? 0.72 : 1.5) * u, colours, slips: narrow ? 24 : 38 }, seconds);
       bursting = requestAnimationFrame(burst);
     };
     cancelAnimationFrame(bursting);

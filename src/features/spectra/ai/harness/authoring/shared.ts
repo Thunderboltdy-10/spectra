@@ -13,6 +13,19 @@ export function defaultIdFactory(): IdFactory {
   return (prefix) => `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 }
 
+/**
+ * The same ids for the same call, wherever it is read: the page draws an
+ * artifact from the words still arriving, and the saved one takes its place
+ * item by item.
+ */
+export function idsOfCall(callId: string): IdFactory {
+  let hash = 2166136261;
+  for (let index = 0; index < callId.length; index += 1) hash = Math.imul(hash ^ callId.charCodeAt(index), 16777619) >>> 0;
+  const own = hash.toString(36).padStart(7, "0");
+  const next = sequentialIdFactory();
+  return (prefix) => next(`${prefix}-${own}`);
+}
+
 /** Deterministic ids for tests. */
 export function sequentialIdFactory(): IdFactory {
   const counts = new Map<string, number>();

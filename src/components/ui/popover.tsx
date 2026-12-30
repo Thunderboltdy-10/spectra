@@ -7,6 +7,7 @@ import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { clearOfIsland, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { useFloatingLayer } from "./layer-context";
+import { HAND_CONTENT, HandOpenProvider, useHandOpen, useOpenedByHand } from "./hand-open";
 import { useBackCloses, usePhone } from "@/features/spectra/shell/phone";
 import { useIslandMark } from "./island-marks";
 import { useSheetDrag } from "./use-sheet-drag";
@@ -18,7 +19,14 @@ import { useSheetDrag } from "./use-sheet-drag";
  * primitive. Feature code supplies the content and names a layer; it never
  * negotiates a numeric z-index or installs document-level pointer listeners.
  */
-const Popover = PopoverPrimitive.Root;
+function Popover({ children, modal, ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
+  const { byHand, ...state } = useHandOpen(props);
+  return (
+    <PopoverPrimitive.Root modal={byHand ? false : modal} {...state}>
+      <HandOpenProvider value={byHand}>{children}</HandOpenProvider>
+    </PopoverPrimitive.Root>
+  );
+}
 const PopoverTrigger = PopoverPrimitive.Trigger;
 const PopoverAnchor = PopoverPrimitive.Anchor;
 const PopoverClose = PopoverPrimitive.Close;
@@ -115,6 +123,7 @@ const PopoverContent = React.forwardRef<
     ref,
   ) => {
     const asSheet = usePhone() && sheet;
+    const byHand = useOpenedByHand();
     const layer = useFloatingLayer(explicitLayer);
     const [root, setRoot] = React.useState<HTMLDivElement | null>(null);
     useScrollThroughLock(root);
@@ -141,8 +150,9 @@ const PopoverContent = React.forwardRef<
           )}
           {...(asSheet ? { "data-dialog-sheet": "" } : {})}
           {...props}
+          {...(byHand ? HAND_CONTENT : {})}
         >
-          {asSheet ? <SheetGrip /> : null}
+          {asSheet && !byHand ? <SheetGrip /> : null}
           {closable ? (
             <span className="pointer-events-none sticky top-0 z-chrome -mb-8 flex h-8 justify-end">
               <PopoverPrimitive.Close

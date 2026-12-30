@@ -20,6 +20,15 @@ describe("the Library's sections in the list", () => {
     ]);
   });
 
+  it("puts what is completed right under what is in progress, whose heading counts only what goes on", () => {
+    const sections = topSections({ top: [], workspaces: [node("ws", "workspace")], recent: [], units: [unit("a"), { ...unit("just"), status: "completed" }], completed: [unit("old")], tasks: [], now });
+    expect(sections.map((section) => [section.label, section.count ?? section.rows.length, section.rows.map((row) => row.key)])).toEqual([
+      ["In progress", 1, ["unit:a", "unit:just"]],
+      ["Work completed", 1, ["unit:old"]],
+      ["Spaces", 1, ["ws"]],
+    ]);
+  });
+
   it("shows inside a place only the works that use something kept there", () => {
     const sections = placeSections({ folders: [node("f", "folder")], contents: [node("a")], units: [unit("here", "s-a"), unit("elsewhere")], now });
     expect(sections[0]!.rows.map((row) => row.key)).toEqual(["unit:here"]);
@@ -27,6 +36,6 @@ describe("the Library's sections in the list", () => {
 
   it("keeps a folded section's heading and count, without its rows", () => {
     const entries = entriesOf(workSections([unit("a")], [unit("b"), unit("c")]), new Set(["works:completed"]));
-    expect(entries.map((entry) => (entry.kind === "heading" ? [entry.label, entry.count, entry.folded] : entry.key))).toEqual([["In progress", 1, false], "unit:a", ["Completed", 2, true]]);
+    expect(entries.map((entry) => (entry.kind === "heading" ? [entry.label, entry.count, entry.folded] : entry.key))).toEqual([["In progress", 1, false], "unit:a", ["Work completed", 2, true]]);
   });
 });

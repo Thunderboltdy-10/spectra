@@ -50,6 +50,9 @@ const ARRIVAL_CLASS = {
   placed: "spectra-ai-placed",
 } as const;
 
+/** What has a mark or lines of its own, there before any words are. */
+const LINED = new Set(["listItem", "taskItem", "tableRow"]);
+
 /** Above this many places differing, the block is mid-rewrite; show the room's text. */
 const MAX_HUNKS = 12;
 
@@ -153,6 +156,42 @@ function hunksByLine(held: string, text: string) {
   });
 }
 
+/** Enough of a line's start (or of the end before it) to know it by. */
+const LINE_MARK = 14;
+
+/**
+ * Words saved with their lines run together, a line for each of the page's own:
+ * a line is known by how it starts, or by how the one before it ends. One not
+ * written yet is empty. Null when a line cannot be told apart.
+ */
+export function linesLike(text: string, page: readonly string[]): string[] | null {
+  const lines: string[] = [];
+  let from = 0;
+  for (let index = 1; index < page.length; index += 1) {
+    const [start, end] = [page[index]!.slice(0, LINE_MARK), page[index - 1]!.slice(-LINE_MARK)];
+    let cut = start ? text.indexOf(start, from) : -1;
+    if (cut < 0 && end) {
+      const after = text.indexOf(end, from);
+      if (after >= 0) cut = after + end.length;
+    }
+    // Only its first letters are there so far.
+    for (let length = Math.min(start.length, text.length - from); cut < 0 && length > 0; length -= 1)
+      if (length > 2 && text.endsWith(start.slice(0, length))) cut = text.length - length;
+    if (cut < 0) {
+      // The words stop in the line before this one, or it was rewritten from end to end.
+      const rest = page.slice(index).find((line) => line.length >= LINE_MARK && text.indexOf(line.slice(0, LINE_MARK), from) >= 0);
+      if (rest) return null;
+      lines.push(text.slice(from));
+      from = text.length;
+      continue;
+    }
+    lines.push(text.slice(from, cut));
+    from = cut;
+  }
+  lines.push(text.slice(from));
+  return lines;
+}
+
 /** A word that has just been written: where it is in its block, and when it is dry. */
 type Ink = { block: string; from: number; word: string; delay: number; until: number };
 /** One word follows another by this long, however many arrive at once. */
@@ -201,8 +240,12 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
       );
       continue;
     }
-    const glyphs = glyphsOf(block.node, block.pos);
-    const held = glyphs.map((glyph) => glyph.char).join("");
+    const lined = glyphsOf(block.node, block.pos);
+    // A list with bold or linked words is saved with its items run together: it is read the same way here.
+    const run = lined.filter((glyph) => glyph.pos !== null);
+    const said = (glyphs: readonly Glyph[]) => glyphs.map((glyph) => glyph.char).join("");
+    let glyphs = target.over && run.length < lined.length && !target.over.includes(said(lined)) && target.over.includes(said(run)) ? run : lined;
+    let held = said(glyphs);
     // Reworded in the room already, the words are drawn in instead: ink on some of them only would look torn.
     for (const ink of (target.over?.length ?? 0) > 2 ? [] : wet) {
       // Only where the page has the same words at the same place: anything else is someone's own.
@@ -212,17 +255,29 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
         decorations.push(Decoration.inline(first, last + 1, { class: "spectra-ink", ...(ink.delay ? { style: `animation-delay:${ink.delay}ms` } : {}) }));
     }
     if (held === target.text || (target.over && !target.over.includes(held))) continue;
+    let { text } = target;
+    /** How much of the page's own words is reached; what is drawn after them is not there yet. */
+    let reached: number | null = held.startsWith(text) ? text.length : null;
+    if (reached === null && glyphs === run && run.length < lined.length) {
+      const page = said(lined).split("\n");
+      const lines = linesLike(text, page);
+      if (lines) {
+        [glyphs, held, text] = [lined, said(lined), lines.join("\n")];
+        const last = lines.findLastIndex(Boolean);
+        if (last < lines.length - 1) reached = page.slice(0, last + 1).join("\n").length;
+      }
+    }
     // Written so far, word by word to its end: everything after that point is still to come.
-    const reaching = held.startsWith(target.text);
+    const reaching = held.startsWith(text);
     // A table gaining or losing cells is shown as the room has it: words drawn in would land in the wrong cell.
-    if (!reaching && block.node.type.name === "table" && held.split("\n").length !== target.text.split("\n").length) continue;
-    const hunks = reaching ? [{ start: target.text.length, removed: held.slice(target.text.length), inserted: "" }] : hunksByLine(held, target.text);
+    if (!reaching && block.node.type.name === "table" && held.split("\n").length !== text.split("\n").length) continue;
+    const hunks = reaching ? [{ start: text.length, removed: held.slice(text.length), inserted: "" }] : hunksByLine(held, text);
     const end = block.pos + block.node.nodeSize - 1;
     if (!hunks) {
       // Rewritten through and through (a paragraph turned into a list, say):
       // the room's words are hidden and the writer's are drawn in whole.
       hideAll(decorations, glyphs);
-      if (target.text) decorations.push(Decoration.widget(Math.min(end, block.pos + 1), writtenWidget(target.text), { side: -1, key: `spectra-ai-written:${block.pos}:whole:${target.text.length}` }));
+      if (text) decorations.push(Decoration.widget(Math.min(end, block.pos + 1), writtenWidget(text), { side: -1, key: `spectra-ai-written:${block.pos}:whole:${text.length}` }));
       continue;
     }
     const positionAt = (offset: number) => {
@@ -238,12 +293,16 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
         if (glyphs[index]!.pos !== null) return glyphs[index]!.pos! + 1;
       return Math.min(end, block.pos + 1);
     };
-    // What is drawn further on (an equation, a caption's number) is not there yet either.
-    if (reaching) {
-      const reached = positionAt(target.text.length);
+    // What is drawn further on (an equation, a caption's number, the mark of an item, a row) is not there yet either.
+    if (reached !== null) {
+      const from = positionAt(reached);
       block.node.descendants((node, offset) => {
         const pos = block.pos + 1 + offset;
-        if (node.isInline && node.isLeaf && !node.isText && pos >= reached)
+        if (LINED.has(node.type.name) && pos >= from) {
+          decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: "spectra-ai-unwritten", [UNWRITTEN_ATTRIBUTE]: "true" }));
+          return false;
+        }
+        if (node.isInline && node.isLeaf && !node.isText && pos >= from)
           decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: "spectra-ai-unwritten", [UNWRITTEN_ATTRIBUTE]: "true" }));
       });
     }

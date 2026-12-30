@@ -1,5 +1,6 @@
 import { Folder, FolderOpen, Link2, MessageSquare, Layers, type GlyphIcon } from "@/components/icons/glyph-icons";
 import { workTypeMeta } from "../components/artifact-card";
+import { VISUAL } from "../../../../shared/saved-visual";
 import { presentWork } from "../artifacts/presentation";
 import type { ArtifactCardView } from "../components/artifact-card";
 import type { TreeNode } from "./tree-client";
@@ -97,7 +98,9 @@ export function nodeIdentity(node: TreeNode, open = false): NodeIdentity {
 /** The set of blueprint keys a type filter can offer, in the order they read. */
 export const workTypeFilters = Object.entries(workTypeMeta)
   .filter(([key]) => key !== "thread_reference")
-  .map(([key, meta]) => ({ key, label: meta.label, icon: meta.icon }));
+  // A visual is kept as code and is a kind of its own to everyone who looks for one.
+  .flatMap(([key, meta]) => (key === "code" ? [{ ...meta, key }, { ...presentWork("code", undefined, VISUAL), key: VISUAL }] : [{ ...meta, key }]))
+  .map(({ key, label, icon }) => ({ key, label, icon }));
 
 // One formatter for every card: building one per date was a good part of a shelf's first draw.
 let dayMonth: Intl.DateTimeFormat | undefined;

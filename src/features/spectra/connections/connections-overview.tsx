@@ -8,6 +8,8 @@ import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { appPage } from "../app-map";
+import { pressUpdate } from "../ai/program-update";
+import { PROVIDER_LABEL, useAgentRuntimeStatus } from "../ai/use-agent-runtime";
 import { useLastAnswer } from "../data/use-last-answer";
 import { NeedsYouRow, useNeedsYou } from "../sync/needs-you";
 import { SYNC_STATES } from "../sync/states";
@@ -61,6 +63,18 @@ export function ConnectionsOverview() {
       }];
     return [];
   });
+  // Spectra for desktop updates Codex and Claude Code by itself; only what didn't work needs a person.
+  const programs = useAgentRuntimeStatus();
+  for (const provider of ["codex", "claude"] as const) {
+    const update = programs?.[provider].update;
+    if (update?.is !== "failed" || !update.can) continue;
+    issues.push({
+      id: `update-${provider}`,
+      title: `${PROVIDER_LABEL[provider]} couldn't be updated${update.newest ? ` to ${update.newest}` : ""}`,
+      detail: update.why ?? "Spectra tries once more by itself. You can try now.",
+      fix: { label: "Try again", run: () => void pressUpdate(provider) },
+    });
+  }
   const fromList = needs?.entries ?? [];
   const shownIssues = issues.slice(0, 3);
   const shownEntries = fromList.slice(0, Math.max(0, 3 - shownIssues.length));

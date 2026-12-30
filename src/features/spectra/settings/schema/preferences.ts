@@ -1,4 +1,7 @@
 import * as z from "zod";
+import { DEFAULT_PROFILE, PERMISSION_ROWS, PROFILES } from "../../../../../shared/permissions";
+import { CHOICE_CHARS } from "../../../../../shared/models";
+import { SIGNATURES } from "../../collaboration/signature";
 import { PERMISSION_AREAS } from "./ai-permissions";
 import { lazily } from "../../../../lib/lazily";
 
@@ -37,16 +40,25 @@ const aiSchema = z.object({
   autoRouteSpecialists: z.boolean().default(true),
   parallelSafeReads: z.boolean().default(true),
   researchDepth: z.enum(["automatic", "quick", "verified", "deep"]).default("automatic"),
-  /** Whose inference runs this person's work: Spectra's, or their own Codex or Claude Code. */
+  /** Which model answers, which its helpers use, and what goes on at a limit (shared/models.ts). One that was never chosen isn't there. */
+  models: z
+    .object({
+      main: z.string().max(CHOICE_CHARS).optional().catch(undefined),
+      helpers: z.string().max(CHOICE_CHARS).optional().catch(undefined),
+      simple: z.string().max(CHOICE_CHARS).optional().catch(undefined),
+      atLimit: z.array(z.string().max(CHOICE_CHARS)).max(8).optional().catch(undefined),
+    })
+    .default({}),
+  /** Of the time before `models`: read by `readModelSettings`, no longer written. */
   runtime: z.enum(["spectra", "codex", "claude"]).default("spectra"),
-  /** False until this person picks one, so their own subscription can become the default when it's found. */
-  runtimeChosen: z.boolean().default(false),
-  /** What to try, in order, when the chosen runtime can't answer. Empty stops the run. */
   runtimeThen: z.array(z.enum(["codex", "claude", "spectra"])).max(3).default(["spectra"]),
-  /** Empty is the CLI's default for this account. */
   codexModel: z.string().max(120).default(""),
   claudeModel: z.string().max(120).default(""),
+  /** False until this person picks a model, so their own Claude or ChatGPT can become the default when it's found. */
+  runtimeChosen: z.boolean().default(false),
   thinking: z.enum(["low", "medium", "high"]).default("medium"),
+  /** The level chosen for one model, by its name (ai/thinking-levels.ts); a model not in it goes by `thinking`. */
+  thinkingFor: z.record(z.string().max(140), z.string().max(16)).default({}),
   /** How fast the work plays on this person's screen. The edit is saved either way. */
   workSpeed: z.enum(["slow", "medium", "fast"]).default("fast"),
   followSpeed: z.enum(["slow", "medium", "fast"]).default("fast"),
@@ -54,11 +66,20 @@ const aiSchema = z.object({
   notifyRequiredInput: z.boolean().default(true),
   notifyRunCompletion: z.boolean().default(true),
   retainCompletedRunTabs: z.boolean().default(true),
+  /** The colour this person and their AI go by, in everything drawn for either (collaboration/signature.ts). */
+  signature: z.enum(["auto", ...SIGNATURES]).default("auto"),
+  /** How long the card of a finished chat, and a question, stay over the island by themselves, in seconds (island/card-life.ts). Put away, they wait on their tab. */
+  islandFinished: z.enum(["5", "10", "15", "30", "60", "stay", "never"]).default("15"),
+  islandQuestions: z.enum(["5", "10", "15", "30", "60", "stay", "never"]).default("15"),
   completedRunRetentionMinutes: z.number().int().min(5).max(1_440).default(30),
   expandRequiredInput: z.boolean().default(true),
   newThreadShortcut: z.enum(["modifier_enter", "shift_enter", "menu_only"]).default("modifier_enter"),
   showProviderDiagnostics: z.boolean().default(false),
-  // Set only by the user: Settings, or "Always allow" on a Change approval (07, "Permissions").
+  // What an AI may do (shared/permissions.ts). Set only by the user: Settings, Setup or the command menu.
+  permissionProfile: z.enum(PROFILES).default(DEFAULT_PROFILE),
+  /** The rows that differ from the profile. Any makes it Custom. */
+  permissionRows: z.array(z.object({ row: z.enum(PERMISSION_ROWS), answer: z.enum(["allow", "ask", "off"]) })).max(PERMISSION_ROWS.length).default([]),
+  /** The two older choices. Still read, and they only narrow; cleared by the next choice. */
   permissionAskFirst: z.array(z.enum(PERMISSION_AREAS)).max(PERMISSION_AREAS.length).default([]),
   permissionReadOff: z.array(z.enum(PERMISSION_AREAS)).max(PERMISSION_AREAS.length).default([]),
   /** Every edit waits in the artifact as a suggestion, asked for or not (docs/ai/HARNESS.md, "Suggested edits"). */
@@ -125,6 +146,11 @@ const appearanceSchema = z.object({
   folderLookFlipped: z.array(z.string().max(64)).max(300).default([]),
   /** Home's sections in this person's order, each shown or not (Edit view); empty is Spectra's own Home. */
   homeSections: z
+    .array(z.object({ id: z.string().max(32), shown: z.boolean() }))
+    .max(16)
+    .default([]),
+  /** The same for the home of Code. */
+  codeSections: z
     .array(z.object({ id: z.string().max(32), shown: z.boolean() }))
     .max(16)
     .default([]),
@@ -510,6 +536,14 @@ export function restoreDefaultPreferences(
 ): SpectraPreferences {
   return {
     ...DEFAULT_SPECTRA_PREFERENCES,
+    // What an AI may do is chosen on its own page, never widened along with the rest.
+    ai: {
+      ...DEFAULT_SPECTRA_PREFERENCES.ai,
+      permissionProfile: current.ai.permissionProfile,
+      permissionRows: [...current.ai.permissionRows],
+      permissionAskFirst: [...current.ai.permissionAskFirst],
+      permissionReadOff: [...current.ai.permissionReadOff],
+    },
     integrations: {
       ...DEFAULT_SPECTRA_PREFERENCES.integrations,
       classShelvesStatus: current.integrations.classShelvesStatus,

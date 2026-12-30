@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const io = vi.hoisted(() => ({ query: vi.fn(), fetch: vi.fn(), sockets: [] as string[] }));
+const io = vi.hoisted(() => ({ query: vi.fn(), fetch: vi.fn(), sockets: [] as string[], silent: 0 }));
 vi.mock("@/lib/convex-server", () => ({ convexQuery: io.query }));
 vi.mock("@/lib/env", () => ({ getConvexUrl: () => "http://fixture-convex" }));
 vi.mock("node:fs", () => ({ readFileSync: () => "dummy-relay-token" }));
@@ -7,14 +7,14 @@ vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
   return { default: class extends EventEmitter {
     constructor(url: string) { super(); io.sockets.push(url); queueMicrotask(() => this.emit("open")); }
-    send() { this.emit("message", JSON.stringify({ result: { names: ["other-account-folder"] } })); }
+    send() { if (io.silent > 0) { io.silent -= 1; return; } this.emit("message", JSON.stringify({ result: { names: ["other-account-folder"], storeId: "store-1" } })); }
     close() {}
   } };
 });
-import { deviceRoomEndpoint, deviceStoreCall } from "../device-store";
+import { deviceRoomEndpoint, deviceStoreCall, reachableDeviceStore } from "../device-store";
 
 beforeEach(() => {
-  io.query.mockReset(); io.fetch.mockReset(); io.sockets.length = 0;
+  io.query.mockReset(); io.fetch.mockReset(); io.sockets.length = 0; io.silent = 0;
   vi.stubEnv("SPECTRA_AGENT_HUB_URL", undefined);
   vi.stubGlobal("fetch", io.fetch);
   io.fetch.mockResolvedValue({ ok: true, json: async () => ({ deviceId: "paired-device", generation: "pairing-1", accountId: "actor", deployment: "http://fixture-convex/" }) });
@@ -57,6 +57,19 @@ it("binds the correct account's local store to the exact device and pairing", as
   expect(io.sockets).toEqual(["ws://127.0.0.1:47615/v1/store?deviceId=paired-device&generation=pairing-1"]);
 });
 
+it("takes what is for one computer only to that one", async () => {
+  io.query.mockResolvedValue("actor");
+  await expect(deviceStoreCall("actor", "code", {}, undefined, null, "another-device", true)).rejects.toThrow("another computer");
+  await expect(deviceStoreCall("actor", "code", {}, undefined, null, null, true)).rejects.toThrow("No computer was named");
+  expect(io.sockets).toEqual([]);
+  await deviceStoreCall("actor", "code", {}, undefined, null, "paired-device", true);
+  expect(io.sockets).toHaveLength(1);
+  vi.stubEnv("SPECTRA_AGENT_HUB_URL", "wss://hub");
+  vi.stubEnv("SPECTRA_COLLAB_TOKEN_SECRET", "s".repeat(40));
+  await deviceStoreCall("actor", "code", {}, undefined, null, "another-device", true);
+  expect(io.sockets[1]).toBe("wss://hub/_spectra/agent-hub/server?provider=store-at&computer=another-device");
+});
+
 it("keeps the operation timeout across a stalled ownership preflight", async () => {
   vi.useFakeTimers();
   let resolve!: (owner: string) => void;
@@ -67,6 +80,19 @@ it("keeps the operation timeout across a stalled ownership preflight", async () 
   resolve("actor");
   await vi.runAllTimersAsync();
   expect(io.sockets).toEqual([]);
+});
+
+it("asks a busy computer once more before calling it away", async () => {
+  vi.useFakeTimers();
+  io.query.mockResolvedValue("actor");
+  io.silent = 1;
+  const busy = reachableDeviceStore("actor");
+  await vi.advanceTimersByTimeAsync(2_600);
+  expect(await busy).toBe("store-1");
+  io.silent = 2;
+  const gone = reachableDeviceStore("actor");
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(await gone).toBeNull();
 });
 
 it("preserves the hosted account-ticket path without local preflight", async () => {

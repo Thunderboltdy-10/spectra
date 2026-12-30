@@ -4,10 +4,20 @@ import { vUiObservation, vUiObserverInterests } from "./spectraUiObservationSche
 import { providerProjectionIntent, providerProjectionReceipt } from "./managebacProjectionContract";
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
 import { vMeteredCost, vTokenKinds } from "./aiCostSchema";
+import { agentSessionTables, threadAgentFields } from "./agentSessionSchema";
+import { aiModelTables, threadModelFields } from "./aiModelsSchema";
+import { codeTables, vCodeProject } from "./codeSchema";
+import { activityCountTables } from "./activityCountsSchema";
+import { backgroundTables } from "./backgroundWorkSchema";
+import { mailWorkTables } from "./mailWorkSchema";
+import { finishedWorkTables } from "./finishedWorkSchema";
+import { scheduleTables } from "./schedulesSchema";
+import { deviceJobTables } from "./deviceJobsSchema";
+import { vDeviceProgram } from "./devicePrograms";
 import { briefSettledValidator, briefSuggestionValidator, weekReviewFields } from "./dailyBriefSchema";
 import { vProposalApplied, vProposalStep } from "./proposalSchema";
 import { suggestedChange, suggestedSource } from "./suggestedEditSchema";
-import { workArrangement, workUnitFields } from "./workUnitSchema";
+import { workArrangement, workReceipts, workUnitFields } from "./workUnitSchema";
 import { vAside } from "./asideShared";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
@@ -37,6 +47,15 @@ const externalRecordSourceState = v.union(
 );
 
 export default defineSchema({
+  ...codeTables,
+  ...activityCountTables,
+  ...agentSessionTables,
+  ...aiModelTables,
+  ...deviceJobTables,
+  ...backgroundTables,
+  ...mailWorkTables,
+  ...finishedWorkTables,
+  ...scheduleTables,
   schools: defineTable({
     name: v.string(),
     slug: v.string(),
@@ -67,6 +86,8 @@ export default defineSchema({
     .index("by_status", ["status"]),
 
   accounts: defineTable({
+    /** The sign-in tickets lately given to Spectra for desktop: what began with one is no proof (signInTickets.ts). */
+    signInTickets: v.optional(v.array(v.object({ from: v.number(), until: v.number() }))),
     /** Where new work is kept. Unset until they've been asked. */
     workStorage: v.optional(v.union(v.literal("device_backup"), v.literal("device_only"), v.literal("cloud"))),
     workBackupEveryHours: v.optional(v.number()),
@@ -160,16 +181,23 @@ export default defineSchema({
     notFor: v.optional(v.array(v.id("spectraArtifacts"))),
     /** The press or request that started it, so a repeat finds the same one. */
     startKey: v.optional(v.string()),
+    /** It is a code project: listed on the Code page, never among the works (convex/codeProjects.ts). */
+    code: v.optional(vCodeProject),
+    /** Shared with other people since then (convex/sharedPlaces.ts). */
+    sharedAt: v.optional(v.number()),
+    /** Its owner saw what the others did until then. */
+    seenAt: v.optional(v.number()),
     /** Taken away by its owner; it can come back until `threadsEndAt`. */
     removedAt: v.optional(v.number()),
     /** Finished or taken away: when its conversations are deleted, and a work taken away with them (`sweepEndedWorks`). Never its artifacts. */
     threadsEndAt: v.optional(v.number()),
     /** The last edits made through an assistant, so a repeat answers the same. */
-    receipts: v.optional(v.array(v.object({ key: v.string(), digest: v.string(), revision: v.number(), changed: v.array(v.string()) }))),
+    receipts: v.optional(workReceipts),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_owner_updated", ["ownerAccountId", "updatedAt"])
+    .index("by_owner_code", ["ownerAccountId", "code.artifactId"])
     .index("by_threads_end", ["threadsEndAt"]),
 
   /** One person's suggested edits in one artifact: how many wait, and when Spectra last worked ahead there. */
@@ -180,7 +208,10 @@ export default defineSchema({
     waiting: v.number(),
     why: v.optional(v.string()),
     source: suggestedSource,
+    /** Up to when Spectra has read it and its work, working ahead. */
     preparedAt: v.optional(v.number()),
+    /** What it read then, as a mark: the same again needs no AI. */
+    preparedMark: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index("by_artifact_owner", ["artifactId", "ownerAccountId"])
@@ -489,6 +520,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
+    .index("by_screenshot", ["screenshotStorageId"])
     .index("by_school_status", ["schoolId", "status", "createdAt"])
     .index("by_reporter_created", ["reporterAccountId", "createdAt"])
     .index("by_status_created", ["status", "createdAt"])
@@ -601,6 +633,25 @@ export default defineSchema({
     updatedByAccountId: v.id("accounts"),
     updatedAt: v.number(),
   }).index("by_scope", ["scope"]),
+
+  /** Whether the first model behind Spectra AI answers now: one row (convex/modelBackends.ts). */
+  modelBackends: defineTable({
+    /** A mark of the key in use: with another key everything starts again. */
+    key: v.string(),
+    open: v.boolean(),
+    reason: v.optional(v.string()),
+    status: v.optional(v.number()),
+    /** Failures in a row; each doubles the wait. */
+    failures: v.number(),
+    /** Since when it is left alone, and when it is tried again. */
+    since: v.optional(v.number()),
+    until: v.optional(v.number()),
+    /** One worker is trying it now. */
+    tryingUntil: v.optional(v.number()),
+    /** Requests it didn't take, which close it only when several come together. */
+    refusals: v.optional(v.object({ from: v.number(), count: v.number() })),
+    updatedAt: v.number(),
+  }),
 
   /** Calls each computer made to Spectra in a day, from its health reports (convex/costCanary.ts). */
   bridgeDailyCalls: defineTable({
@@ -861,6 +912,8 @@ export default defineSchema({
       v.literal("workspace"),
       v.literal("artifact"),
       v.literal("agent"),
+      v.literal("folder"),
+      v.literal("work"),
     ),
     resourceId: v.string(),
     principalType: v.union(
@@ -914,6 +967,8 @@ export default defineSchema({
       v.literal("workspace"),
       v.literal("artifact"),
       v.literal("agent"),
+      v.literal("folder"),
+      v.literal("work"),
     ),
     resourceId: v.string(),
     inviterAccountId: v.id("accounts"),
@@ -948,6 +1003,51 @@ export default defineSchema({
       "resourceId",
       "inviteeAccountId",
     ]),
+
+  /**
+   * An artifact of somebody a folder, a work or a space is shared with, put in
+   * it by them for everybody in it (convex/placeAccess.ts). It stays in their own
+   * Library; what its owner puts there needs no row.
+   */
+  sharedPlaceItems: defineTable({
+    placeType: v.union(v.literal("folder"), v.literal("work"), v.literal("space")),
+    placeId: v.string(),
+    artifactId: v.id("spectraArtifacts"),
+    /** Whose artifact it is, and who put it there. */
+    accountId: v.id("accounts"),
+    createdAt: v.number(),
+  })
+    .index("by_place", ["placeType", "placeId", "createdAt"])
+    .index("by_artifact", ["artifactId"])
+    .index("by_account", ["accountId"]),
+
+  /** What a shared work is for one of the people it is shared with: their own chat and how they left it. Its owner's are on the work. */
+  workMembers: defineTable({
+    workUnitId: v.id("workUnits"),
+    accountId: v.id("accounts"),
+    mainThreadId: v.optional(v.id("spectraThreads")),
+    arrangement: v.optional(workArrangement),
+    seenAt: v.optional(v.number()),
+    /** As on the work itself: the last edits they made through an assistant. */
+    receipts: v.optional(workReceipts),
+    joinedAt: v.number(),
+  })
+    .index("by_work", ["workUnitId", "accountId"])
+    .index("by_account", ["accountId", "joinedAt"]),
+
+  /** What was changed in a shared work, and by whom. Only the changes themselves: nothing said in anybody's chat. */
+  workLog: defineTable({
+    workUnitId: v.id("workUnits"),
+    accountId: v.id("accounts"),
+    /** Their Spectra did it for them. */
+    byAi: v.optional(v.boolean()),
+    kind: v.string(),
+    text: v.optional(v.string()),
+    artifactId: v.optional(v.id("spectraArtifacts")),
+    at: v.number(),
+  })
+    .index("by_work", ["workUnitId", "at"])
+    .index("by_account", ["accountId"]),
 
   artifactAccessOverrides: defineTable({
     schoolId: v.optional(v.id("schools")),
@@ -1225,8 +1325,8 @@ export default defineSchema({
     scope: v.union(v.literal("everyone"), v.literal("school"), v.literal("person")),
     schoolId: v.optional(v.id("schools")),
     accountId: v.optional(v.id("accounts")),
-    limit: v.union(v.literal("ai_month"), v.literal("storage")),
-    /** Millionths of a dollar for AI, bytes for storage. */
+    limit: v.union(v.literal("ai_month"), v.literal("storage"), v.literal("helpers_thread"), v.literal("helpers_project")),
+    /** Millionths of a dollar for AI, bytes for storage, how many for helpers. */
     value: v.number(),
     /** The end its setter chose: midnight after that day, in the school's time zone. */
     until: v.optional(v.number()),
@@ -1246,6 +1346,12 @@ export default defineSchema({
     accountId: v.id("accounts"),
     bytes: v.number(),
     updatedAt: v.number(),
+  }).index("by_account", ["accountId"]),
+
+  /** When a person's Code page last had prices looked up (aiUsage.ts), so a loop can't ask outside over and over. */
+  priceAsks: defineTable({
+    accountId: v.id("accounts"),
+    askedAt: v.number(),
   }).index("by_account", ["accountId"]),
 
   secretRecords: defineTable({
@@ -2392,6 +2498,11 @@ export default defineSchema({
     checkedAt: v.optional(v.number()),
     /** Set by a push or Sync now; the next fetch clears it. */
     changedAt: v.optional(v.number()),
+    /** When it is read again if nothing says it moved (convex/calendarWatch.ts). None: hidden, or the person is away. */
+    checkAt: v.optional(v.number()),
+    /** Google or Outlook says when it moves, until then; and when they were last asked to. */
+    watchedUntil: v.optional(v.number()),
+    watchAskedAt: v.optional(v.number()),
     state: v.union(v.literal("ready"), v.literal("syncing"), v.literal("no_access"), v.literal("too_big"), v.literal("failed")),
     error: v.optional(v.string()),
     itemCount: v.number(),
@@ -2401,7 +2512,8 @@ export default defineSchema({
     .index("by_account", ["accountId", "createdAt"])
     .index("by_school", ["schoolId", "createdAt"])
     .index("by_connection", ["connectionId", "kind"])
-    .index("by_source_checked", ["source", "checkedAt"]),
+    .index("by_source_checked", ["source", "checkedAt"])
+    .index("by_check", ["checkAt"]),
 
   /*
    * A cache of outside events and tasks inside the window (30 days back, 180
@@ -2430,6 +2542,10 @@ export default defineSchema({
     exdates: v.optional(v.array(v.number())),
     seriesId: v.optional(v.string()),
     originalStartAt: v.optional(v.number()),
+    /** Outlook gives each date of a series by itself; this is the series it belongs to. */
+    masterId: v.optional(v.string()),
+    /** Other people are invited: it is changed where they are told about it. */
+    guests: v.optional(v.boolean()),
     repeats: v.boolean(),
     webUrl: v.optional(v.string()),
     version: v.optional(v.string()),
@@ -2681,6 +2797,7 @@ export default defineSchema({
     handOverTo: v.optional(v.array(v.string())),
   })
     .index("by_account", ["accountId", "createdAt"])
+    .index("by_storage", ["storageId"])
     .index("by_account_store", ["accountId", "storeId", "createdAt"])
     .index("by_blob_key", ["blobKey"]),
 
@@ -2701,6 +2818,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_account", ["accountId", "createdAt"])
+    .index("by_storage", ["storageId"])
     .index("by_artifact", ["artifactId", "createdAt"])
     .index("by_blob_key", ["blobKey"]),
 
@@ -2724,6 +2842,19 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_account", ["accountId", "createdAt"])
+    .index("by_artifact", ["artifactId"]),
+
+  /** Kept on a computer and now in a shared place: that computer sends them
+   * online for the others, at once or when it is on again (placeOnlineShared.ts). */
+  deviceWorksShared: defineTable({
+    accountId: v.id("accounts"),
+    artifactId: v.id("spectraArtifacts"),
+    /** The computer that holds it. */
+    storeId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_account", ["accountId", "createdAt"])
+    .index("by_account_store", ["accountId", "storeId", "createdAt"])
     .index("by_artifact", ["artifactId"]),
 
   /** Someone changed where their work is kept: what is on the other side follows. One per account. */
@@ -3055,6 +3186,10 @@ export default defineSchema({
       available: v.boolean(),
       reason: v.optional(v.string()),
     }))),
+    /** The Codex and Claude Code it has, and how an update of one goes (absent from older ones). */
+    programs: v.optional(v.array(vDeviceProgram)),
+    /** Whether it may get the person's GitHub key (githubComputers.ts): asked, and since when they said yes. It holds for one pairing. */
+    github: v.optional(v.object({ pairedAt: v.number(), askedAt: v.number(), provedAt: v.optional(v.number()) })),
   })
     .index("by_account_installation", ["accountId", "installationId"])
     .index("by_account_state", ["accountId", "state"])
@@ -3912,6 +4047,12 @@ export default defineSchema({
     sorting: v.optional(v.boolean()),
     /** When sorting was switched on: older emails are sorted only up to SORT_BACKLOG (mail/sorting.ts). */
     sortingSince: v.optional(v.number()),
+    /** Answers are written, ready to be read, to emails that clearly expect one (mailWork.ts). */
+    replies: v.optional(v.boolean()),
+    /** The one switch: off, nothing is done with this inbox by itself, whatever else is on. */
+    alone: v.optional(v.boolean()),
+    /** When they said what Spectra may do with it. Until then nothing happens by itself. */
+    askedAt: v.optional(v.number()),
     /** "Keep my email in Spectra" (convex/mailStore.ts): on unless switched off. */
     keep: v.optional(v.boolean()),
     /** Where the provider's changes were read up to: Graph's delta link, or Gmail's history id. */
@@ -3925,11 +4066,14 @@ export default defineSchema({
     keepFailedAt: v.optional(v.number()),
     /** Why it failed: a permission the person has to give again, or the provider. */
     keepFailedWhy: v.optional(v.union(v.literal("access"), v.literal("provider"))),
+    /** Looked at again then, whether or not its provider said anything: Gmail tells Spectra nothing, and a push can get lost. */
+    checkAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_account", ["accountId"])
-    .index("by_connection", ["connectionId"]),
+    .index("by_connection", ["connectionId"])
+    .index("by_check", ["checkAt"]),
 
   /**
    * An email written in Spectra (05, "The Email artifact"): its envelope, its
@@ -4007,6 +4151,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_mailbox_message", ["mailboxId", "messageId"])
+    .index("by_mailbox_received", ["mailboxId", "receivedAt"])
     .index("by_account_received", ["accountId", "receivedAt"])
     .index("by_expires", ["expiresAt"])
     .searchIndex("search_text", { searchField: "text", filterFields: ["accountId"] })
@@ -4020,6 +4165,8 @@ export default defineSchema({
     subject: v.string(),
     snippet: v.string(),
     lane: v.union(v.literal("needs_you"), v.literal("other")),
+    /** It clearly expects a written answer. */
+    answer: v.optional(v.boolean()),
     receivedAt: v.number(),
     expiresAt: v.number(),
   })
@@ -6168,7 +6315,10 @@ export default defineSchema({
     // The work is shared with the people its workspace is shared with. Absent
     // means private: a work in a shared workspace stays its author's own until
     // they share it (or the workspace shares new work by default).
+    // False in a shared folder: kept to its owner, whoever the folder is with.
     accessProjection: v.optional(v.boolean()),
+    // A folder shared with other people since then (convex/placeAccess.ts).
+    sharedAt: v.optional(v.number()),
     pinned: v.optional(v.boolean()),
     // A folder's own colour (a palette token or #rrggbb); absent, it is drawn plain.
     color: v.optional(v.string()),
@@ -6351,19 +6501,49 @@ export default defineSchema({
         task: v.string(),
         /** That job in a few words, for the person. */
         about: v.optional(v.string()),
+        /** Messages of the chat it was handed with the job, word for word. Gone once it has begun. */
+        handed: v.optional(v.string()),
         /** Artifacts of the person's it may change while it works; nothing else changes them meanwhile. */
         edits: v.array(v.id("spectraArtifacts")),
-        /** Held from the moment it is asked until its run is there to say so. */
+        /** In a code project: the separate copy of its files this one works in. */
+        copyId: v.optional(v.string()),
+        /** What the chat's own go-ahead was when it gave the job or an answer (letIn.ts). */
+        goAhead: v.optional(v.string()),
         askedAt: v.number(),
+        /** It has its place and is being started; the place is held a minute for its run to be there. */
+        startingAt: v.optional(v.number()),
+        /** Times it was woken and couldn't start. */
+        tries: v.optional(v.number()),
+        timeZone: v.optional(v.string()),
         /** The run that asked, so stopping that stops this. */
         askedByRunId: v.optional(v.id("spectraAiRuns")),
+        /** Plain gathering or sorting: the cheap model does it. */
+        simple: v.optional(v.boolean()),
         /** What the work's chat goes on with once this is back. */
         then: v.optional(v.string()),
+        /** What it stopped for: an answer from the chat, or leave that only the person gives. */
+        asks: v.optional(v.object({ kind: v.union(v.literal("question"), v.literal("permission")), question: v.string(), at: v.number() })),
+        /** The chat's answer, kept until it has a place to go on with it. */
+        given: v.optional(v.object({ runId: v.id("spectraAiRuns"), toolCallId: v.string(), text: v.string() })),
+        /** The chat was answering and could not be told: it hears this when that answer ends. */
+        untold: v.optional(v.boolean()),
         /** What it came back with. */
         report: v.optional(v.string()),
         reportedAt: v.optional(v.number()),
       }),
     ),
+    /** A helper that waits for a place, since when (helpers.ts). */
+    helperWaitingSince: v.optional(v.number()),
+    /** The ordinary thread this helper works for. A work's helpers have the work instead. */
+    helperOf: v.optional(v.id("spectraThreads")),
+    /** This chat has had helpers. */
+    hasHelpers: v.optional(v.boolean()),
+    /** News from a helper came while it answered: when that ends, what was missed is told. */
+    helperNews: v.optional(v.boolean()),
+    /** Times it went on by itself since the person last said something. */
+    goneOn: v.optional(v.number()),
+    /** The conversation a schedule runs in, out of sight (schedules.ts). It goes once its answer is kept. */
+    scheduleRunId: v.optional(v.id("scheduleRuns")),
     readSchemaVersion: v.optional(v.number()),
     lastRunId: v.optional(v.id("spectraAiRuns")),
     retainedAgentId: v.optional(v.id("spectraArtifacts")),
@@ -6392,13 +6572,15 @@ export default defineSchema({
     ),
     /** Permission categories the user allowed once in this thread: later steps here do not ask again. */
     allowedPermissionCategories: v.optional(v.array(v.string())),
-    /** The runtime this conversation answers with (07, "Switching runtime"). Unset until its first run stamps the account default. */
+    ...threadModelFields,
+    /** Which AI this conversation answers with, of the time before `models`. Read, no longer written. */
     runtime: v.optional(
       v.object({
         provider: v.union(v.literal("spectra"), v.literal("codex"), v.literal("claude")),
         model: v.optional(v.string()),
       }),
     ),
+    ...threadAgentFields,
     status: v.union(
       v.literal("active"),
       v.literal("archived"),
@@ -6418,6 +6600,9 @@ export default defineSchema({
     .index("by_school_status", ["schoolId", "status", "updatedAt"])
     .index("by_workspace", ["workspaceId"])
     .index("by_work", ["workUnitId", "workRole", "updatedAt"])
+    .index("by_work_person", ["workUnitId", "ownerAccountId", "workRole", "updatedAt"])
+    .index("by_helper_of", ["helperOf", "updatedAt"])
+    .index("by_helper_waiting", ["helperWaitingSince"])
     .index("by_artifact", ["artifactId"]),
 
   spectraMessages: defineTable({
@@ -6443,9 +6628,41 @@ export default defineSchema({
     .index("by_thread_client", ["threadId", "clientMessageId"])
     .index("by_run", ["runId"]),
 
+  /** A thread's older messages once more, only as the AI is told of them, many to a row (threadHistory.ts). */
+  spectraThreadHistory: defineTable({
+    threadId: v.id("spectraThreads"),
+    schoolId: v.optional(v.id("schools")),
+    /** When the last message in it was written. */
+    through: v.number(),
+    /** JSON: what `threadHistory:read` gives for each message. */
+    messages: v.string(),
+  })
+    .index("by_thread", ["threadId", "through"])
+    .index("by_school", ["schoolId"]),
+
+  /** A chat of Spectra AI as its model was sent it, reasoning included, locked by the app server (spectraTalks.ts). */
+  spectraTalks: defineTable({
+    threadId: v.id("spectraThreads"),
+    ownerAccountId: v.id("accounts"),
+    schoolId: v.optional(v.id("schools")),
+    /** What each answer added comes one after the other, in a few pieces each. */
+    seq: v.number(),
+    part: v.number(),
+    parts: v.number(),
+    /** When it was kept: taking the chat back to an earlier message takes what came later. */
+    through: v.number(),
+    sealed: v.bytes(),
+  })
+    .index("by_thread", ["threadId", "through"])
+    .index("by_owner", ["ownerAccountId"])
+    .index("by_school", ["schoolId"])
+    .index("by_through", ["through"]),
+
   spectraAiRuns: defineTable({
     ownerAccountId: v.id("accounts"),
     schoolId: v.optional(v.id("schools")),
+    /** A helper's job (helpers.ts): counted among the helpers at work, not among the person's own requests. */
+    asHelper: v.optional(v.boolean()),
     sourceSurface: v.union(
       v.literal("chat"),
       v.literal("workspace"),
@@ -6617,6 +6834,10 @@ export default defineSchema({
     eventSequence: v.optional(v.number()),
     /** A message arrived during this run; the worker learns it from its next event write. */
     steerWaiting: v.optional(v.boolean()),
+    /** The person's computer knows what was said into this run by this id, and lets it work there (letIn.ts). */
+    goAhead: v.optional(v.string()),
+    /** The person wants another model from this moment: the worker stops where it is and the next one goes on with it. */
+    changeNow: v.optional(v.boolean()),
     traceDegraded: v.optional(v.boolean()),
     approval: v.optional(
       v.object({
@@ -7065,6 +7286,8 @@ export default defineSchema({
     threadTitle: v.optional(v.string()),
     /** The work whose chat this is: the island shows the work, not a conversation. */
     workUnitId: v.optional(v.id("workUnits")),
+    /** Its chat has had helpers, so the island asks who is at it. */
+    hasHelpers: v.optional(v.boolean()),
     runSummary: v.optional(
       v.object({
         _id: v.id("spectraAiRuns"),

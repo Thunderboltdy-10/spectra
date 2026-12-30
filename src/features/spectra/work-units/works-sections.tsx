@@ -1,107 +1,149 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { SuggestionCard } from "../proposals/suggestion-card";
 import { useSuggestionsAt } from "../proposals/suggestions";
 import { useProposals } from "../proposals/use-proposals";
 import { ShelfSection } from "../organization/shelf-fold";
-import { noticeFinished, useFinishes } from "./finish/finish-store";
+import { useFinishes } from "./finish/finish-store";
 import { startWork } from "./open-work";
+import { useShelvedWorks } from "./use-shelved-works";
 import { useWorkUnits } from "./use-work-units";
 import { WorkUnitCard } from "./work-unit-card";
-import { inProgress, type WorkUnitRead } from "./work-unit-model";
+import type { WorkUnitRead } from "./work-unit-model";
 
 /** How many show before "See all". */
 const SHOWN = 4;
 
-/** The works in progress, with the ones just finished where they were: they close in front of the person, and stay until they next come. */
-function useGoingOn(units: WorkUnitRead[] | undefined) {
-  const pending = useFinishes((state) => state.pending);
-  const kept = useFinishes((state) => state.kept);
-  useEffect(() => {
-    if (units) noticeFinished(units);
-  }, [units]);
-  return useMemo(() => inProgress(units ?? [], (id) => Boolean(pending[id] ?? kept[id])), [kept, pending, units]);
+/** One that closes in front of the person, or just has, is never behind "See all". */
+function useFirstOf(list: readonly WorkUnitRead[], count: number) {
+  const waiting = useFinishes((state) => state.pending);
+  const seen = useFinishes((state) => state.kept);
+  return list.filter((unit, index) => index < count || (unit.status === "completed" && (waiting[String(unit.workUnitId)] ?? seen[String(unit.workUnitId)])));
 }
-/** One just finished is never behind "See all". */
-const firstOf = (list: readonly WorkUnitRead[], count: number) => list.filter((unit, index) => index < count || unit.status === "completed");
+const active = (list: readonly WorkUnitRead[]) => list.filter((unit) => unit.status === "active").length;
+
+/** The cards. One that changes place, as a finished one does once it has closed, glides there. */
+function Desk({ works, children }: { works: readonly WorkUnitRead[]; children?: ReactNode }) {
+  const desk = useRef<HTMLDivElement>(null);
+  const places = useRef(new Map<string, { left: number; top: number }>());
+  const order = works.map((unit) => String(unit.workUnitId)).join();
+  useLayoutEffect(() => {
+    const before = places.current;
+    const now = new Map<string, { left: number; top: number }>();
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    for (const card of desk.current?.querySelectorAll<HTMLElement>(":scope > [data-work-unit-drop]") ?? []) {
+      const place = { left: card.offsetLeft, top: card.offsetTop };
+      const from = before.get(card.dataset.workUnitDrop!);
+      now.set(card.dataset.workUnitDrop!, place);
+      if (from && !still && (from.left !== place.left || from.top !== place.top)) card.animate?.({ translate: [`${from.left - place.left}px ${from.top - place.top}px`, "0px 0px"] }, { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    }
+    places.current = now;
+  }, [order]);
+  return (
+    <div ref={desk} className="unit-desk">
+      {works.map((unit) => (
+        <WorkUnitCard key={unit.workUnitId} unit={unit} />
+      ))}
+      {children}
+    </div>
+  );
+}
+
+const NewWork = () => (
+  <button type="button" data-life-launch className="library-shelf-new unit-desk-new" onClick={() => startWork()}>
+    New work
+  </button>
+);
+
+/** Finished more than three days ago: under the others, and folded each time one comes. */
+function Completed({ works }: { works: readonly WorkUnitRead[] }) {
+  if (!works.length) return null;
+  return (
+    <ShelfSection foldKey="works:completed" id="shelf-completed" className="unit-shelf-completed" level={3} title="Work completed" count={works.length}>
+      <Desk works={works} />
+    </ShelfSection>
+  );
+}
 
 /** Home: what to continue, and after it what Spectra suggests, as cards like the others. Nothing there, nothing shown. */
 export function HomeWorks() {
   const units = useWorkUnits();
   const suggested = useProposals();
   const [all, setAll] = useState(false);
-  const active = useGoingOn(units);
-  const total = active.length + suggested.length;
-  if (!total) return null;
+  const { going } = useShelvedWorks(units);
   // One place in the row is kept for a suggestion, however many works there are.
-  const works = all ? active : firstOf(active, SHOWN - (suggested.length ? 1 : 0));
+  const first = useFirstOf(going, SHOWN - (suggested.length ? 1 : 0));
+  const total = going.length + suggested.length;
+  if (!total) return null;
+  const works = all ? going : first;
   const offers = all ? suggested : suggested.slice(0, Math.max(1, SHOWN - works.length));
   return (
     <section aria-labelledby="today-continue" className="today-continue">
       <div className="today-section-head">
-        <h2 id="today-continue">{active.length ? "Continue work" : "Suggested"}</h2>
+        <h2 id="today-continue">{active(going) ? "Continue work" : going.length ? "Just finished" : "Suggested"}</h2>
         {total > SHOWN ? (
           <button type="button" className="today-link" onClick={() => setAll((now) => !now)}>
             {all ? "Show fewer" : `See all ${total}`}
           </button>
         ) : null}
       </div>
-      <div className="unit-desk">
-        {works.map((unit) => (
-          <WorkUnitCard key={unit.workUnitId} unit={unit} />
-        ))}
+      <Desk works={works}>
         {offers.map((proposal) => (
           <SuggestionCard key={proposal.proposalId} proposal={proposal} />
         ))}
-      </div>
+      </Desk>
     </section>
   );
 }
 
-/** The Library's works in progress, over its places; completed ones a press away. */
+/** A first set-up is answered on Home: with Home's works hidden, it still stands there by itself until it is. */
+export function HomeSetUp() {
+  const offers = useProposals().filter((proposal) => proposal.setUp);
+  if (!offers.length) return null;
+  return (
+    <section aria-labelledby="today-setup" className="today-continue">
+      <div className="today-section-head">
+        <h2 id="today-setup">Suggested</h2>
+      </div>
+      <Desk works={[]}>
+        {offers.map((proposal) => (
+          <SuggestionCard key={proposal.proposalId} proposal={proposal} />
+        ))}
+      </Desk>
+    </section>
+  );
+}
+
+/** The Library's works, over its places. */
 export function LibraryWorks() {
   const units = useWorkUnits();
   const suggested = useSuggestionsAt(null, "work");
-  const [showing, setShowing] = useState<"active" | "completed">("active");
   const [all, setAll] = useState(false);
-  const active = useGoingOn(units);
+  const { going, completed } = useShelvedWorks(units);
+  const first = useFirstOf(going, SHOWN);
   if (!units) return null;
-  const completed = units.filter((unit) => unit.status === "completed");
-  const list = showing === "completed" && completed.length ? completed : active;
-  const shown = all ? list : list === completed ? list.slice(0, SHOWN) : firstOf(list, SHOWN);
   return (
     <ShelfSection
       foldKey="library:in-progress"
       id="shelf-in-progress"
-      title={list === completed ? "Completed" : "In progress"}
-      count={list.length}
+      title="In progress"
+      count={active(going)}
       extra={
-        <span className="unit-shelf-extra">
-          {list.length > SHOWN ? (
-            <button type="button" className="today-link" onClick={() => setAll((now) => !now)}>
-              {all ? "Show fewer" : "See all"}
-            </button>
-          ) : null}
-          {completed.length ? (
-            <button type="button" className="today-link" onClick={() => setShowing(list === completed ? "active" : "completed")}>
-              {list === completed ? "In progress" : "Completed"}
-            </button>
-          ) : null}
-        </span>
+        going.length > SHOWN ? (
+          <button type="button" className="today-link" onClick={() => setAll((now) => !now)}>
+            {all ? "Show fewer" : "See all"}
+          </button>
+        ) : null
       }
     >
-      <div className="unit-desk">
-        {shown.map((unit) => (
-          <WorkUnitCard key={unit.workUnitId} unit={unit} />
+      <Desk works={all ? going : first}>
+        {suggested.map((proposal) => (
+          <SuggestionCard key={proposal.proposalId} proposal={proposal} />
         ))}
-        {list === completed ? null : suggested.map((proposal) => <SuggestionCard key={proposal.proposalId} proposal={proposal} />)}
-        {list === completed ? null : (
-          <button type="button" data-life-launch className="library-shelf-new unit-desk-new" onClick={() => startWork()}>
-            New work
-          </button>
-        )}
-      </div>
+        <NewWork />
+      </Desk>
+      <Completed works={completed} />
     </ShelfSection>
   );
 }
@@ -109,46 +151,26 @@ export function LibraryWorks() {
 /** Every work, picked from the Library's side: the ones going on, then the completed ones. */
 export function AllWorks() {
   const units = useWorkUnits();
-  const active = useGoingOn(units);
+  const { going, completed } = useShelvedWorks(units);
   if (!units) return null;
-  const completed = units.filter((unit) => unit.status === "completed" && !active.includes(unit));
   return (
-    <>
-      <ShelfSection foldKey="works:in-progress" id="shelf-in-progress" title="In progress" count={active.length}>
-        <div className="unit-desk">
-          {active.map((unit) => (
-            <WorkUnitCard key={unit.workUnitId} unit={unit} />
-          ))}
-          <button type="button" data-life-launch className="library-shelf-new unit-desk-new" onClick={() => startWork()}>
-            New work
-          </button>
-        </div>
-      </ShelfSection>
-      {completed.length ? (
-        <ShelfSection foldKey="works:completed" id="shelf-completed" title="Completed" count={completed.length}>
-          <div className="unit-desk">
-            {completed.map((unit) => (
-              <WorkUnitCard key={unit.workUnitId} unit={unit} />
-            ))}
-          </div>
-        </ShelfSection>
-      ) : null}
-    </>
+    <ShelfSection foldKey="works:in-progress" id="shelf-in-progress" title="In progress" count={active(going)}>
+      <Desk works={going}>
+        <NewWork />
+      </Desk>
+      <Completed works={completed} />
+    </ShelfSection>
   );
 }
 
 /** On a workspace's own page: the works in progress that use something kept there. */
 export function PlaceWorks({ artifactIds, level }: { artifactIds: ReadonlySet<string>; level?: 2 | 3 }) {
   const units = useWorkUnits();
-  const here = useGoingOn(units).filter((unit) => unit.links.some((link) => artifactIds.has(String(link.artifactId))));
+  const here = useShelvedWorks(units).going.filter((unit) => unit.links.some((link) => artifactIds.has(String(link.artifactId))));
   if (!here.length) return null;
   return (
-    <ShelfSection foldKey="place:in-progress" id="shelf-in-progress" level={level} title="In progress" count={here.length}>
-      <div className="unit-desk">
-        {here.slice(0, SHOWN).map((unit) => (
-          <WorkUnitCard key={unit.workUnitId} unit={unit} />
-        ))}
-      </div>
+    <ShelfSection foldKey="place:in-progress" id="shelf-in-progress" level={level} title="In progress" count={active(here)}>
+      <Desk works={here.slice(0, SHOWN)} />
     </ShelfSection>
   );
 }

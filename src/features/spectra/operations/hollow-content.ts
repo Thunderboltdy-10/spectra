@@ -1,5 +1,7 @@
 import { normalizeArtifactContent } from "../ai/content-normalization";
 import type { ArtifactTypeKey } from "../artifacts/types";
+import { wordsWithoutEmbeds } from "../../../../shared/text-embeds";
+import { replaceElements, withoutComments, withoutElements, withoutTags, insideBody } from "../../../../shared/markup";
 
 export type HollowContentIntent = "create" | "update";
 
@@ -10,11 +12,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function stripHtml(source: string) {
-  return source
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
+  return withoutTags(withoutElements(withoutComments(source), ["script", "style"], " "), " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -29,14 +27,16 @@ function hasMeaningfulSvg(source: string) {
 }
 
 function hasMeaningfulScript(source: string) {
-  const bodies = [
-    ...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi),
-  ].map((match) => (match[1] ?? "").trim());
+  const bodies: string[] = [];
+  replaceElements(source, ["script"], (_attributes, body) => {
+    bodies.push(body.trim());
+    return "";
+  });
   return bodies.some(
     (body) =>
       body.length >= 40 &&
       !/^(?:\/\/.*\n|\s)*$/.test(body) &&
-      /[A-Za-z_$][\w$]*\s*[=(:]|function\b|=>|const\b|let\b|var\b|document\.|window\./.test(
+      /(?<![\w$])[A-Za-z_$][\w$]*\s*[=(:]|function\b|=>|const\b|let\b|var\b|document\.|window\./.test(
         body,
       ),
   );
@@ -52,7 +52,7 @@ function isTrivialHtmlSource(source: string) {
   if (/<canvas\b/i.test(trimmed)) return false;
   const text = stripHtml(trimmed);
   if (text.length >= 40) return false;
-  const body = trimmed.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? trimmed;
+  const body = insideBody(trimmed) ?? trimmed;
   const bodyText = stripHtml(body);
   if (bodyText.length >= 20) return false;
   // Nested markup without text/SVG/JS is still a hollow shell.
@@ -78,7 +78,7 @@ function isMeaningfulCodeFile(file: Record<string, unknown>) {
   )
     return (
       trimmed.length >= 40 &&
-      /[A-Za-z_$][\w$]*\s*[=(:]|function\b|=>|const\b|let\b|var\b/.test(trimmed)
+      /(?<![\w$])[A-Za-z_$][\w$]*\s*[=(:]|function\b|=>|const\b|let\b|var\b/.test(trimmed)
     );
   if (/\.py$/i.test(path) || language === "python")
     return (
@@ -431,7 +431,7 @@ export function deriveCreateArtifactSummary(params: {
     }
     case "planner_task": {
       const description =
-        typeof record.description === "string" ? record.description.trim() : "";
+        typeof record.description === "string" ? wordsWithoutEmbeds(record.description).trim() : "";
       return (description || `Planner task for ${topic}.`).slice(0, 320);
     }
     case "sheets": {

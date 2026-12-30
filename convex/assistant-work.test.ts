@@ -110,6 +110,14 @@ describe("an assistant's permission", () => {
     expect(await allowed()).toBe(true);
   });
 
+  it("opens a room only to read when it may only read", async () => {
+    const { t, ids, ana } = await setup();
+    const room = { accountId: ids.ana, artifactId: ids.essay, partitionKey: "root", policyVersion: 0 };
+    const opened = async (scopes: string[]) => t.query(internal.collaborationGatewayStore.authorize, { ...room, grantId: await grantFor(ana, scopes) });
+    expect(await opened(["work.read"])).toMatchObject({ allowed: true, level: "read", canModify: false });
+    expect(await opened(["work.read", "work.write"])).toMatchObject({ allowed: true, level: "modify", canModify: true });
+  });
+
   it("starts an edit once, and only with permission to edit that document", async () => {
     const { ids, ana } = await setup();
     const edit = { artifactId: ids.essay, key: "k", digest: "d", instruction: "Rewrite" };

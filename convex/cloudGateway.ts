@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { action } from "./functions";
 import type { ActionCtx } from "./_generated/server";
 import { blobStoreConfig } from "./blobStore";
+import { BACKEND_REASONS, type ModelBackendAnswer } from "../shared/model-backend";
 import { BLOB_UPLOAD_TTL_MS, blobAddress, readBlobReceipt } from "../shared/blob-signing";
 
 /*
@@ -29,6 +30,8 @@ const operation = v.union(
   v.literal("payload"),
   v.literal("signIn"),
   v.literal("place"),
+  v.literal("github"),
+  v.literal("model"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -146,12 +149,41 @@ async function signInExchange(ctx: ActionCtx, payload: Record<string, unknown>) 
   throw new Error("CONNECTOR_GATEWAY_SIGN_IN_INVALID");
 }
 
+/** The app server asks before it answers with the first model, and says when that didn't answer. */
+async function modelBackendExchange(ctx: ActionCtx, payload: Record<string, unknown>): Promise<ModelBackendAnswer | null> {
+  const key = String(payload.key ?? "").slice(0, 40);
+  if (payload.action === "ask") {
+    const now = await ctx.runQuery(internal.modelBackends.look, { key });
+    return now.due ? ctx.runMutation(internal.modelBackends.tryAgain, { key }) : { open: now.open };
+  }
+  if (payload.action === "answered") return ctx.runMutation(internal.modelBackends.answered, { key });
+  const reason = BACKEND_REASONS.find((each) => each === payload.reason);
+  if (payload.action === "failed" && reason)
+    return ctx.runMutation(internal.modelBackends.failed, {
+      key,
+      reason,
+      ...(finite(payload.status) ? { status: finite(payload.status) } : {}),
+      ...(finite(payload.retryAfterMs) ? { retryAfterMs: finite(payload.retryAfterMs) } : {}),
+    });
+  throw new Error("MODEL_ACTION_UNKNOWN");
+}
+
 /** Calendars and task lists (convex/calendarLayers.ts): the layers of a connection, what it found, and what changed. */
 async function calendarExchange(ctx: ActionCtx, payload: Record<string, unknown>) {
   // A person's subscribe link, served on Spectra's own address (/api/spectra/public/calendar).
   if (payload.action === "feed") return ctx.runQuery(internal.calendarLayers.feedItems, { token: String(payload.token ?? "").slice(0, 80) });
   const connectionId = payload.connectionId as Id<"cloudConnections">;
   const kind = payload.kind === "tasks" ? "tasks" as const : "calendar" as const;
+  if (payload.action === "event")
+    return ctx.runQuery(internal.calendarWatch.eventOf, { layerId: String(payload.layerId ?? "").slice(0, 100), ...(typeof payload.providerId === "string" ? { providerId: payload.providerId.slice(0, 300) } : {}) });
+  if (payload.action === "wrote") return ctx.runMutation(internal.calendarWatch.wrote, { layerId: payload.layerId as Id<"calendarLayers"> });
+  if (payload.action === "watching") return ctx.runQuery(internal.calendarWatch.watching, { connectionId });
+  if (payload.action === "watched")
+    return ctx.runMutation(internal.calendarWatch.watched, {
+      connectionId, resource: String(payload.resource ?? "").slice(0, 300), channelId: String(payload.channelId ?? "").slice(0, 200), expiresAt: Number(payload.expiresAt ?? 0),
+      ...(typeof payload.resourceId === "string" ? { resourceId: payload.resourceId.slice(0, 200) } : {}),
+    });
+  if (payload.action === "unwatched") return ctx.runMutation(internal.calendarWatch.unwatched, { connectionId, channelId: String(payload.channelId ?? "").slice(0, 200) });
   if (payload.action === "layers") return ctx.runQuery(internal.calendarLayers.forConnection, { connectionId });
   if (payload.action === "found")
     return ctx.runMutation(internal.calendarLayers.foundLayers, {
@@ -211,6 +243,8 @@ function eventRowOf(item: Record<string, unknown>) {
     rule: text(item.rule, 500),
     exdates: Array.isArray(item.exdates) ? item.exdates.filter((at): at is number => typeof at === "number").slice(0, 200) : undefined,
     seriesId: text(item.seriesId, 300),
+    masterId: text(item.masterId, 300),
+    guests: item.guests === true ? true : undefined,
     originalStartAt: finite(item.originalStartAt),
     webUrl: text(item.webUrl, 1_000),
     version: text(item.version, 200),
@@ -268,6 +302,12 @@ export const exchange = action({
         ...(typeof payload.driveKey === "string" ? { driveKey: payload.driveKey.slice(0, 64) } : {}),
         ...(Array.isArray(payload.above) ? { above: payload.above.filter((key): key is string => typeof key === "string").slice(0, 48) } : {}),
       });
+
+    // A person's GitHub (convex/github.ts): its sealed key, a sign-in on its way, their projects there.
+    if (args.operation === "github") return ctx.runMutation(internal.github.serve, { ask: payload as never });
+
+    // Whether the first model behind Spectra AI answers now (convex/modelBackends.ts).
+    if (args.operation === "model") return modelBackendExchange(ctx, payload);
 
     if (args.operation === "calendar") return calendarExchange(ctx, payload);
 

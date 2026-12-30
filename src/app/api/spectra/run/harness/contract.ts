@@ -1,3 +1,4 @@
+import type { FileReading } from "@/features/spectra/compute/files/read-file";
 import type { PartAnswer } from "../../../../../../shared/questions";
 import type { SpectraPlan } from "@/features/spectra/operations/schema";
 
@@ -51,6 +52,9 @@ export type Body = {
     | "tell_memory"
     | "scheduled_run"
     | "scheduled_resume"
+    | "agent_forgets"
+    | "helper_begins"
+    | "chat_goes_on"
     | "ui_observer"
     | "ui_observer_ack";
   uiObserver?: { clientId: string; mode: "ordinary" | "follow" };
@@ -83,6 +87,10 @@ export type Body = {
   /** The work they have open. */
   work?: RunPointer;
   submissionKey?: string;
+  /** What the page told the person's computer about these words (code/go-ahead.ts); in a signed wake-up, its fingerprint. */
+  goAhead?: unknown;
+  /** What a signed wake-up starts, once however often it is sent. */
+  key?: string;
   /** Runtimes this computer said it can't reach as the person sent. */
   unreachable?: unknown;
   /** A passport the person brought: a new thread the Memory agent reads it in, with a longer budget. */
@@ -116,6 +124,8 @@ export type AttachmentInput = {
   data?: string;
   /** A page of a PDF as a picture: the id of that PDF. */
   pageOf?: string;
+  /** Its words, read on the device it was sent from. */
+  words?: FileReading;
 };
 
 export type PreparedAttachment = {
@@ -129,7 +139,7 @@ export type PreparedAttachment = {
   data?: string;
   extractedText?: string;
   pageCount?: number;
-  structuredRepresentation?: { kind: string; value: unknown };
+  words?: FileReading;
   sourceMap?: Array<{
     kind: "page" | "slide" | "sheet" | "range" | "section";
     label: string;

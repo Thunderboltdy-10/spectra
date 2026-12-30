@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { quietAt, typingFast } from "../tiptap-autocomplete-extension";
 
 describe("when autocomplete stays out of the way", () => {
-  let editor: Editor | undefined;
-  afterEach(() => editor?.destroy());
+  const editors: Editor[] = [];
+  afterEach(() => editors.splice(0).forEach((editor) => editor.destroy()));
   const at = (content: string) => {
-    editor = new Editor({ extensions: [StarterKit], content });
+    const editor = new Editor({ extensions: [StarterKit], content });
+    editors.push(editor);
     editor.commands.focus("end");
     return quietAt(editor.state);
   };

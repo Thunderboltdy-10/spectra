@@ -39,6 +39,8 @@ export default defineConfig(async () => {
       // One worker per core starves the slow suites into timeouts, worse with the local stack running.
       maxWorkers: "50%",
       setupFiles: ["src/test/setup.ts"],
+      // On a busy GitHub machine a worker can close with a line of its log still on the way, which fails the whole run.
+      disableConsoleIntercept: Boolean(process.env.CI),
       exclude: [
         ...configDefaults.exclude,
         "**/.spectra-local/**",

@@ -61,6 +61,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      # The types of the whole app need more than Node takes by itself.
+      NODE_OPTIONS: --max-old-space-size=6144
     strategy:
       # Everything that fails is worth knowing at once.
       fail-fast: false

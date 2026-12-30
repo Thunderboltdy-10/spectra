@@ -1,34 +1,43 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { direct, topOf } from "../landing/work/film/director";
-import { CHAPTERS, scrollTo } from "../landing/work/film/script";
+import { direct } from "../landing/work/film/director";
+import { CHAPTERS, scrollTo, type Chapter } from "../landing/work/film/script";
 
-/** The front page's story with a clock of its own. */
-function play({ less = false } = {}) {
+/** One scene of the front page, with a clock and a window of its own. */
+function play(id: string, { less = false } = {}) {
   let now = 1000;
   let next: FrameRequestCallback | null = null;
+  let view: (share: number) => void = () => undefined;
   vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => ((next = run), 1));
   vi.stubGlobal("cancelAnimationFrame", () => void (next = null));
-  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
-  window.matchMedia = (() => ({ matches: less })) as unknown as typeof window.matchMedia;
-  let top = 0;
-  const section = document.createElement("section");
-  section.getBoundingClientRect = () => ({ top }) as DOMRect;
-  const chapters: number[] = [];
-  const story = direct(section, { draw: () => undefined, onChapter: (at) => chapters.push(at), onRail: () => undefined });
-  return {
-    story,
-    chapters,
-    to(chapter: number) {
-      top = -topOf(chapter);
-      window.dispatchEvent(new Event("scroll"));
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(tell: (entries: { intersectionRatio: number }[]) => void) {
+        view = (share) => tell([{ intersectionRatio: share }]);
+      }
+      observe() {}
+      disconnect() {}
     },
+  );
+  window.matchMedia = (() => ({ matches: less })) as unknown as typeof window.matchMedia;
+  const chapter: Chapter = CHAPTERS.find((each) => each.id === id)!;
+  const seen: number[] = [];
+  const scene = direct(document.createElement("section"), chapter, { draw: (p) => seen.push(p) });
+  return {
+    scene,
+    seen,
+    start: scrollTo(chapter.from),
+    end: scrollTo(chapter.to),
+    /** How much of it is in the window. */
+    show: (share: number) => view(share),
     run(seconds: number) {
       for (let frame = 0; frame < seconds * 60; frame += 1) {
         now += 1000 / 60;
         const step = next;
         next = null;
         step?.(now);
+        vi.advanceTimersByTime(1000 / 60);
       }
     },
   };
@@ -40,33 +49,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the front page's story", () => {
-  it("plays the part the reader is at to its end, without more scrolling", () => {
-    const { story, to, run } = play();
-    to(1);
-    run(30);
-    expect(story.p).toBeCloseTo(scrollTo(CHAPTERS[1]!.to), 1);
-    story.stop();
-  });
-
-  it("gets to any part soon, however far, forward and back", () => {
-    const { story, to, run, chapters } = play();
-    const last = CHAPTERS.length - 1;
-    to(last);
-    run(2);
-    expect(story.p).toBeGreaterThanOrEqual(scrollTo(CHAPTERS[last]!.from) - 0.1);
-    to(1);
+describe("a scene of the front page", () => {
+  it("waits at its beginning until it is in view, then plays by itself", () => {
+    const { scene, show, run, start, end } = play("week");
+    show(0.2);
     run(3);
-    expect(story.p).toBeLessThanOrEqual(scrollTo(CHAPTERS[1]!.to) + 0.1);
-    expect(chapters).toEqual([0, last, 1]);
-    story.stop();
+    expect(scene.p).toBe(start);
+    show(0.6);
+    run(2);
+    expect(scene.p).toBe(end);
+    scene.stop();
   });
 
-  it("shows each part finished, and still, to those who asked for less motion", () => {
-    const { story, to, run } = play({ less: true });
-    to(2);
-    run(0.1);
-    expect(story.p).toBe(scrollTo(CHAPTERS[2]!.to));
-    story.stop();
+  it("goes round for as long as it is looked at", () => {
+    const { scene, seen, show, run, start, end } = play("week");
+    show(1);
+    run(20);
+    const rounds = seen.filter((p, index) => p === end && seen[index - 1] !== end).length;
+    expect(rounds).toBeGreaterThan(2);
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(start);
+    scene.stop();
+  });
+
+  it("stops out of view and goes on from there", () => {
+    const { scene, seen, show, run, end } = play("ask");
+    show(1);
+    run(0.5);
+    show(0.1);
+    const at = scene.p;
+    run(5);
+    expect(scene.p).toBe(at);
+    const before = seen.length;
+    show(1);
+    run(6);
+    expect(seen[before]).toBeGreaterThanOrEqual(at);
+    expect(Math.max(...seen)).toBe(end);
+    scene.stop();
+  });
+
+  it("stays on what it came to at the end, and does not take it back", () => {
+    const { scene, seen, show, run, end } = play("done");
+    show(1);
+    run(40);
+    expect(scene.p).toBe(end);
+    const drawn = seen.length;
+    show(0);
+    show(1);
+    run(10);
+    expect(scene.p).toBe(end);
+    expect(seen.length - drawn).toBeLessThan(3);
+    scene.stop();
+  });
+
+  it("is finished, and still, for those who asked for less motion", () => {
+    const { scene, show, run, end } = play("together", { less: true });
+    expect(scene.p).toBe(end);
+    show(1);
+    run(10);
+    expect(scene.p).toBe(end);
+    scene.stop();
+  });
+
+  it("goes round unless it comes to something that stays", () => {
+    expect(CHAPTERS.filter(({ again }) => again === undefined).map(({ id }) => id)).toEqual(["done"]);
   });
 });

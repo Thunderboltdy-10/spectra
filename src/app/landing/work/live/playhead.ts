@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /*
- * How far the edits of the draft are for the scroll the page is at. The score
+ * How far the edits of the draft are for the moment its scene is at. The score
  * sets it; the editor follows it.
  */
 

@@ -19,6 +19,7 @@ export function Draft({ subject, look }: { subject: Subject; look: "spectra" | "
       <p>
         {draft.before}
         <span data-k="typed" />
+        <i className="wk-caret" data-k="caret-a" />
         <span className="wk-found" data-k="found" />
       </p>
       <p>

@@ -1,5 +1,5 @@
 /*
- * The page is one shot. Everything on the stage is a plain function of a
+ * The story is one shot, told in stretches. Everything on a stage is a plain function of a
  * single playhead `t` (in beats), so it runs backwards as well as forwards,
  * never falls out of step and looks the same at any speed. This module is the
  * arithmetic: easing, and tracks of keys.

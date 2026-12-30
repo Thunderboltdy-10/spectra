@@ -11,7 +11,7 @@ app and the pages change with it.
 
 - When a page needs only part of a component, take that part out of the component and use it in both
   (`AgentFace`, `SchoolTaskHead`, `BlockFace`). Leave out or block what doesn't belong; never copy the markup.
-- The front page's story moves its pieces every frame, so its toolbars, its week and its island are the app's classes on
+- The front page's scenes move its pieces every frame, so its toolbars, its week and its island are the app's classes on
   light markup (`work/workbars.tsx`, `work/windows.tsx`). They are the exception, not the pattern.
 - A page's sample account answers the app's requests itself. `ShowcaseProvider` catches every call to `/api/`, so it is
   never put around something that has to reach the server.
@@ -21,7 +21,9 @@ app and the pages change with it.
 ## How a page behaves
 
 - **It never waits for the scroll.** A scene starts when it comes into view, plays by itself and goes round
-  (`spectra/loop.ts`). Scrolling only says which one is looked at. Out of view, it stops.
+  (`spectra/loop.ts`; on the front page `work/film/director.ts`). Out of view, it stops. Only a scene that comes to
+  something that stays, such as the finished work at the end of the front page, plays once.
+- **It never pins itself to the window.** Every scene, on the front page too, is a section that scrolls away like the rest.
 - **It never holds the scroll.** Nothing inside a scene scrolls under the wheel.
 - **It is theirs when they touch it.** From their first press in a scene the page stops playing it, until they have let
   it be for a while (`how-it-works/theirs.ts`).
@@ -40,17 +42,21 @@ These pages hold whole editors, so one careless line costs every frame. Check wi
   mostly `transform` and `opacity`.
 - **The hero is in the first HTML** (`ShowcaseProvider atOnce`), and what needs the sample account waits inside its own
   frame (`WhenReady`), so nothing below jumps.
-- **The front page carries no editor.** What the story opens (the document editor, its sample account, the layer that
-  draws people) comes from `work/live/open.ts` after the page is up, and opens while the first part rests. Import those
-  only there: one import from the stage puts a megabyte back in front of the hero.
-- **Each piece of work is built once** and kept (`World` in `work/stage.tsx`, `data-away`): the next one is made while
+- **The front page carries no editor.** What its scenes open (the document editor, its sample account, the layer that
+  draws people) comes from `work/live/open.ts` as such a scene is neared, once the scroll rests; until then the scene
+  shows the draft's picture. Import those only there: one import elsewhere puts a megabyte back in front of the hero.
+- **A scene has only what it needs** (`parts` in `work/film/script.ts`), is built as it is neared, and isn't drawn out of
+  view (`content-visibility`).
+- **At the top, each piece of work is built once** and kept (`work/hero.tsx`, `data-away`): the next one is made while
   this one is shown, so changing between them builds nothing.
 - **A listener on the scroll** looks a few times a second at most (`usePaper`), or is an `IntersectionObserver`.
 
 ## Things to know
 
-- **The front page's story** has a score (`work/film/score.ts`: where everything is at each beat) and a director
-  (`film/director.ts`: plays each part when the reader gets to it). Finishing the work uses the app's own ceremony
+- **The front page** is the top (`work/hero.tsx`) and a scene for each chapter (`work/scene.tsx`). One score
+  (`work/film/score.ts`) says where everything is at each beat of the whole story, a chapter (`film/script.ts`) is the
+  stretch of it one scene plays, and `film/use-film.ts` runs a stage. The scenes are about the piece of work that was at
+  the top when the reader went on; that one stays while they read, and taking another at the end starts again at the top. Finishing the work uses the app's own ceremony
   ([WORK.md](../product/WORK.md#finishing-a-work)).
 - **The letter to a school** is written on the page and sent by Resend through `/api/contact/school`. Each address can
   get only so many; what is kept is a keyed hash, for 90 days (`landingInvites`).

@@ -2,16 +2,17 @@ import { shine, dim, HUE } from "../../spectra/light/light";
 import { arrive, clamp, glide, leave, level, linear, mix, pose, seg, settle, track, writer, type Write } from "./engine";
 import type { Playhead } from "../live/playhead";
 import { BURST_SECONDS, drawBurst } from "@/features/spectra/work-units/finish/burst";
-import { FINISHED, linesFor, OPENS, scrollTo, storyAt } from "./script";
+import { FINISHED, OPENS, scrollTo, storyAt, type Chapter } from "./script";
 import { clearer, type Subject } from "./subjects";
 
 /*
- * The choreography. One object, the sleeve that holds a piece of work, is on the
- * stage from the first beat to the last; its papers leave it, become the thing
- * being worked on, and go back. Two more sleeves wait beside it at the start
- * and the end, and any of them can be taken to the front. `compose` reads the stage once per size and returns
- * `play(p)`, which places everything for that point of the story. Times in
- * here are the story's own, in beats (script.ts).
+ * The choreography. One object, the sleeve that holds a piece of work, goes
+ * through the whole story; its papers leave it, become the thing being worked
+ * on, and go back. Two more sleeves wait beside it at the start and the end,
+ * and any of them can be taken to the front. Every scene of the page has a
+ * stage of its own with only what it needs on it. `compose` reads a stage once
+ * per size and returns `play(p)`, which places everything for that point of the
+ * story. Times in here are the story's own, in beats (script.ts).
  */
 
 type Pose = { x: number; y: number; s: number; r: number; rx: number; ry: number };
@@ -153,6 +154,7 @@ export type Shift = { at: number; k: number; end: boolean };
 export type Show = { bloom: number; seconds: number };
 
 export type Stage = {
+  chapter: Chapter;
   root: HTMLElement;
   world: HTMLElement;
   /** The two works that wait, and whether each has been finished. */
@@ -195,7 +197,7 @@ function from(node: HTMLElement, body: HTMLElement) {
 
 /** The parts of a sleeve, the one worked on and the ones that wait. */
 const partsOf = (body: ParentNode) => {
-  const one = <T extends HTMLElement>(selector: string) => body.querySelector<T>(selector)!;
+  const one = <T extends HTMLElement>(selector: string) => body.querySelector<T>(selector) ?? spare<T>();
   const front = one("[data-body=front]");
   return {
     back: one("[data-body=back]"),
@@ -204,13 +206,16 @@ const partsOf = (body: ParentNode) => {
     sheets: [0, 1, 2, 3, 4].map((index) => one(`[data-sheet="${index}"]`)),
     says: [...front.querySelectorAll<HTMLElement>("[data-says]")],
     words: [...front.querySelectorAll<HTMLElement>(".wk-sleeve-words, .wk-sleeve-says")],
-    due: front.querySelector<HTMLElement>('[data-k="due"]')!,
-    go: front.querySelector<HTMLElement>('[data-k="press-continue"]')!,
+    due: one('[data-k="due"]'),
+    go: one('[data-k="press-continue"]'),
   };
 };
 type Parts = ReturnType<typeof partsOf>;
 
-export function compose({ root, world, subject, others, head }: Stage) {
+/** Stands in for what a scene does not have: it is written to like the rest, and nobody sees it. */
+const spare = <T extends HTMLElement>() => document.createElement("div") as unknown as T;
+
+export function compose({ chapter, root, world, subject, others, head }: Stage) {
   const W = root.clientWidth;
   const H = root.clientHeight;
   const narrow = W < 900 && W / H < 1.05;
@@ -218,76 +223,76 @@ export function compose({ root, world, subject, others, head }: Stage) {
   const P: Plan = narrow ? fitted(H / u, W / u) : WIDE;
   root.dataset.narrow = narrow ? "true" : "false";
   root.style.setProperty("--u", String(u));
+  // Every stage says the same: said once, or each would restyle the whole page.
   const page = root.closest<HTMLElement>(".wk-root");
-  page?.style.setProperty("--u", String(u));
-  page?.style.setProperty("--edge", `${Math.max(narrow ? 20 : 28, W / 2 - 656 * u)}px`);
+  const set = (name: string, value: string) => page && page.style.getPropertyValue(name) !== value && page.style.setProperty(name, value);
+  set("--u", String(u));
+  if (page && page.dataset.narrow !== root.dataset.narrow) page.dataset.narrow = root.dataset.narrow;
+  set("--edge", `${Math.max(narrow ? 20 : 28, W / 2 - 656 * u)}px`);
 
   const write: Write = writer();
-  const one = <T extends HTMLElement>(selector: string, from: ParentNode = world) => from.querySelector<T>(selector);
+  const find = <T extends HTMLElement>(selector: string, from: ParentNode = world) => from.querySelector<T>(selector);
+  const one = <T extends HTMLElement>(selector: string, from: ParentNode = world) => find<T>(selector, from) ?? spare<T>();
   const all = <T extends HTMLElement>(selector: string, from: ParentNode = world) => [...from.querySelectorAll<T>(selector)];
   const mark = (name: string, from: ParentNode = world) => all(`[data-k="${name}"]`, from);
 
   const sleeve = partsOf(world);
   const { sheets } = sleeve;
+  const scene = root.parentElement;
   const waiting = others.map((other) => ({ ...other, parts: partsOf(other.node), press: other.node.querySelector<HTMLElement>(".wk-take")! }));
   const labels = all("[data-label]");
   const doc = sheets[DOC]!;
-  const mat = one("[data-k=mat]", doc)!;
-  const views = { spectra: one("[data-view=spectra]", doc)!, word: one("[data-view=word]", doc)! };
+  const mat = one("[data-k=mat]", doc);
+  const views = { spectra: one("[data-view=spectra]", doc), word: one("[data-view=word]", doc) };
   const pages = all("[data-k=page]", doc);
   const chromes = all(".wk-chrome-wrap", doc);
-  const seam = one("[data-k=seam]", doc)!;
+  const seam = one("[data-k=seam]", doc);
   const typed = mark("typed", doc);
   const found = mark("found", doc);
   const wordText = mark("word", doc);
   const openings = mark("opening", doc);
-  const live = one("[data-k=live]", doc)!;
+  const live = one("[data-k=live]", doc);
   const caret = mark("caret-b", doc);
+  const typing = mark("caret-a", doc);
   const figures = mark("figure", doc);
-  const glow = one("[data-k=glow]")!;
-  const topDoc = one("[data-k=doc-top]", doc)!;
-  const lines = linesFor(subject);
-  const captions = lines.map((line) => one(`[data-line="${line.id}"]`, root)!);
-  const captionWords = captions.map((caption) => all("span[data-word]", caption));
-  const hero = one("[data-k=hero]", root)!;
-  const heroFoot = one("[data-k=hero-foot]", root)!;
-  const lightOther = page?.querySelector<HTMLElement>("[data-k=light-other]");
-  const managebac = one("[data-k=mb]")!;
-  const task = one("[data-k=task]")!;
-  const taskCard = one(".wk-task", task)!;
-  const ticket = one("[data-k=ticket]")!;
-  const row = one("[data-k=mb-row]", managebac)!;
-  const boardTop = one(".wk-board-top")!;
-  const board = one(".wk-board")!;
+  const glow = one("[data-k=glow]");
+  const topDoc = one("[data-k=doc-top]", doc);
+  const managebac = one("[data-k=mb]");
+  const task = one("[data-k=task]");
+  const taskCard = one(".wk-task", task);
+  const ticket = one("[data-k=ticket]");
+  const row = one("[data-k=mb-row]", managebac);
+  const boardTop = one(".wk-board-top");
+  const board = one(".wk-board");
   const feet = all(".wk-foot-wrap", doc);
-  const week = one("[data-k=week]")!;
+  const week = one("[data-k=week]");
   const weekDays = all("[data-week-row]", week);
   const weekWork = all("[data-week-work]", week);
   const weekBusy = all("[data-week-busy]", week);
-  const island = one("[data-k=island]")!;
-  const islandText = one("[data-k=island-text]")!;
-  const call = one("[data-k=call]")!;
-  const callText = one("[data-k=call-text]")!;
-  const quote = one("[data-k=quote]")!;
-  const key = mark("key")[0]!;
+  const island = one("[data-k=island]");
+  const islandText = one("[data-k=island-text]");
+  const call = one("[data-k=call]");
+  const callText = one("[data-k=call-text]");
+  const quote = one("[data-k=quote]");
+  const key = one("[data-k=key]");
   const hands = Object.fromEntries(all("[data-hand]").map((node) => [node.dataset.hand!, node]));
   const reviews = all("[data-k=review]");
-  const scan = mark("scan", doc)[0]!;
-  const agents = ["reader", "quiz", "planner", "examiner"].map((name) => one(`[data-agent=${name}]`)!);
-  const made = one("[data-agent=made]")!;
-  const maker = one("[data-k=maker]")!;
-  const makerTold = one("[data-k=made-told]", maker)!;
-  const makerGo = one("[data-k=made-go]", maker)!;
+  const scan = one("[data-k=scan]", doc);
+  const agents = ["reader", "quiz", "planner", "examiner"].map((name) => one(`[data-agent=${name}]`));
+  const made = one("[data-agent=made]");
+  const maker = one("[data-k=maker]");
+  const makerTold = one("[data-k=made-told]", maker);
+  const makerGo = one("[data-k=made-go]", maker);
   const makerCaret = mark("caret-m", maker);
   const chips = all("[data-k=made-chip]", maker);
   const files = all("[data-k=made-file]");
-  const drawn = (name: string) => mark(`fill-${name}`)[0]!;
+  const drawn = (name: string) => one(`[data-k="fill-${name}"]`);
   const figureParts = {
     names: drawn("names"), dotA: drawn("dot-a"), arrives: drawn("arrives"), arrived: drawn("arrived"),
     dotB: drawn("dot-b"), guides: drawn("guides"), first: drawn("first"), second: drawn("second"),
   };
   const arrivesBy = drawn("arrives").dataset.how;
-  const notes = { you: one("[data-k=label-you]")!, leo: one("[data-k=label-leo]")! };
+  const notes = { you: one("[data-k=label-you]"), leo: one("[data-k=label-leo]") };
 
   ticket.style.width = `${row.offsetWidth}px`;
   ticket.style.marginLeft = `${row.offsetWidth / -2}px`;
@@ -295,16 +300,17 @@ export function compose({ root, world, subject, others, head }: Stage) {
   // Everything below is in stage units; `u` turns them into pixels as they are written.
   const top = -H / 2 / u;
   const bottom = H / 2 / u;
-  const corner = narrow ? { ...P.corner, y: bottom + 190 } : { ...P.corner, y: Math.min(P.corner.y, bottom - 150) };
-  const away = { ...P.away, y: bottom + (narrow ? 250 : 330) };
+  // Out of the way is far enough down that nothing of it shows in the next scene.
+  const corner = narrow ? { ...P.corner, y: bottom + 420 } : { ...P.corner, y: Math.min(P.corner.y, bottom - 150) };
+  const away = { ...P.away, y: bottom + (narrow ? 420 : 400) };
   const windowTop = narrow ? top + 228 : 0;
   const win = narrow ? { ...P.window, y: windowTop + (P.doc.h / 2) * P.window.s } : P.window;
   const D = P.doc;
   const halfCard = (D.w - D.card) / 2;
   // The editor's page is where the paper is: how far down its window that is, is the app's to say.
-  const sheetIn = one(".document-page", live);
+  const sheetIn = find(".document-page", live);
   const editable = Boolean(sheetIn);
-  const studio = one(".wk-live-studio", live);
+  const studio = find(".wk-live-studio", live);
   const lead = sheetIn && studio ? from(sheetIn, studio) * (D.w / (studio.offsetWidth || D.w)) : D.lead;
 
   const S = track<Pose>(REST, [
@@ -321,8 +327,8 @@ export function compose({ root, world, subject, others, head }: Stage) {
     [15.35, away],
     [19.55, away],
     [20.1, corner],
-    [22.35, corner],
-    [22.86, { ...P.finish }],
+    [22.4, corner],
+    [22.41, { ...P.finish }],
     [24.85, { ...P.finish }],
     [FINISHED, P.shelf.ours],
   ]);
@@ -413,10 +419,10 @@ export function compose({ root, world, subject, others, head }: Stage) {
    * The editor's own page, moved with the paper. It holds the whole editor, so
    * it is moved itself: a variable above it would restyle everything in it.
    */
-  let editorPage = one(".document-page", live);
+  let editorPage = find(".document-page", live);
   const grown = Number.parseFloat(getComputedStyle(live).getPropertyValue("--grown")) || 1;
   const moveEditor = (x: number, y: number) => {
-    if (!editorPage?.isConnected) editorPage = one(".document-page", live);
+    if (!editorPage?.isConnected) editorPage = find(".document-page", live);
     write(editorPage, "translate", `${(x / grown).toFixed(2)}px ${(y / grown).toFixed(2)}px`);
   };
   const findPlate = () => {
@@ -466,8 +472,6 @@ export function compose({ root, world, subject, others, head }: Stage) {
     ]),
   };
 
-  // The light behind it all: its two colours take turns.
-  const other = level([[-2.9, 0], [-2.1, 1], [2.3, 1], [3.0, 0], [7.0, 0], [7.8, 1], [9.1, 1], [9.8, 0], [17.4, 0], [18.1, 1], [19.5, 1], [20.2, 0], [22.4, 0], [23.1, 1]]);
   const lit = new Map<string, number>();
   const light = (id: string, strength: number, source: Parameters<typeof shine>[1]) => {
     const was = lit.get(id) ?? 0;
@@ -479,7 +483,7 @@ export function compose({ root, world, subject, others, head }: Stage) {
   };
 
   // The burst, on a canvas over the stage: once the seal is on, it goes at its own speed.
-  const canvas = one<HTMLCanvasElement>("[data-k=burst]", root)!;
+  const canvas = one<HTMLCanvasElement>("[data-k=burst]", root);
   const sealedAt = scrollTo(SEALED);
   let last = Number.POSITIVE_INFINITY;
   let burstAt = 0;
@@ -633,7 +637,7 @@ export function compose({ root, world, subject, others, head }: Stage) {
     s.rx += 9 * seg(t, 23.66, 24.1) * (1 - seg(t, SEALED, 24.5)) + rock * 9;
     s.ry += rock * 15;
     dress(sleeve, s, { f, seal: Math.pow(seg(t, 24.08, SEALED, linear), 2), speaking: t < 2.7 ? "start" : t < 23.9 ? "next" : "done", room: seg(t, 23.7, 24.0) });
-    light("wk-sleeve", halo(t) * (1 - swap) * seg(intro, 0.35, 0.9, linear), { el: sleeve.front, hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 130) * u, ry: (narrow ? 60 : 120) * u, halo: { radius: 22 } });
+    light(`wk-sleeve-${chapter.id}`, halo(t) * (1 - swap) * seg(intro, 0.35, 0.9, linear), { el: sleeve.front, hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 130) * u, ry: (narrow ? 60 : 120) * u, halo: { radius: 22 } });
 
     write(sleeve.go, "scale", String(1 - 0.05 * bump(t, 3.62, 0.08)));
     write(sleeve.go, "--ring", bumpOut(t, 3.6, 4.0).toFixed(3));
@@ -688,7 +692,8 @@ export function compose({ root, world, subject, others, head }: Stage) {
           const home = on(page, { x: fit.x, y: fit.y + fit.down - (P.board.top / 2) * (fit.w / P.board.w) });
           at = { ...REST, x: mix(at.x, home.x, l), y: mix(at.y, home.y, l) - Math.sin(l * Math.PI) * 30, s: mix(at.s, small, l), r: Math.sin(l * Math.PI) * -2 };
         }
-        write(sheet, "opacity", t > 18.3 ? "1" : (1 - seg(t, 17.42, 17.6)).toFixed(3));
+        // Until the editor has made the place for it, the page shows its own picture of it.
+        write(sheet, "opacity", l > 0 && !plate ? "0" : "1");
         const alone = t > 18.3 ? 1 : 0;
         write(sheet, "--sheet-edge", Math.max(alone, 1 - seg(t, 14.72, 15.02)).toFixed(3));
         write(boardTop, "opacity", Math.max(alone, 1 - seg(t, 14.6, 14.85)).toFixed(3));
@@ -711,7 +716,7 @@ export function compose({ root, world, subject, others, head }: Stage) {
         write(label, "opacity", shown.toFixed(3));
       }
     }
-    light("wk-board", boardLit(t), { el: sheets[BOARD], hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 150) * u, ry: (narrow ? 60 : 130) * u, halo: { radius: 16 } });
+    light(`wk-board-${chapter.id}`, boardLit(t), { el: sheets[BOARD], hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 150) * u, ry: (narrow ? 60 : 130) * u, halo: { radius: 16 } });
 
     // The page opens into an editor: the sheet stays, the window appears around it.
     const w = open(t);
@@ -754,12 +759,13 @@ export function compose({ root, world, subject, others, head }: Stage) {
     for (const node of openings) write(node, "text", opening);
     const seen = (t > 4.5 && t < 6.86) || (t > 16.05 && t < 17.4);
     write(root, "data-live", seen ? "true" : "");
-    head.set({ typed: clamp((t - 4.52) / 0.4), found: clamp((t - 6.53) / 0.27), word: t > 10.95, live: seen, review: t > 12.3 && t < 18.2, remarks: t < 16.42 ? 0 : t < 16.95 ? 1 : 2, reading: t < 16.1 ? 0 : t < 16.68 ? 1 : 2 });
+    head.set({ typed: clamp((t - 4.52) / 0.4), found: clamp((t - 6.53) / 0.27), word: t > 10.95, live: seen, review: t > 12.3 && t < 18.2, remarks: t < 16.42 ? 0 : t < 16.95 ? 1 : 2, reading: narrow || t < 16.1 ? 0 : t < 16.68 ? 1 : 2 });
     for (const node of typed) write(node, "text", firstTyped);
     for (const node of found) write(node, "text", foundText);
     for (const node of wordText) write(node, "text", wordTyped);
     const writingB = t > 10.34 && t < 11;
     for (const node of caret) write(node, "opacity", writingB ? "1" : "0");
+    for (const node of typing) write(node, "opacity", t > 4.44 && t < 5 ? "1" : "0");
     for (const node of figures) write(node, "opacity", t >= 15.1 ? "1" : "0");
 
     // The question, and the answer coming from the article.
@@ -834,7 +840,7 @@ export function compose({ root, world, subject, others, head }: Stage) {
       const { cols, x, y, top: rowTop, s: size } = P.row;
       const rows = agents.length / cols;
       const place = { x: ((index % cols) - (cols - 1) / 2) * x, y: rowTop + (Math.floor(index / cols) - (rows - 1) / 2) * y };
-      const k = index ? seg(t, 17.72 + index * 0.12, 18.32 + index * 0.12, settle) : seg(t, 17.5, 18.15);
+      const k = index ? seg(t, 17.5 + index * 0.06, 17.95 + index * 0.06, settle) : seg(t, 17.5, 18.15);
       const from = index ? { x: place.x + (narrow ? 0 : 160), y: bottom + 260, s: size } : { ...P.reader, y: P.reader.y + (narrow ? seg(t, 15.42, 15.66) * 900 : 0) };
       const first = index ? 1 : seg(t, 14.95, 15.4, settle);
       const out = leaving * (index % 2 ? 1 : 1.16);
@@ -897,31 +903,9 @@ export function compose({ root, world, subject, others, head }: Stage) {
     write(taskCard, "--shown", unfold.toFixed(3));
     write(task, "opacity", seg(t, -1.02, -0.85).toFixed(3));
 
-    write(lightOther, "opacity", (other(t) * (1 - swap)).toFixed(3));
-
-    // The words of the page.
-    lines.forEach((line, index) => {
-      const caption = captions[index]!;
-      const [from, to, end, gone] = line.at;
-      const visible = t > from && t < gone;
-      write(caption, "visibility", visible ? "visible" : "hidden");
-      if (!visible) return;
-      const k = clamp((t - from) / (to - from));
-      const spans = captionWords[index]!;
-      const count = spans.length;
-      spans.forEach((span, place) => {
-        const mine = clamp(k * (count + 4) - place, 0, 4) / 4;
-        write(span, "--w", mine.toFixed(3));
-      });
-      write(caption, "opacity", ((1 - seg(t, end, gone, linear)) * (1 - seg(shift?.k ?? 0, 0, 0.3, linear))).toFixed(3));
-    });
-    // Taken from the end, the next one brings the top of the page with it.
-    const heroGone = shift?.end ? 1 - seg(shift.k, 0.55, 1) : seg(t, OPENS + 0.12, OPENS + 0.6);
-    write(hero, "opacity", (1 - heroGone).toFixed(3));
-    write(hero, "transform", `translate3d(0, ${(-heroGone * 70 * u).toFixed(1)}px, 0)`);
-    write(hero, "visibility", heroGone >= 1 ? "hidden" : "visible");
-    write(heroFoot, "opacity", (1 - clamp(heroGone * 2)).toFixed(3));
-    write(heroFoot, "visibility", heroGone >= 0.5 ? "hidden" : "visible");
+    // What it says at the end, and nothing while the next one is taken.
+    write(scene, "data-over", t > 24.95 ? "true" : "");
+    write(scene, "data-swapping", shift?.end ? "true" : "");
   }
 
   function label(node: HTMLElement, text: string, k: number) {

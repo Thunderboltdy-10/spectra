@@ -15,9 +15,9 @@ import { useNow, type Playhead } from "./playhead";
 import { frameAt, over, reelOf } from "./reel";
 
 /*
- * The draft in Spectra's own document editor. The scroll says how far the
+ * The draft in Spectra's own document editor. The scene says how far the
  * edits are; the editor is shown the draft as it is then, and the app's own
- * presence layer (over the stage, in stage.tsx) draws who is writing where.
+ * presence layer (over the stage, in scene.tsx) draws who is writing where.
  */
 
 /** The layer lets somebody silent for 20 seconds go, and a reader may stop to read. */

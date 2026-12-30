@@ -1,137 +1,108 @@
-import { CHAPTERS, scrollTo, OPENS } from "./script";
-import { clamp, stillness } from "./engine";
+import { scrollTo, type Chapter } from "./script";
+import { stillness } from "./engine";
 
 /*
- * Who turns the pages. The scroll says which part of the story the reader is
- * at, and that part plays itself: it runs from its beginning, rests on what it
- * was about, goes back a little and shows it again for as long as they stay.
- * Going on to the next part hurries what is left of this one, so nothing is
- * ever waited for and nothing jumps.
+ * Who plays a scene. The page scrolls as any page does and never waits for one:
+ * a scene stands at its beginning until enough of it is in view, then plays by
+ * itself, rests on what it was about, goes back and shows it again for as long
+ * as it is looked at. Out of view it stops, and goes on from there.
  */
 
 /** Seconds a beat of the story takes. */
 const PACE = 0.56;
-/** Getting from one part to the next takes no longer than this, however far. */
-const HURRY = 0.42;
-/** Further than this many beats, the story is set down near where it is going. */
-const FAR = 7;
-/** Going back to show a part again. */
+/** Going back to show it again. */
 const REWIND = 0.75;
-/** How much of a window each part takes to scroll past. */
-export const STEP = 0.82;
-/** The first scroll already begins the story. */
-const FIRST = 0.12;
-
-export const SHOT_HEIGHT = `${((CHAPTERS.length - 1) * STEP + 1) * 100}vh`;
-/** How far down the page a part is, in pixels from the top of the shot. */
-export const topOf = (chapter: number) => chapter * STEP * window.innerHeight;
+/** How much of it has to be in view for it to begin, and to go on. */
+const BEGINS = 0.42;
+const GOES_ON = 0.22;
 
 export type Director = ReturnType<typeof direct>;
 
-export function direct(section: HTMLElement, { draw, onChapter, onRail }: { draw: (p: number, now: number) => void; onChapter: (index: number) => void; onRail: (at: number) => void }) {
+export function direct(section: HTMLElement, chapter: Chapter, { draw, onView, breathes = false }: {
+  draw: (p: number, now: number) => void;
+  /** How much of it is in view, each time it is about half or more, or less. */
+  onView?: (share: number) => void;
+  /** The top of the page moves for as long as it is looked at, so it is drawn every frame. */
+  breathes?: boolean;
+}) {
   const still = stillness();
-  let p = 0;
-  let chapter = -1;
+  const { from, to, again, rest = 2.4, pace = 1 } = chapter;
+  const start = scrollTo(from);
+  const end = scrollTo(to);
+  let p = still ? end : start;
   let mode: "run" | "rest" | "back" = "run";
-  let restUntil = 0;
   let raf = 0;
   let timer = 0;
   let last = 0;
-  let seen = true;
-  /** The front page breathes while it is looked at, so it is drawn every frame. */
-  let breathing = true;
-
-  const read = () => {
-    const scrolled = -section.getBoundingClientRect().top / window.innerHeight / STEP;
-    onRail(clamp(scrolled, 0, CHAPTERS.length - 1));
-    const at = scrolled < FIRST ? 0 : clamp(Math.round(scrolled), 1, CHAPTERS.length - 1);
-    if (at === chapter) return;
-    const first = chapter < 0;
-    const on = at > chapter;
-    chapter = at;
-    mode = "run";
-    const { from, to } = CHAPTERS[at]!;
-    // The page may open part way down, or a link may go far.
-    if (still) p = scrollTo(to);
-    else if (first) p = scrollTo(at ? from : OPENS);
-    else if (on && scrollTo(from) - p > FAR) p = scrollTo(from) - 1.6;
-    else if (!on && p - scrollTo(to) > FAR) p = scrollTo(to) + 1.6;
-    onChapter(at);
-  };
+  let playing = false;
 
   const step = (now: number) => {
     raf = 0;
     const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
     last = now;
-    const { from, to, again, rest = 2.4, pace = 1 } = CHAPTERS[chapter]!;
-    const start = scrollTo(from);
-    const end = scrollTo(to);
-    const beat = dt / PACE;
     if (still) p = end;
-    else if (mode === "rest") {
-      if (now >= restUntil) mode = "back";
-    } else if (mode === "back") {
+    else if (mode === "back") {
       const home = scrollTo(again!);
       p = Math.max(home, p - ((end - home) / REWIND) * dt);
       if (p === home) mode = "run";
-    } else if (p > end + 0.001) {
-      // Back from a later part: this one is already done.
-      p = Math.max(end, p - Math.max(beat, ((p - end) / HURRY) * dt * 2.2));
-    } else if (p < start) p = Math.min(start + 0.02, p + Math.max(beat * 1.6, ((start - p) / HURRY) * dt * 2.2));
-    else p = Math.min(end, p + beat * pace);
-    if (mode === "run" && Math.abs(p - end) < 0.001 && again !== undefined && !still) {
-      mode = "rest";
-      restUntil = now + rest * 1000;
+    } else if (mode === "run") {
+      p = Math.min(end, p + (dt / PACE) * pace);
+      if (p === end && again !== undefined) mode = "rest";
     }
     draw(p, now);
-    const moving = breathing && !still && chapter === 0;
-    if (!seen || document.hidden) return void (last = 0);
-    if (moving || (mode !== "rest" && Math.abs(p - end) >= 0.001)) return wake();
-    last = 0;
+    if (still) return;
     if (mode === "rest") {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(wake, Math.max(0, restUntil - now));
-    }
+      timer = window.setTimeout(() => {
+        mode = "back";
+        last = 0;
+        wake();
+      }, rest * 1000);
+    } else if (breathes || p < end || mode === "back") wake();
   };
   function wake() {
-    if (!raf && seen && !document.hidden) raf = requestAnimationFrame(step);
+    if (raf || !playing || document.hidden || mode === "rest") return;
+    raf = requestAnimationFrame(step);
   }
-  const onScroll = () => {
-    const was = chapter;
-    read();
-    if (chapter !== was) wake();
+  const pause = () => {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    last = 0;
   };
-  const observer = new IntersectionObserver(([entry]) => {
-    seen = Boolean(entry?.isIntersecting);
-    wake();
-  });
+  const onHidden = () => (document.hidden ? pause() : wake());
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const share = entries.at(-1)!.intersectionRatio;
+      onView?.(share);
+      const on = share >= (playing ? GOES_ON : BEGINS);
+      if (on === playing) return;
+      playing = on;
+      if (!on) {
+        pause();
+        // Resting out of view, it is ready to be shown again.
+        if (mode === "rest") window.clearTimeout(timer);
+      } else if (mode === "rest") {
+        mode = "back";
+        wake();
+      } else wake();
+    },
+    { threshold: [0, GOES_ON, BEGINS, 0.5, 0.85] },
+  );
   observer.observe(section);
-  window.addEventListener("scroll", onScroll, { passive: true });
-  window.addEventListener("resize", onScroll);
-  document.addEventListener("visibilitychange", wake);
-  read();
-  wake();
+  document.addEventListener("visibilitychange", onHidden);
   return {
     get p() {
       return p;
     },
-    get chapter() {
-      return Math.max(0, chapter);
+    get playing() {
+      return playing;
     },
-    wake,
     /** The same moment again: something other than the time changed. */
     redraw: () => draw(p, performance.now()),
-    breathe(on: boolean) {
-      breathing = on;
-      wake();
-    },
     stop() {
-      cancelAnimationFrame(raf);
+      pause();
       window.clearTimeout(timer);
       observer.disconnect();
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-      document.removeEventListener("visibilitychange", wake);
+      document.removeEventListener("visibilitychange", onHidden);
     },
   };
 }

@@ -58,11 +58,9 @@ not a public launch result.
 
 ## Public candidate (without publisher certificates)
 
-The manual workflow `.github/workflows/bridge-desktop.yml` has two explicit
-modes. `friend-test` disables updater artifact generation and uploads unsigned
-`.app`/DMG/NSIS artifacts only as workflow artifacts. `public-candidate` embeds
-the supplied hosted Convex/origin configuration and requires the Tauri updater
-signing key; it still does not publish a GitHub release.
+There is one release workflow, built and published in the public `spectra-desktop`
+repository (`docs/LAUNCH.md`, section 5). An unsigned build for a friend's Mac is
+made on that Mac with the command above.
 
 `TAURI_SIGNING_PRIVATE_KEY` must match the public key in `tauri.conf.json`;
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` may be empty for an unencrypted key. This

@@ -12,7 +12,7 @@ vi.mock("@/features/spectra/data/use-kept-query", () => ({ useQuery: (ref: { _na
 vi.mock("../../bridge/availability", () => ({ useBridgeAvailability: () => "ready", bridgeUnavailableHere: () => null, bridgeUnavailableReason: () => null }));
 vi.mock("../../bridge/device-works", () => ({ useDeviceState: () => ({ storeId: "store-A" }), deviceStoreSummary: h.summary, moveWorkToCloud: vi.fn(), moveWorkToDevice: vi.fn() }));
 vi.mock("../../bridge/device-backup", () => ({ restoreBackups: h.restore, backUpNow: vi.fn() }));
-vi.mock("@/components/ui/toast", () => ({ toast: { success: h.success, error: h.error, info: vi.fn(), warning: vi.fn() } }));
+vi.mock("@/components/ui/toast", () => ({ toast: { success: h.success, error: h.error, info: vi.fn(), warning: vi.fn(), forget: vi.fn() } }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/devices" }));
 import { bindAccountStorageScope } from "@/lib/account-storage";
 import { WorkHomeChoice } from "../work-home-choice";

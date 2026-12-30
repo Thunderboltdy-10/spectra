@@ -91,7 +91,7 @@ one never sees them.
 - `deploy`: off shows the plan and changes nothing.
 - `job`: a one-off job to run on Convex after it, such as `orgTreeIntegrity:settleImports`.
 - A change to `.github/workflows` can't go this way, because GitHub doesn't let a workflow change workflows. Push it to `main` first, by itself.
-- Secrets: `CONVEX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers"), `CLOUDFLARE_ACCOUNT_ID`, `FLY_API_TOKEN` (a
+- Secrets: `CONVEX_DEPLOY_KEY` (made on the Production deployment, so it starts with `prod:`; a preview key deploys to an empty copy), `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers"), `CLOUDFLARE_ACCOUNT_ID`, `FLY_API_TOKEN` (a
   deploy token of the gateway app).
 
 **Spectra for desktop release** (`bridge-release.yml`) tests the Bridge on Windows, a Mac and Linux, then tags the commit and starts

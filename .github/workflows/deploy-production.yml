@@ -41,6 +41,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Said now, not after all the tests. A preview key would deploy to an empty copy, not to production.
+      - name: The Convex key is production's
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          DEPLOY: ${{ inputs.deploy }}
+        run: |
+          case "$CONVEX_DEPLOY_KEY" in
+            prod:*) exit 0 ;;
+            "") why="is not saved as a secret of this repository" ;;
+            *) why="is not a production key: make one in the Convex dashboard, on the Production deployment (docs/RUNBOOK.md)" ;;
+          esac
+          if [ "$DEPLOY" = true ]; then echo "::error::CONVEX_DEPLOY_KEY ${why}"; exit 1; fi
+          echo "::warning::CONVEX_DEPLOY_KEY ${why}"
       - name: The branch can become main
         id: find
         env:

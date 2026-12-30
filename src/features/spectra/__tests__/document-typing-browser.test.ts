@@ -49,4 +49,4 @@ it.skipIf(!executablePath)("types and navigates collaborative paragraphs with th
   } finally {
     await browser.close();
   }
-});
+}, 60_000);

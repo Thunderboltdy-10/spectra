@@ -36,8 +36,8 @@ export default defineConfig(async () => {
       environment: "node",
       globals: true,
       testTimeout: 15_000,
-      // Some suites open a browser first.
-      hookTimeout: 30_000,
+      // Some suites open a browser first, which takes a while the first time on a new machine.
+      hookTimeout: 60_000,
       // One worker per core starves the slow suites into timeouts, worse with the local stack running.
       maxWorkers: "50%",
       setupFiles: ["src/test/setup.ts"],

@@ -23,4 +23,4 @@ it.skipIf(!executablePath)("keeps editor validation, publication and progress no
   } finally {
     await browser.close();
   }
-});
+}, 60_000);

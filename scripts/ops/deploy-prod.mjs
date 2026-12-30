@@ -94,6 +94,9 @@ export function workerDeploy(worker, env, root = ROOT) {
   return { command: "npm", args };
 }
 
+/** Convex sends a preview or development key's deploy to a copy, and says it worked. */
+export const otherConvex = (key = "") => /^(preview|dev):/.test(key.trim());
+
 /** Whether a CLI is signed in, for a part with no token in the env files. */
 function signedIn(command, commandArgs, cwd) {
   const result = spawnSync(shellCommand(command, commandArgs), { cwd, env, encoding: "utf8", shell: true });
@@ -187,6 +190,7 @@ async function main() {
 
   const absent = missing(env, plan.convex && wanted("convex") ? ["CONVEX_DEPLOY_KEY"] : []);
   if (absent.length) fail(`Missing in .env.deploy.production: ${absent.join(", ")}`);
+  if (otherConvex(env.CONVEX_DEPLOY_KEY)) fail("CONVEX_DEPLOY_KEY is a preview or development key. Make one on the Production deployment in the Convex dashboard.");
   const broken = workers.find((item) => item.error);
   if (broken) fail(`Worker ${broken.worker}: ${broken.error}.`);
   if (deployable.length && missing(env, ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]).length &&

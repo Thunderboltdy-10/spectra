@@ -1443,6 +1443,22 @@ mod tests {
         assert!(hub_wait(u32::MAX, HUB_TICKET_BACKOFF_MAX) >= HUB_TICKET_BACKOFF_MAX);
     }
 
+    static HUB_SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// The hub allowed for one test at a time: the switch is the whole process's, and a test
+    /// putting it back would turn it off under another. In memory only, never the installed consent file.
+    struct HubAllowed(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
+    impl HubAllowed {
+        async fn now() -> Self {
+            let alone = HUB_SWITCH.lock().await;
+            HUB_ENABLED.store(true, Ordering::SeqCst);
+            Self(alone)
+        }
+    }
+    impl Drop for HubAllowed {
+        fn drop(&mut self) { HUB_ENABLED.store(false, Ordering::SeqCst); }
+    }
+
     #[tokio::test]
     async fn a_ticket_is_shown_again_until_the_hub_refuses_it() {
         use tokio::io::AsyncWriteExt;
@@ -1453,8 +1469,7 @@ mod tests {
         state.pair("http://localhost:3000".into());
         let identity = state.local_relay_identity().unwrap();
         state.prepare_work_rooms(&identity, path.clone(), path, "http://fixture".into(), "fixture-only".into(), "a".into()).await.unwrap();
-        // Only for this test's process: nothing is written to disk.
-        HUB_ENABLED.store(true, Ordering::Relaxed);
+        let _allowed = HubAllowed::now().await;
         for (refuses, tickets) in [(false, 1), (true, 2)] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -1466,7 +1481,7 @@ mod tests {
                 async move { Ok(Some(HubTicket { url, ticket: "fixture-ticket".into(), account_id: "a".into() })) }
             }));
             for _ in 0..2 {
-                let (mut socket, _) = listener.accept().await.unwrap();
+                let (mut socket, _) = tokio::time::timeout(Duration::from_secs(30), listener.accept()).await.expect("the hub is dialled").unwrap();
                 if refuses {
                     let mut request = [0_u8; 4_096];
                     let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut request).await;
@@ -1528,8 +1543,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap(); });
         let wrong = HubTicket { url: url.clone(), ticket: "fixture-only".into(), account_id: "b".into() };
         assert!(hub_control(&wrong, state.clone(), identity.clone(), rooms.clone(), state.relay_changes()).await.is_err());
-        // In-memory consent only: never read or change the installed consent file.
-        let previous = HUB_ENABLED.swap(true, Ordering::SeqCst);
+        let _allowed = HubAllowed::now().await;
         let ticket = HubTicket { url, ticket: "fixture-only".into(), account_id: "a".into() };
         let control_state = state.clone();
         let changes = state.relay_changes();
@@ -1542,7 +1556,6 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(3), async {
             while closed.load(Ordering::SeqCst) < 3 { received.recv().await.unwrap(); }
         }).await.unwrap();
-        HUB_ENABLED.store(previous, Ordering::SeqCst);
         server.abort();
     }
 

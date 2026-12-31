@@ -61,8 +61,10 @@ recordings/
 storage-state-*.json
 .shots/
 
-# Local film projects, recording stages and their supporting tools.
-/film/
+# The launch video is kept; its packages, renders and raw screen recordings are not.
+/film/node_modules/
+/film/out/
+/film/public/takes/
 /.claude/skills/remotion*/
 
 # Local-only: pre-migration Convex snapshots and scratch working files.

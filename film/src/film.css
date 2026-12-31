@@ -1,0 +1,109 @@
+:root {
+  --font-figtree: "Figtree"; --font-newsreader: "Newsreader"; --font-plex-mono: "Figtree";
+  --font-web: "Noto Sans"; --font-word: "Carlito"; --font-mac: "Inter"; --dk-segoe: "Inter", sans-serif;
+}
+html, body { margin: 0; background: #151318; overflow: hidden; }
+.fl-root { position: absolute; inset: 0; overflow: hidden; background: #151318; color-scheme: light; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* The page keeps its own moves off: everything here is placed for each frame. */
+.fl-root *, .fl-root *::before, .fl-root *::after { transition: none !important; animation: none !important; }
+.fl-root > * { position: absolute; }
+.fl-dark, .fl-paper, .fl-field, .fl-grain, .fl-vignette { inset: 0; width: 100%; height: 100%; }
+.fl-dark { background: radial-gradient(75% 80% at 50% 46%, #252129, #17151a 58%, #100e13); }
+.fl-paper { background:
+  radial-gradient(62% 70% at 74% 58%, color-mix(in oklab, #4f9fe6 30%, transparent), transparent),
+  radial-gradient(52% 56% at 100% 100%, color-mix(in oklab, #ff8a5c 32%, transparent), transparent), #f7f5f0; }
+.fl-paper > i { position: absolute; inset: 0; background:
+  radial-gradient(62% 70% at 60% 60%, color-mix(in oklab, #ff8a5c 26%, transparent), transparent),
+  radial-gradient(52% 56% at 12% 0%, color-mix(in oklab, #4f9fe6 28%, transparent), transparent), #f7f5f0; }
+.fl-stage { top: 50%; left: 50%; width: 0; height: 0; background: none !important; }
+.fl-stage > * { position: absolute; }
+.fl-world { z-index: 10; opacity: 1; }
+.fl-world .wk-week { z-index: 5; }
+
+.fl-window { top: 0; left: 0; z-index: 3; }
+.fl-window > :first-child { height: 100%; }
+.fl-spot { position: absolute; inset: 0; z-index: 20; border-radius: 11px; opacity: 0;
+  background: radial-gradient(ellipse var(--rx) var(--ry) at var(--sx) var(--sy), transparent 60%, rgb(20 15 28 / 0.05) 72%, rgb(20 15 28 / 0.16) 88%, rgb(20 15 28 / 0.29) 106%, rgb(20 15 28 / 0.38) 126%, rgb(20 15 28 / 0.42) 150%); }
+.fl-gloss { position: absolute; inset: 0; z-index: 21; overflow: hidden; border-radius: 11px; }
+.fl-gloss i { position: absolute; top: -20%; bottom: -20%; left: 0; width: 46%; background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.34) 50%, transparent); }
+.fl-name { top: 0; left: 0; z-index: 4; display: flex; width: 330px; align-items: center; justify-content: center; gap: 13px; margin: 0 0 0 -165px; color: #f6f2ea; font-size: 31px; font-weight: 550; white-space: nowrap; opacity: 0; }
+
+/* Word */
+.fl-word-window { position: relative; overflow: hidden; border-radius: 11px; background: #ebebeb; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.28); }
+.fl-word-top { position: absolute; inset: 0 0 auto; z-index: 3; height: 160px; }
+.fl-word-page { position: absolute; top: 190px; left: 190px; width: 800px; height: 980px; background: #fff; box-shadow: 0 0 0 1px #cfcfcf; }
+.fl-word-page .wk-draft { font-size: 25px; padding: 56px 74px; }
+.fl-word-page figure { display: none; }
+.fl-word-foot { position: absolute; inset: auto 0 0; z-index: 3; height: 34px; }
+
+/* A PDF, in the browser */
+.fl-pdf { display: flex; height: 100%; flex-direction: column; background: #282828; color: #f1f1f1; }
+.fl-pdf-bar { display: grid; height: 52px; flex: none; align-items: center; grid-template-columns: 1fr auto 1fr; gap: 40px; padding: 0 22px; background: #323639; font-size: 14px; box-shadow: 0 2px 6px rgb(0 0 0 / 0.4); z-index: 2; }
+.fl-pdf-bar b { font-weight: 500; }
+.fl-pdf-bar i { margin: 0 7px; font-style: normal; opacity: 0.6; }
+.fl-pdf-bar em { margin: 0 14px; padding: 3px 9px; background: #191b1c; font-style: normal; }
+.fl-pdf-desk { position: relative; flex: 1; overflow: hidden; background: #525659; }
+.fl-pdf-page { position: absolute; top: -196px; left: 50%; width: 760px; height: 980px; margin-left: -380px; background: #fff; box-shadow: 0 2px 12px rgb(0 0 0 / 0.5); }
+
+/* OneNote */
+.fl-note { display: flex; overflow: hidden; flex-direction: column; border-radius: 10px; background: #fff; color: #262626; font: 400 15px/1.3 var(--dk-segoe); }
+.fl-note-title { display: flex; height: 40px; flex: none; align-items: center; gap: 10px; padding-left: 14px; background: #f3eef6; }
+.fl-note-title b { flex: 1; font-size: 13px; font-weight: 400; }
+.fl-note-tabs { display: flex; height: 36px; flex: none; align-items: center; gap: 28px; padding: 0 20px; background: #f3eef6; }
+.fl-note-tabs [data-on] { position: relative; font-weight: 600; }
+.fl-note-tabs [data-on]::after { content: ""; position: absolute; right: 0; bottom: -5px; left: 0; height: 3px; border-radius: 2px; background: #7719aa; }
+.fl-note-ribbon { display: flex; height: 58px; flex: none; align-items: end; gap: 14px; overflow: hidden; margin: 5px 10px 8px; padding: 0 22px; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.18); }
+.fl-note-sections { display: flex; height: 38px; flex: none; align-items: end; gap: 5px; padding: 0 16px; border-bottom: 3px solid #b48ad0; color: #444; }
+.fl-note-sections > * { padding: 8px 18px; border-radius: 6px 6px 0 0; background: #f0eaf4; font-weight: 400; }
+.fl-note-sections > span:first-child { background: none; font-weight: 600; }
+.fl-note-sections > b { background: #b48ad0; color: #fff; font-weight: 600; }
+.fl-note-page { position: relative; overflow: hidden; flex: 1; }
+.fl-note-page > div { position: absolute; top: -8px; left: 60px; width: 760px; height: 760px; }
+.fl-note-page .wk-notes-ink { height: 280px; margin: 14px 0 0; }
+.fl-note-page .wk-notes-date { margin-bottom: 20px; }
+.fl-root .wk-notes-ink path { stroke-dasharray: 1; stroke-dashoffset: var(--left, 0); }
+
+/* A chat */
+.fl-chat { display: flex; overflow: hidden; flex-direction: column; border-radius: 11px; background: #f1ede6; color: #1f2320; font: 400 24px/1.35 var(--font-sans); }
+.fl-chat-bar { display: flex; height: 76px; flex: none; align-items: center; gap: 15px; padding-left: 22px; background: #fbfaf8; box-shadow: 0 1px 0 #ddd8cf; }
+.fl-chat-bar > i { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 50%; background: #1f9a6d; color: #fff; font-style: normal; font-weight: 600; }
+.fl-chat-bar b { display: grid; flex: 1; font-size: 23px; line-height: 1.15; font-weight: 600; }
+.fl-chat-bar small { color: #5f6b64; font-size: 16px; font-weight: 400; }
+.fl-chat-bar .wx-buttons { height: 40px; align-self: start; }
+.fl-chat-body { position: relative; flex: 1; padding: 20px 34px; }
+.fl-chat-body p { width: fit-content; margin: 0; padding: 12px 20px; border-radius: 18px 18px 18px 5px; background: #fff; box-shadow: 0 1px 2px rgb(40 34 26 / 0.16); }
+.fl-chat-body p[data-me] { margin: 14px 0 0 auto; border-radius: 18px 18px 5px 18px; background: #cdeedd; }
+.fl-chat-body .fl-chat-day { margin: 0 auto; padding: 5px 15px; border-radius: 99px; background: #e2dcd1; box-shadow: none; color: #5d564c; font-size: 17px; }
+.fl-chat-body .fl-chat-dots { position: absolute; top: 152px; left: 34px; display: flex; gap: 8px; padding: 19px 20px; transform-origin: 0 100%; }
+.fl-chat-dots i { width: 11px; height: 11px; border-radius: 50%; background: #8d958f; }
+.fl-chat-photo { position: absolute; top: 152px; left: 34px; width: 560px; padding: 9px 9px 7px; border-radius: 20px 20px 20px 5px; background: #fff; box-shadow: 0 1px 3px rgb(40 34 26 / 0.2); transform-origin: 0 100%; }
+.fl-chat-photo > div { padding: 18px 20px 6px; border-radius: 13px; background: #faf8f3; }
+.fl-chat-photo small { display: block; padding: 4px 8px 0; color: #6d746f; font-size: 15px; text-align: right; }
+.fl-chat-photo [data-k] { opacity: 0; }
+.fl-chat-field { display: flex; height: 78px; flex: none; align-items: center; padding: 0 24px; background: #fbfaf8; }
+.fl-chat-field span { flex: 1; padding: 11px 22px; border-radius: 99px; background: #eeeae3; color: #857e73; font-size: 21px; }
+
+/* The papers as they are in the sleeve */
+.fl-world .wk-sheet, .fl-world .wk-doc { z-index: 12; }
+.fl-world [data-sheet="1"], .fl-world [data-sheet="3"] { z-index: 13; }
+.fl-world [data-sheet="2"] { z-index: 14; }
+.fl-world :is([data-k^="fill-"], .wk-words figure) { opacity: 0; }
+.fl-world .wk-week-work { will-change: auto; }
+.fl-prism { z-index: 11; width: 320px; height: 320px; margin: -160px 0 0 -160px; }
+.fl-world .wk-glow::before { inset: -560px; background: radial-gradient(closest-side at 36% 50%, color-mix(in oklab, #4f9fe6 46%, transparent), transparent), radial-gradient(closest-side at 64% 50%, color-mix(in oklab, #ff8a5c 46%, transparent), transparent); }
+
+/* Titles */
+.fl-title { z-index: 40; margin: 0; font-family: var(--font-display); font-weight: 500; font-optical-sizing: auto; letter-spacing: -0.022em; line-height: 1.08; }
+.fl-title[data-place="middle"] { top: 50%; right: 120px; left: 120px; margin-top: -60px; font-size: 104px; text-align: center; white-space: nowrap; }
+.fl-title[data-place="top"] { top: 92px; right: 80px; left: 80px; font-size: 88px; text-align: center; }
+.fl-title[data-place="side"] { top: 250px; left: 104px; width: 500px; font-size: 80px; text-wrap: balance; }
+.fl-word { display: inline-block; white-space: nowrap; }
+.fl-mark { display: inline-grid; width: 66px; height: 66px; place-items: center; margin-right: 18px; vertical-align: -9px; }
+.fl-grain { z-index: 60; opacity: 0.5; }
+.fl-vignette { z-index: 59; background: radial-gradient(90% 90% at 50% 50%, transparent 62%, rgb(8 6 10 / 0.5)); }
+/* The launch film: OneNote's writing is all there from the start. */
+.fl-launch .wk-notes-ink path { stroke-dasharray: none; opacity: 1; }
+.fl-launch .fl-note { height: 100%; }
+
+.v3-top .spectra-artifact-kind { visibility: hidden; }
+.v3-top :is(.spectra-artifact-studio, .spectra-artifact-header, .spectra-artifact-workbar, .spectra-workbar-rail-commands, .spectra-workbar-rail-tabs) { background-color: #fff !important; background-image: none !important; }

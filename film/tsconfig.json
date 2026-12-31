@@ -1,0 +1,2 @@
+{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx", "strict": true, "noUncheckedIndexedAccess": false, "skipLibCheck": true, "noEmit": true, "lib": ["ES2023", "DOM", "DOM.Iterable"], "resolveJsonModule": true, "allowImportingTsExtensions": true,
+  "paths": { "@/*": ["../src/*"], "next/font/google": ["./src/stubs/font.ts"], "next/link": ["./src/stubs/link.tsx"] } }, "include": ["src"] }

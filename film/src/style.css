@@ -1,0 +1,11 @@
+@import "./fonts/fonts.css";
+@import "../../src/app/globals.css";
+@import "../../src/styles/spectra-landing.css";
+@import "../../src/styles/spectra-landing-work.css";
+@import "../../src/styles/spectra-landing-work-outside.css";
+@import "./film.css";
+@source "../../src/app/landing";
+@source "../../src/components/icons";
+@source "../../src/features/spectra/school";
+@source "../../src/features/spectra/work-units";
+@source "../../src/features/spectra/organization";
